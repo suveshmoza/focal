@@ -75,6 +75,20 @@ final class PhotoLibrary: ObservableObject {
         record([]) { try database().page(in: folder, offset: offset, limit: limit) }
     }
 
+    func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current) async throws -> [PhotoPeriod] {
+        let path = databasePath
+        let query = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let reader = try LibraryDatabase(path: path, createSchema: false)
+            return try reader.periods(in: folder, by: unit, calendar: calendar)
+        }
+        return try await withTaskCancellationHandler {
+            try await query.value
+        } onCancel: {
+            query.cancel()
+        }
+    }
+
     func index(of url: URL, in folder: UUID?) -> Int? {
         record(nil) { try database().index(of: canonical(url).path, in: folder) }
     }

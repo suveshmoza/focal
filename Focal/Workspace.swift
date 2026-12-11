@@ -3,6 +3,18 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum LibraryView: Int, CaseIterable {
+    case years, months, allPhotos
+
+    var title: String {
+        switch self {
+        case .years: return "Years"
+        case .months: return "Months"
+        case .allPhotos: return "All Photos"
+        }
+    }
+}
+
 /// Retains a file or folder grant for exactly as long as its viewer session needs it.
 private final class FileGrant {
     let url: URL
@@ -23,6 +35,8 @@ final class Workspace: ObservableObject {
     let library: PhotoLibrary
     @Published var folder: UUID?
     @Published var selection: URL?
+    @Published private(set) var libraryView: LibraryView = .allPhotos
+    private(set) var yearToReveal: Date?
     @Published var cellSize: Double = {
         let stored = UserDefaults.standard.double(forKey: "thumbnailSize")
         return stored > 0 ? min(256, max(100, stored)) : 164
@@ -68,8 +82,27 @@ final class Workspace: ObservableObject {
     var canRedo: Bool { isEditing && !redoStack.isEmpty }
 
     func chooseLibraryFolder(_ id: UUID?) {
+        yearToReveal = nil
         selection = nil
         folder = id
+    }
+
+    func changeLibraryView(_ view: LibraryView) {
+        yearToReveal = nil
+        libraryView = view
+    }
+
+    func openPeriod(_ period: PhotoPeriod) {
+        switch libraryView {
+        case .years:
+            yearToReveal = period.start
+            libraryView = .months
+        case .months:
+            selection = period.cover.url
+            changeLibraryView(.allPhotos)
+        case .allPhotos:
+            break
+        }
     }
 
     func chooseFolders() {
@@ -99,6 +132,7 @@ final class Workspace: ObservableObject {
     func removeFolder(_ id: UUID) {
         if folder == id { chooseLibraryFolder(nil) }
         library.removeFolder(id)
+        if library.folders.isEmpty { changeLibraryView(.allPhotos) }
     }
 
     func choosePhoto() {

@@ -25,7 +25,7 @@ struct LibraryChecks {
         try db.exec("""
             WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<99999)
             INSERT INTO entries(folder,path,modified)
-            SELECT '\(id)',printf('/test/IMG_%06d.JPG',i),i/10 FROM n;
+            SELECT '\(id)',printf('/test/IMG_%06d.JPG',i),i/10*36000 FROM n;
             """)
         let start = Date()
         for scope in [nil, Optional(folder)] {
@@ -39,6 +39,57 @@ struct LibraryChecks {
         let elapsed = Date().timeIntervalSince(start)
         print(String(format: "100,000 rows: 6 pages and reverse lookups in %.3f s", elapsed))
         try require(elapsed < 2, "Large catalog paging exceeded two seconds.")
+
+        let started = Date()
+        for unit in [Calendar.Component.year, .month] {
+            let groups = try db.periods(in: nil, by: unit, calendar: .current)
+            try require(groups.reduce(0) { $0 + $1.count } == 100_000, "Grouped catalog lost photos.")
+            try require(groups.first?.cover == db.page(in: nil, offset: 0, limit: 1).first, "Cover must match the grid.")
+        }
+        let groupingTime = Date().timeIntervalSince(started)
+        print(String(format: "100,000 rows grouped into years and months in %.3f s", groupingTime))
+        try require(groupingTime < 2, "Large catalog grouping exceeded two seconds.")
+    }
+
+    @MainActor static func periodBoundaries(_ databaseURL: URL) async throws {
+        let library = PhotoLibrary(databaseURL: databaseURL, watchChanges: false)
+        let db = try LibraryDatabase(path: databaseURL.path)
+        let root = UUID()
+        let nested = UUID()
+        for id in [root, nested] {
+            try db.run("INSERT INTO folders VALUES(?,?,?)", [.text(id.uuidString), .text("/test"), .data(Data())])
+        }
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = TimeZone(secondsFromGMT: 19_800)!
+        let january = local.date(from: DateComponents(year: 2025, month: 1, day: 1))!
+        let february = local.date(from: DateComponents(year: 2025, month: 2, day: 1))!
+        func insert(_ name: String, _ date: Date, folder: UUID) throws {
+            try db.run("INSERT INTO entries VALUES(?,?,?)", [
+                .text(folder.uuidString), .text("/test/" + name), .number(date.timeIntervalSince1970)
+            ])
+        }
+        try insert("December.jpg", january.addingTimeInterval(-0.25), folder: root)
+        try insert("January.jpg", january, folder: root)
+        try insert("January.jpg", january, folder: nested)
+        try insert("B.jpg", february, folder: root)
+        try insert("A.jpg", february, folder: root)
+        let months = try await library.periods(in: nil, by: .month, calendar: local)
+        let years = try await library.periods(in: nil, by: .year, calendar: local)
+        try require(months.map(\.count) == [2, 1, 1], "Month boundaries or overlapping folders")
+        try require(years.map(\.count) == [3, 1], "Year boundary at local midnight")
+        try require(months[0].start == february && months[1].start == january && years[0].start == january,
+                    "Wrong local date for a period")
+        try require(years[0].cover == months[0].cover && months[0].cover.url.lastPathComponent == "A.jpg",
+                    "The grid's first path must win ties.")
+        let scoped = try await library.periods(in: nested, by: .month, calendar: local)
+        try require(scoped == [months[1]], "Folder-specific periods")
+        var utc = local
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let universal = try await library.periods(in: nil, by: .month, calendar: utc)
+        try require(universal.map(\.count) == [2, 2], "Periods must use the requested time zone.")
+        try db.run("DELETE FROM folders")
+        let empty = try await library.periods(in: nil, by: .year)
+        try require(empty.isEmpty, "An empty library must clear its periods.")
     }
 
     static func fixtureJPEG(at url: URL) throws {
@@ -198,6 +249,7 @@ struct LibraryChecks {
         try require(library!.count(in: nil) == 1, "Disconnecting a root must keep its index.")
         library!.removeFolder(subID)
         try require(library!.count(in: nil) == 0 && library!.folders.isEmpty, "Last root removed.")
+        try await periodBoundaries(base.appendingPathComponent("periods.sqlite"))
         try largeCatalog(base.appendingPathComponent("large.sqlite"))
         if CommandLine.arguments.contains("--events") {
             let watched = PhotoLibrary(databaseURL: base.appendingPathComponent("watch.sqlite"))

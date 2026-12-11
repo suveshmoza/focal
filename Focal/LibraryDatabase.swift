@@ -1,10 +1,17 @@
 import Foundation
 import SQLite3
 
-struct PhotoItem: Identifiable, Hashable {
+struct PhotoItem: Identifiable, Hashable, Sendable {
     let url: URL
     let modified: Date
     var id: URL { url }
+}
+
+struct PhotoPeriod: Identifiable, Equatable, Sendable {
+    let start: Date
+    let cover: PhotoItem
+    let count: Int
+    var id: Date { start }
 }
 
 struct LibraryFolder: Identifiable, Equatable {
@@ -176,18 +183,46 @@ final class LibraryDatabase {
         return try q.step() ? q.integer(0) : 0
     }
 
-    func page(in folder: UUID?, offset: Int, limit: Int) throws -> [PhotoItem] {
-        guard offset >= 0, limit > 0 else { return [] }
+    private func orderedPhotos(in folder: UUID?, offset: Int, limit: Int) throws -> CatalogStatement {
         let s = selection(folder)
-        let q = try query(
+        return try query(
             "SELECT path,modified FROM " + s.table + predicate(s.conditions) + " ORDER BY modified DESC,path LIMIT ? OFFSET ?",
             s.values + [.integer(limit), .integer(offset)]
         )
+    }
+
+    func page(in folder: UUID?, offset: Int, limit: Int) throws -> [PhotoItem] {
+        guard offset >= 0, limit > 0 else { return [] }
+        let q = try orderedPhotos(in: folder, offset: offset, limit: limit)
         var items: [PhotoItem] = []
         while try q.step() {
             items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0)), modified: Date(timeIntervalSince1970: q.double(1))))
         }
         return items
+    }
+
+    func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar) throws -> [PhotoPeriod] {
+        // Stream the grid's covering index in one snapshot. Only the first row
+        // in a period needs a URL or a calendar calculation.
+        let rows = try orderedPhotos(in: folder, offset: 0, limit: -1)
+        var result: [PhotoPeriod] = []
+        var hasRow = try rows.step()
+        while hasRow {
+            let date = Date(timeIntervalSince1970: rows.double(1))
+            guard let start = calendar.dateInterval(of: unit, for: date)?.start else {
+                throw CatalogError(message: "Couldn’t group photos by date.")
+            }
+            let cover = PhotoItem(url: URL(fileURLWithPath: rows.string(0)), modified: date)
+            let lowerBound = start.timeIntervalSince1970
+            var count = 0
+            repeat {
+                if count.isMultiple(of: 512) { try Task.checkCancellation() }
+                count += 1
+                hasRow = try rows.step()
+            } while hasRow && rows.double(1) >= lowerBound
+            result.append(PhotoPeriod(start: start, cover: cover, count: count))
+        }
+        return result
     }
 
     func index(of path: String, in folder: UUID?) throws -> Int? {

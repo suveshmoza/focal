@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor private final class Interaction: ObservableObject {
     @Published var selection: URL?
     @Published var gridVisible = true
+    @Published var browsingDates = false
     var opened: URL?
 }
 
@@ -13,7 +14,8 @@ private struct GridHarness: View {
     let pipeline: ImagePipeline
     var body: some View {
         PhotoGrid(library: library, folder: nil, cellSize: 140, selection: $interaction.selection,
-                  isPresented: interaction.gridVisible, imagePipeline: pipeline) {
+                  isPresented: interaction.gridVisible, isBrowsingDates: interaction.browsingDates,
+                  imagePipeline: pipeline) {
             interaction.opened = $0
         }
     }
@@ -127,6 +129,17 @@ private struct GridHarness: View {
             precondition(window.firstResponder === collection, "Grid did not regain keyboard focus")
             if returningIndex == openedIndex { precondition(abs(savedY - bounds.minY) < 1, "Scroll position was lost") }
         }
+        interaction.browsingDates = true
+        spin(for: 0.03)
+        precondition(scroll.isHidden && scroll.isAccessibilityHidden(), "The hidden photo grid should be out of the accessibility tree")
+        let monthStart = 60_000
+        interaction.selection = url(monthStart, imageFolder)
+        interaction.browsingDates = false
+        spin(for: 0.05)
+        let selectedMonth = IndexPath(item: monthStart, section: 0)
+        let monthFrame = layout.layoutAttributesForItem(at: selectedMonth)!.frame
+        precondition(!scroll.isHidden && collection.selectionIndexPaths.contains(selectedMonth))
+        precondition(abs(scroll.contentView.documentVisibleRect.minY - monthFrame.minY) < 1, "Month jump should align the selected row at the top")
         let sorted = elapsed.sorted()
         let p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
         print(String(format: "Warm catalog open to first drawable thumbnail in a new window: %.3f s.", windowSeconds))

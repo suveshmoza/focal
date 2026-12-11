@@ -86,6 +86,16 @@ struct WorkspaceChecks {
                     work.total == 1 && work.position == 0, "Stale listing replaced the new viewer context.")
 
         work.chooseLibraryFolder(rootID)
+        try require(work.libraryView == .allPhotos, "Library opens with the full grid")
+        work.changeLibraryView(.years)
+        let years = try await library.periods(in: rootID, by: .year)
+        try require(years.count == 1 && years[0].count == 4, "Year covers respect the selected folder")
+        work.openPeriod(years[0])
+        try require(work.libraryView == .months && work.yearToReveal == years[0].start, "Reveal the selected year")
+        let months = try await library.periods(in: rootID, by: .month)
+        work.openPeriod(months[0])
+        try require(work.libraryView == .allPhotos && work.selection == months[0].cover.url &&
+                    work.folder == rootID && work.yearToReveal == nil, "Month jump keeps the active folder")
         work.openFromGrid(nestedPhoto)
         try require(work.total == 4 && work.position == 0, "Filtered grid includes its subdirectories.")
         work.step(1)

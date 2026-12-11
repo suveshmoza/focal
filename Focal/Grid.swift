@@ -21,12 +21,12 @@ private final class PhotoCollectionView: NSCollectionView {
         if let path = indexPathForItem(at: recognizer.location(in: self)) { openAt?(path) }
     }
 
-    func reveal(_ path: IndexPath) {
+    func reveal(_ path: IndexPath, alignToTop: Bool = false) {
         guard let scroll = enclosingScrollView,
               let frame = collectionViewLayout?.layoutAttributesForItem(at: path)?.frame else { return }
         let viewport = scroll.contentView.documentVisibleRect
-        guard !frame.intersects(viewport) else { return }
-        let target = frame.minY < viewport.minY ? frame.minY : frame.maxY - viewport.height
+        guard alignToTop || !frame.intersects(viewport) else { return }
+        let target = alignToTop || frame.minY < viewport.minY ? frame.minY : frame.maxY - viewport.height
         let origin = NSPoint(x: viewport.minX, y: max(0, target))
         scroll.contentView.scroll(to: origin)
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -69,6 +69,7 @@ struct PhotoGrid: NSViewRepresentable {
     let cellSize: CGFloat
     @Binding var selection: URL?
     var isPresented: Bool = true
+    var isBrowsingDates: Bool = false
     var imagePipeline: ImagePipeline = .shared
     let onOpen: (URL) -> Void
 
@@ -106,6 +107,8 @@ struct PhotoGrid: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        scroll.isHidden = isBrowsingDates
+        scroll.setAccessibilityHidden(isBrowsingDates)
         context.coordinator.update(self)
     }
 
@@ -130,6 +133,7 @@ struct PhotoGrid: NSViewRepresentable {
         init(_ parent: PhotoGrid) { self.parent = parent }
 
         fileprivate func update(_ next: PhotoGrid) {
+            let fromDates = parent.isBrowsingDates && !next.isBrowsingDates
             let leaving = parent.isPresented && !next.isPresented
             let returning = !parent.isPresented && next.isPresented
             if leaving, libraryViewport == nil {
@@ -160,14 +164,15 @@ struct PhotoGrid: NSViewRepresentable {
                 collection?.layoutSubtreeIfNeeded()
                 configureVisible()
             }
-            if changedSelection && next.isPresented {
+            if changedSelection && next.isPresented && !next.isBrowsingDates {
                 if !returning { libraryViewport = nil }
-                reconcileSelection(reveal: !returning)
+                reconcileSelection(reveal: !returning, alignToTop: fromDates)
             }
-            if returning {
-                scheduleRestore()
+            if returning { scheduleRestore() }
+            if returning || fromDates {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.parent.isPresented, let collection = self.collection else { return }
+                    guard let self, self.parent.isPresented, !self.parent.isBrowsingDates,
+                          let collection = self.collection else { return }
                     collection.window?.makeFirstResponder(collection)
                 }
             }
@@ -227,7 +232,7 @@ struct PhotoGrid: NSViewRepresentable {
             reconcileSelection()
         }
 
-        private func reconcileSelection(reveal: Bool = false) {
+        private func reconcileSelection(reveal: Bool = false, alignToTop: Bool = false) {
             guard let collection else { return }
             selectedURL = parent.selection
             var paths: Set<IndexPath> = []
@@ -235,7 +240,7 @@ struct PhotoGrid: NSViewRepresentable {
                 paths.insert(IndexPath(item: index, section: 0))
             }
             if collection.selectionIndexPaths != paths { collection.selectionIndexPaths = paths }
-            if reveal, let path = paths.first { collection.reveal(path) }
+            if reveal, let path = paths.first { collection.reveal(path, alignToTop: alignToTop) }
         }
 
         private func photo(at index: Int) -> PhotoItem? {

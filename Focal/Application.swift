@@ -96,6 +96,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
+        toolbar.centeredItemIdentifiers = [NSToolbarItem.Identifier("libraryView")]
         window.toolbar = toolbar
         refresh()
         model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
@@ -167,20 +168,29 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             sidebar.isCollapsed = current != "library" || !sidebarWanted
             let ids: [String]
             switch current {
-            case "library": ids = ["sidebar","space","add","open"]
+            case "library": ids = ["sidebar","separator","space","libraryView","space","add","open"]
             case "viewer": ids = ["back","space","previous","next","zoom","edit","export"]
             case "editor": ids = ["undo","redo","space","cancel","done"]
             default: ids = []
             }
             while !toolbar.items.isEmpty { toolbar.removeItem(at: 0) }
             for (i, id) in ids.enumerated() {
-                toolbar.insertItem(withItemIdentifier: id == "space" ? .flexibleSpace : NSToolbarItem.Identifier(id), at: i)
+                let identifier: NSToolbarItem.Identifier
+                switch id {
+                case "space": identifier = .flexibleSpace
+                case "separator": identifier = .sidebarTrackingSeparator
+                default: identifier = NSToolbarItem.Identifier(id)
+                }
+                toolbar.insertItem(withItemIdentifier: identifier, at: i)
             }
             if current != "library" { window.makeFirstResponder(nil) }
         }
         for item in toolbar.items {
             item.isEnabled = enabled(item.itemIdentifier.rawValue)
             if let button = item.view as? NSButton { button.isEnabled = item.isEnabled }
+            if let tabs = item.view as? NSSegmentedControl {
+                tabs.selectedSegment = model.libraryView.rawValue
+            }
         }
     }
 
@@ -197,12 +207,25 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","open","add","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
-            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace]
+        ["sidebar","libraryView","open","add","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
+            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id.rawValue == "libraryView" {
+            let tabs = NSSegmentedControl(labels: LibraryView.allCases.map(\.title), trackingMode: .selectOne,
+                                          target: self, action: #selector(switchLibraryView(_:)))
+            tabs.selectedSegment = model.libraryView.rawValue
+            tabs.setAccessibilityLabel("Library view")
+            tabs.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Library View"
+            item.visibilityPriority = .high
+            item.autovalidates = false
+            item.view = tabs
+            return item
+        }
         let spec: (String, String)
         switch id.rawValue {
         case "sidebar": spec = ("Toggle Sidebar","sidebar.left")
@@ -238,6 +261,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             item.view = button
         }
         return item
+    }
+
+    @objc private func switchLibraryView(_ sender: NSSegmentedControl) {
+        guard let view = LibraryView(rawValue: sender.selectedSegment) else { return }
+        model.changeLibraryView(view)
     }
 
     @objc private func useToolbar(_ sender: AnyObject) {

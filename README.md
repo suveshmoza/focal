@@ -5,6 +5,7 @@ Focal is a native photo viewer and non-destructive editor for macOS 14 and later
 ## Using Focal
 
 - **Library.** All Photos includes supported images in your chosen folders and subfolders, newest modification date first. Select a folder in the sidebar to filter. Use the slider beneath the grid to resize thumbnails. Control-click a folder and choose **Remove from Library** to remove its listing and preserve its files.
+- **Browse by date.** Use **Years**, **Months**, or **All Photos** in the center of the toolbar. Select a year to jump to its months, then select a month to reveal its newest photo in the grid. The views use each file’s modification date and respect the selected folder.
 - **Viewer.** Double-click a thumbnail, or select it and press Return. Left and Right follow the grid order when you open from the library. From Finder, they browse the immediate folder in natural filename order. For a folder outside your library, **Browse This Folder…** grants access for the viewing session. Escape returns to the library.
 - **Zoom.** Press ⌘0 to fit and ⌘1 for actual pixels. Pinch to zoom and drag or scroll to pan.
 - **Editing.** Press ⌘E to crop, rotate, flip, or adjust exposure, contrast, and saturation. Crop by dragging a rectangle or entering edge percentages. Use ⌘Z and ⇧⌘Z for undo and redo. **Done** saves the adjustments locally. **Cancel** restores the state at the start of the session. **Revert to Original** clears saved adjustments when committed.

@@ -123,9 +123,23 @@ struct FocalContent: View {
                 PhotoGrid(
                     library: library, folder: model.folder, cellSize: model.cellSize,
                     selection: $model.selection, isPresented: model.photo == nil,
+                    isBrowsingDates: model.libraryView != .allPhotos,
                     onOpen: model.openFromGrid
                 )
-                if library.count(in: model.folder) == 0 {
+                .opacity(model.libraryView == .allPhotos ? 1 : 0)
+                .allowsHitTesting(model.libraryView == .allPhotos)
+                .accessibilityHidden(model.libraryView != .allPhotos)
+                if library.count(in: model.folder) > 0 {
+                    if model.libraryView != .allPhotos {
+                        PhotoTimeline(
+                            library: library, folder: model.folder, view: model.libraryView,
+                            yearToReveal: model.yearToReveal, cellSize: model.cellSize,
+                            onSelect: model.openPeriod
+                        )
+                        .id(model.libraryView)
+                        .id(model.folder)
+                    }
+                } else {
                     VStack(spacing: 10) {
                         if library.isIndexing {
                             ProgressView().controlSize(.small)
