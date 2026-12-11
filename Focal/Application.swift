@@ -168,7 +168,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             sidebar.isCollapsed = current != "library" || !sidebarWanted
             let ids: [String]
             switch current {
-            case "library": ids = ["sidebar","separator","space","libraryView","space","add","open"]
+            case "library":
+                // Keep the toggle against the sidebar divider as it moves.
+                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "add", "open"]
             case "viewer": ids = ["back","space","previous","next","zoom","edit","export"]
             case "editor": ids = ["undo","redo","space","cancel","done"]
             default: ids = []
@@ -250,7 +252,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         item.autovalidates = false
         item.target = self
         item.action = #selector(useToolbar(_:))
-        item.isBordered = true
+        item.isBordered = id.rawValue != "sidebar"
+        if id.rawValue == "sidebar" { item.visibilityPriority = .high }
         item.image = NSImage(systemSymbolName: spec.1, accessibilityDescription: spec.0)
         if ["edit", "cancel", "done"].contains(id.rawValue) {
             let button = NSButton(title: spec.0, target: self, action: #selector(useToolbar(_:)))
