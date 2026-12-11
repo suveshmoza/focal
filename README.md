@@ -1,0 +1,44 @@
+# Focal
+
+Focal is a native photo viewer and non-destructive editor for macOS 14 and later. Open `dist/Focal.app` to get started. Choose folders for the library, or open a photo from Finder with **Open With → Focal**.
+
+## Using Focal
+
+- **Library.** All Photos includes supported images in your chosen folders and subfolders, newest modification date first. Select a folder in the sidebar to filter. Use the slider beneath the grid to resize thumbnails. Control-click a folder and choose **Remove from Library** to remove its listing and preserve its files.
+- **Viewer.** Double-click a thumbnail, or select it and press Return. Left and Right follow the grid order when you open from the library. From Finder, they browse the immediate folder in natural filename order. For a folder outside your library, **Browse This Folder…** grants access for the viewing session. Escape returns to the library.
+- **Zoom.** Press ⌘0 to fit and ⌘1 for actual pixels. Pinch to zoom and drag or scroll to pan.
+- **Editing.** Press ⌘E to crop, rotate, flip, or adjust exposure, contrast, and saturation. Crop by dragging a rectangle or entering edge percentages. Use ⌘Z and ⇧⌘Z for undo and redo. **Done** saves the adjustments locally. **Cancel** restores the state at the start of the session. **Revert to Original** clears saved adjustments when committed.
+- **Export.** Press ⇧⌘E to save an edited JPEG or PNG at the source image’s resolution after cropping. Focal protects the original, including when another path points to the same file.
+- **Files and storage.** The viewer handles JPEG, HEIC/HEIF, PNG, TIFF, and WebP still photos. Focal keeps folder bookmarks, a SQLite index, and edit recipes inside its sandbox. It loads thumbnails on demand and caps the persistent thumbnail cache at 256 MiB. The app uses Apple frameworks and system SQLite.
+
+## Build and test
+
+Open `Focal.xcodeproj` and run the **Focal** scheme, or run these commands from this directory. The Release build uses local ad-hoc signing and includes Apple silicon and Intel binaries. The checked-in project was built with Xcode 27.2.
+
+| Command | Result |
+| --- | --- |
+| `make app` | Build and verify the sandboxed Release bundle at `dist/Focal.app`. |
+| `make check` | Test imaging, indexing, live filesystem changes, viewer navigation, edit persistence, and the AppKit grid. |
+| `make benchmark` | Create an isolated 100,000-file archive, time indexing and reopening, and measure grid scrolling and memory. |
+| `make launch-check` | With the built app closed, time its next launch against your current library. |
+| `make volume-check` | Disconnect and reconnect a temporary disk image and verify the offline index survives. |
+
+Run the checks from a logged-in Mac desktop so AppKit, security-scoped bookmarks, and the system image codecs are available. The test executables create and clean up temporary fixtures.
+
+## Verification
+
+Measured on Apple silicon with macOS 27.2.1. The signed Release app was opened from Finder both while running and after quitting. The live checks covered canceling and granting folder access, natural sibling navigation, editing and exporting a copy, reopening the indexed library, and removing its source. The original and exported files were present after removal.
+
+| Measurement | Result |
+| --- | ---: |
+| Warm launch of the signed app with 100,004 indexed paths, from the Launch Services request to launch completion | 287 ms |
+| Initial index of 100,000 JPEG paths across 100 folders | 3.65 s |
+| Reopen to first 128 cached records during background reconciliation | 6.81 ms |
+| Peak resident memory during the physical archive test | 118 MiB |
+| Warm catalog to first drawable thumbnail in a new grid window | 69 ms |
+| Main-thread scroll and layout across 35 jumps in a 100,000-row grid | 5.16 ms median, 9.12 ms p95 |
+| Peak resident memory in the grid and sidebar-resize test | 115 MiB |
+| Oriented 48 MP JPEG to 320-pixel thumbnail and 2,048-pixel viewer preview | 11 ms and 86 ms |
+| Rotate, crop, adjust, and export the 48 MP source to a 4,000 × 3,000 JPEG | 65 ms |
+
+The indexing benchmark used hard-linked test JPEGs to exercise directory traversal. The scrolling benchmark used a seeded database and actual images for the sampled viewports. The image test used a generated 8,000 × 6,000 JPEG. Its peak resident memory was 405 MiB across fixture generation, decoding, editing, and export. A viewer round-trip test verified that the grid restores keyboard focus and its previous scroll position, and reveals the new selection after moving 50 photos in the viewer. Image tests also checked all eight EXIF orientations, edited output dimensions, source-byte preservation, and cache eviction. Runtime testing covered Apple silicon on macOS 27.2.1.

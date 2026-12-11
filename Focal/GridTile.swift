@@ -1,0 +1,142 @@
+import AppKit
+
+// Layer contents hold only the decoded thumbnail. AppKit can recycle the cell
+// without constructing an NSImage or laying out a SwiftUI tree per photograph.
+private final class ThumbnailSurface: NSView {
+    var photo: CGImage? { didSet { needsDisplay = true } }
+    var showsSelection = false { didSet { needsDisplay = true } }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.contents = photo
+        layer?.contentsGravity = .resizeAspectFill
+        layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        layer?.cornerRadius = 6
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = showsSelection ? 3 : 0
+        layer?.borderColor = NSColor.controlAccentColor.cgColor
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+private final class GridTileView: NSView {
+    let surface = ThumbnailSurface()
+    let caption = NSTextField(labelWithString: "")
+    let unavailable = NSImageView()
+    var openPhoto: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        surface.wantsLayer = true
+        surface.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        caption.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        caption.textColor = .secondaryLabelColor
+        caption.lineBreakMode = .byTruncatingMiddle
+        caption.maximumNumberOfLines = 1
+        caption.alignment = .center
+        unavailable.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+        unavailable.contentTintColor = .secondaryLabelColor
+        unavailable.isHidden = true
+        addSubview(surface)
+        addSubview(caption)
+        addSubview(unavailable)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        surface.setAccessibilityElement(false)
+        caption.setAccessibilityElement(false)
+        unavailable.setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let photoHeight = max(1, bounds.height - 22)
+        surface.frame = NSRect(x: 0, y: 22, width: bounds.width, height: photoHeight)
+        unavailable.frame = NSRect(x: surface.frame.midX - 10, y: surface.frame.midY - 10, width: 20, height: 20)
+        caption.frame = NSRect(x: 2, y: 1, width: max(0, bounds.width - 4), height: 17)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let openPhoto else { return false }
+        openPhoto()
+        return true
+    }
+}
+
+final class GridPhotoTile: NSCollectionViewItem {
+    static let reuse = NSUserInterfaceItemIdentifier("PhotoThumbnail")
+    private struct Request: Equatable {
+        let url: URL
+        let modified: Date
+        let edit: PhotoEdit
+        let pixels: Int
+    }
+
+    private var request: Request?
+    private var task: Task<Void, Never>?
+    private var tile: GridTileView { view as! GridTileView }
+    var url: URL? { request?.url }
+    override func loadView() { view = GridTileView() }
+
+    override var isSelected: Bool {
+        didSet {
+            tile.surface.showsSelection = isSelected
+            tile.caption.textColor = isSelected ? .labelColor : .secondaryLabelColor
+            tile.setAccessibilitySelected(isSelected)
+        }
+    }
+
+    func display(_ item: PhotoItem, edit: PhotoEdit, pixels: Int, pipeline: ImagePipeline, open: @escaping () -> Void) {
+        let next = Request(url: item.url, modified: item.modified, edit: edit, pixels: pixels)
+        tile.openPhoto = open
+        guard next != request else { return }
+        let samePhoto = request?.url == item.url
+        task?.cancel()
+        request = next
+        if !samePhoto { tile.surface.photo = nil }
+        let name = item.url.lastPathComponent
+        tile.caption.stringValue = name
+        tile.toolTip = name
+        tile.setAccessibilityLabel(name)
+        tile.setAccessibilityHelp("Open photo")
+        tile.unavailable.isHidden = true
+        task = Task { [weak self] in
+            do {
+                let image = try await pipeline.thumbnail(
+                    url: next.url, modified: next.modified, edit: next.edit, pixels: next.pixels
+                )
+                guard !Task.isCancelled, let self, self.request == next else { return }
+                self.tile.surface.photo = image
+            } catch {
+                guard !Task.isCancelled, let self, self.request == next else { return }
+                self.tile.surface.photo = nil
+                self.tile.unavailable.isHidden = false
+                self.tile.toolTip = "Preview unavailable: " + name
+                self.tile.setAccessibilityHelp("Preview unavailable. Open photo.")
+            }
+        }
+    }
+
+    func clear() {
+        task?.cancel()
+        task = nil
+        request = nil
+        tile.surface.photo = nil
+        tile.openPhoto = nil
+        tile.unavailable.isHidden = true
+        tile.caption.stringValue = ""
+        tile.toolTip = nil
+        tile.setAccessibilityLabel(nil)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        clear()
+    }
+}

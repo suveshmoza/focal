@@ -1,0 +1,399 @@
+import CoreImage
+import CryptoKit
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Geometry is stored in application order. Crop coordinates are fractions of
+/// the upright image as it appeared when the user made the selection.
+struct PhotoEdit: Codable, Hashable {
+    enum Geometry: Codable, Hashable {
+        case rotateLeft, rotateRight, flipHorizontal, flipVertical
+        case crop(x: Double, y: Double, width: Double, height: Double)
+    }
+
+    var geometry: [Geometry] = []
+    var exposure = 0.0
+    var contrast = 1.0
+    var saturation = 1.0
+
+    mutating func crop(to rect: CGRect) {
+        let r = rect.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard !r.isEmpty, !r.isNull, r.width > 0, r.height > 0,
+              r.width < 1 || r.height < 1 else { return }
+        geometry.append(.crop(x: r.minX, y: r.minY, width: r.width, height: r.height))
+    }
+
+    /// Integral pixel bounds in Core Image's bottom-left coordinate system.
+    fileprivate static func cropBounds(in size: CGSize, x: Double, y: Double,
+                                       width: Double, height: Double) -> CGRect {
+        let left = max(0, min(size.width - 1, (x * size.width).rounded()))
+        let top = max(0, min(size.height - 1, (y * size.height).rounded()))
+        let right = min(size.width, max(left + 1, ((x + width) * size.width).rounded()))
+        let bottom = min(size.height, max(top + 1, ((y + height) * size.height).rounded()))
+        return CGRect(x: left, y: size.height - bottom, width: right - left, height: bottom - top)
+    }
+
+    func outputSize(for uprightSize: CGSize) -> CGSize {
+        geometry.reduce(uprightSize) { size, step in
+            switch step {
+            case .rotateLeft, .rotateRight: return CGSize(width: size.height, height: size.width)
+            case .flipHorizontal, .flipVertical: return size
+            case let .crop(x, y, w, h): return Self.cropBounds(in: size, x: x, y: y, width: w, height: h).size
+            }
+        }
+    }
+}
+
+private struct ImageFile {
+    let source: CGImageSource
+    let index: Int
+    let properties: [CFString: Any]
+    let uprightSize: CGSize
+    let orientation: CGImagePropertyOrientation
+
+    init(_ url: URL) throws {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            throw ImagePipeline.Failure.unreadable
+        }
+        let idx = CGImageSourceGetPrimaryImageIndex(src)
+        guard idx < CGImageSourceGetCount(src),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, idx, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, w > 0,
+              let h = props[kCGImagePropertyPixelHeight] as? Int, h > 0 else {
+            throw ImagePipeline.Failure.unreadable
+        }
+        source = src
+        index = idx
+        properties = props
+        orientation = CGImagePropertyOrientation(rawValue: props[kCGImagePropertyOrientation] as? UInt32 ?? 1) ?? .up
+        uprightSize = orientation.rawValue >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+    }
+
+    func preview(_ pixels: Int, edit: PhotoEdit, maximumSourcePixels: Int? = nil) throws -> CGImage {
+        let output = edit.outputSize(for: uprightSize)
+        let ratio = min(1, CGFloat(max(1, pixels)) / max(output.width, output.height))
+        let sourcePixels = Int(ceil(ratio * max(uprightSize.width, uprightSize.height)))
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, min(sourcePixels, maximumSourcePixels ?? sourcePixels)),
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else {
+            throw ImagePipeline.Failure.unreadable
+        }
+        return image
+    }
+}
+
+private final class WorkCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    func cancel() { lock.withLock { cancelled = true } }
+    func check() throws {
+        if lock.withLock({ cancelled }) { throw CancellationError() }
+    }
+}
+
+private struct ThumbnailKey: Codable, Hashable {
+    let url: URL
+    let date: Date
+    let edit: PhotoEdit
+    let pixels: Int
+}
+
+private final class ImageCacheKey: NSObject {
+    let value: ThumbnailKey
+    init(_ value: ThumbnailKey) { self.value = value }
+    override var hash: Int { value.hashValue }
+    override func isEqual(_ object: Any?) -> Bool { value == (object as? ImageCacheKey)?.value }
+}
+
+/// Disposable compressed thumbnails. Filenames contain only a hash of the
+/// photo identity and edit. All disk access happens on the decode workers.
+private final class ThumbnailDiskCache: @unchecked Sendable {
+    private let folder: URL
+    private let limit: Int
+    private let lock = NSLock()
+    private var total: Int?
+
+    init(folder: URL, limit: Int) {
+        self.folder = folder
+        self.limit = limit
+    }
+
+    func location(for key: ThumbnailKey) -> URL? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let encoded = try? encoder.encode(key) else { return nil }
+        let name = SHA256.hash(data: encoded).map { String(format: "%02x", $0) }.joined()
+        return folder.appendingPathComponent(name)
+    }
+
+    func read(_ url: URL) -> CGImage? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { return nil }
+        // Refresh the eviction order at most daily for frequently viewed photos.
+        if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+           date.timeIntervalSinceNow < -86_400 {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        }
+        return image
+    }
+
+    func write(_ image: CGImage, to url: URL) {
+        let encoded = NSMutableData()
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let type = opaque ? UTType.jpeg : .png
+        guard let dest = CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(dest), encoded.length <= limit else { return }
+
+        lock.withLock {
+            let fm = FileManager.default
+            do {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                if fm.fileExists(atPath: url.path) { return }
+                if total == nil || (total ?? 0) + encoded.length > limit {
+                    let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+                    let children = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+                    let entries = children.compactMap { child -> (URL, Int, Date)? in
+                        guard let values = try? child.resourceValues(forKeys: keys), let bytes = values.fileSize else { return nil }
+                        return (child, bytes, values.contentModificationDate ?? .distantPast)
+                    }
+                    var bytes = entries.reduce(0) { $0 + $1.1 }
+                    if bytes + encoded.length > limit {
+                        for (file, count, _) in entries.sorted(by: { $0.2 < $1.2 }) {
+                            if bytes + encoded.length <= limit * 3 / 4 { break }
+                            try fm.removeItem(at: file)
+                            bytes -= count
+                        }
+                    }
+                    total = bytes
+                }
+                try (encoded as Data).write(to: url, options: .atomic)
+                total = (total ?? 0) + encoded.length
+            } catch {
+                total = nil
+            }
+        }
+    }
+}
+
+private final class PreviewSource {
+    let image: CGImage
+    let pixels: Int
+    let fullLength: Int
+    init(image: CGImage, pixels: Int, fullLength: Int) {
+        self.fullLength = fullLength
+        self.image = image
+        self.pixels = pixels
+    }
+}
+
+final class ImagePipeline: @unchecked Sendable {
+    static let shared = ImagePipeline(thumbnailDirectory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("Focal/Thumbnails-v1", isDirectory: true))
+
+    enum Failure: LocalizedError {
+        case unreadable, unsupportedExport, originalDestination, writing
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: return "Focal couldn’t read this image. Check that the file is available and readable."
+            case .unsupportedExport: return "Choose JPEG or PNG as the export format."
+            case .originalDestination: return "Choose a different filename to preserve the original photo."
+            case .writing: return "The edited photo couldn’t be saved to this location."
+            }
+        }
+    }
+
+    private let workers = OperationQueue()
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let thumbnails = NSCache<ImageCacheKey, CGImage>()
+    private let previewSources = NSCache<ImageCacheKey, PreviewSource>()
+    private let diskCache: ThumbnailDiskCache?
+
+    init(thumbnailDirectory: URL? = nil, diskLimit: Int = 256 * 1024 * 1024) {
+        diskCache = thumbnailDirectory.map { ThumbnailDiskCache(folder: $0, limit: diskLimit) }
+        workers.name = "Focal image rendering"
+        workers.maxConcurrentOperationCount = 2
+        workers.qualityOfService = .userInitiated
+        thumbnails.totalCostLimit = 48 * 1024 * 1024
+        thumbnails.countLimit = 400
+        previewSources.totalCostLimit = 64 * 1024 * 1024
+        previewSources.countLimit = 3
+    }
+
+    private func perform<T>(priority: Operation.QueuePriority,
+                            _ work: @escaping (WorkCancellation) throws -> T) async throws -> T {
+        let token = WorkCancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { result in
+                let op = BlockOperation {
+                    result.resume(with: Result { try autoreleasepool {
+                        try token.check()
+                        let value = try work(token)
+                        try token.check()
+                        return value
+                    } })
+                }
+                op.queuePriority = priority
+                workers.addOperation(op)
+            }
+        } onCancel: { token.cancel() }
+    }
+
+    func thumbnail(url: URL, modified: Date, edit: PhotoEdit, pixels: Int) async throws -> CGImage {
+        let key = ImageCacheKey(ThumbnailKey(url: url, date: modified, edit: edit, pixels: pixels))
+        if let found = thumbnails.object(forKey: key) { return found }
+        return try await perform(priority: .normal) { token in
+            if let found = self.thumbnails.object(forKey: key) { return found }
+            let location = self.diskCache?.location(for: key.value)
+            if let location, let hit = self.diskCache?.read(location) {
+                self.thumbnails.setObject(hit, forKey: key, cost: hit.bytesPerRow * hit.height)
+                return hit
+            }
+            let file = try ImageFile(url)
+            let decoded = try file.preview(pixels, edit: edit, maximumSourcePixels: max(2048, pixels * 3))
+            try token.check()
+            let result = try self.apply(edit, to: decoded)
+            self.thumbnails.setObject(result, forKey: key, cost: result.bytesPerRow * result.height)
+            try token.check()
+            if let location { self.diskCache?.write(result, to: location) }
+            return result
+        }
+    }
+
+    func dimensions(url: URL, edit: PhotoEdit) async throws -> CGSize {
+        try await perform(priority: .veryHigh) { _ in edit.outputSize(for: try ImageFile(url).uprightSize) }
+    }
+
+    func preview(url: URL, edit: PhotoEdit, pixels: Int) async throws -> CGImage {
+        try await perform(priority: .veryHigh) { token in
+            let decoded = try self.previewSource(url: url, edit: edit, pixels: pixels, token: token)
+            try token.check()
+            return try self.apply(edit, to: decoded)
+        }
+    }
+
+    static func fitPixelBudget(_ length: CGFloat) -> Int {
+        max(128, Int(ceil(length / 128)) * 128)
+    }
+
+    func prefetch(url: URL, edit: PhotoEdit, pixels: Int) async {
+        _ = try? await perform(priority: .low) { token in
+            try self.previewSource(url: url, edit: edit, pixels: Self.fitPixelBudget(CGFloat(pixels)), token: token)
+        }
+    }
+
+    private func previewSource(url: URL, edit: PhotoEdit, pixels: Int, token: WorkCancellation) throws -> CGImage {
+        var geometryOnly = PhotoEdit()
+        geometryOnly.geometry = edit.geometry
+        let date = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
+        let key = ImageCacheKey(ThumbnailKey(url: url, date: date, edit: geometryOnly, pixels: 0))
+        let wanted = max(1, pixels)
+        // A nearby prefetched decode can serve a smaller viewport immediately.
+        if let cached = previewSources.object(forKey: key) {
+            let effective = min(wanted, cached.fullLength)
+            if cached.pixels >= effective, cached.pixels - effective <= effective { return cached.image }
+        }
+        let file = try ImageFile(url)
+        let decoded = try file.preview(wanted, edit: edit)
+        try token.check()
+        let cost = decoded.bytesPerRow * decoded.height
+        if cost <= previewSources.totalCostLimit {
+            let size = edit.outputSize(for: file.uprightSize)
+            let fullLength = Int(max(size.width, size.height))
+            previewSources.setObject(PreviewSource(image: decoded, pixels: min(wanted, fullLength),
+                                                   fullLength: fullLength), forKey: key, cost: cost)
+        }
+        return decoded
+    }
+
+    private func transformed(_ edit: PhotoEdit, input: CIImage) -> CIImage {
+        var image = input
+        for step in edit.geometry {
+            switch step {
+            case .rotateLeft: image = image.oriented(.left)
+            case .rotateRight: image = image.oriented(.right)
+            case .flipHorizontal: image = image.oriented(.upMirrored)
+            case .flipVertical: image = image.oriented(.downMirrored)
+            case let .crop(x, y, w, h):
+                let r = PhotoEdit.cropBounds(in: image.extent.size, x: x, y: y, width: w, height: h)
+                image = image.cropped(to: r.offsetBy(dx: image.extent.minX, dy: image.extent.minY))
+            }
+            let origin = image.extent.origin
+            if origin != .zero { image = image.transformed(by: CGAffineTransform(translationX: -origin.x, y: -origin.y)) }
+        }
+        if edit.exposure != 0 {
+            image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: edit.exposure])
+        }
+        if edit.contrast != 1 || edit.saturation != 1 {
+            image = image.applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: edit.contrast,
+                                                                        kCIInputSaturationKey: edit.saturation])
+        }
+        return image
+    }
+
+    private func apply(_ edit: PhotoEdit, to input: CGImage) throws -> CGImage {
+        if edit == PhotoEdit() { return input }
+        return try render(edit, image: CIImage(cgImage: input), space: input.colorSpace)
+    }
+
+    private func render(_ edit: PhotoEdit, image: CIImage, space: CGColorSpace?) throws -> CGImage {
+        let output = transformed(edit, input: image)
+        let rgb = space?.model == .rgb ? space : CGColorSpace(name: CGColorSpace.sRGB)
+        guard let cg = context.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: rgb) else {
+            throw Failure.unreadable
+        }
+        return cg
+    }
+
+    func export(url: URL, edit: PhotoEdit, to destination: URL) async throws {
+        try await perform(priority: .high) { token in
+            let fm = FileManager.default
+            let sourcePath = url.standardizedFileURL.resolvingSymlinksInPath()
+            let destPath = destination.standardizedFileURL.resolvingSymlinksInPath()
+            let idKey: Set<URLResourceKey> = [.fileResourceIdentifierKey]
+            let sourceID = try? sourcePath.resourceValues(forKeys: idKey).fileResourceIdentifier
+            let destID = try? destPath.resourceValues(forKeys: idKey).fileResourceIdentifier
+            guard sourcePath != destPath, !(sourceID?.isEqual(destID) ?? false) else { throw Failure.originalDestination }
+
+            guard let type = UTType(filenameExtension: destination.pathExtension),
+                  [UTType.jpeg, .png].contains(type) else { throw Failure.unsupportedExport }
+            let file = try ImageFile(url)
+            guard let raw = CGImageSourceCreateImageAtIndex(file.source, file.index, nil) else { throw Failure.unreadable }
+            let upright = CIImage(cgImage: raw).oriented(file.orientation)
+            let result = try self.render(edit, image: upright, space: raw.colorSpace)
+            try token.check()
+
+            // Stage the encode on the destination volume so a failed export leaves an existing file intact.
+            let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                     appropriateFor: destination, create: true)
+            defer { try? fm.removeItem(at: staging) }
+            let temp = staging.appendingPathComponent(destination.lastPathComponent)
+            guard let out = CGImageDestinationCreateWithURL(temp as CFURL, type.identifier as CFString, 1, nil) else {
+                throw Failure.writing
+            }
+            var metadata: [CFString: Any] = [kCGImagePropertyOrientation: 1, kCGImageDestinationLossyCompressionQuality: 0.94]
+            if var exif = file.properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+                exif[kCGImagePropertyExifPixelXDimension] = result.width
+                exif[kCGImagePropertyExifPixelYDimension] = result.height
+                metadata[kCGImagePropertyExifDictionary] = exif
+            }
+            if let gps = file.properties[kCGImagePropertyGPSDictionary] { metadata[kCGImagePropertyGPSDictionary] = gps }
+            if type == .jpeg { metadata[kCGImageDestinationBackgroundColor] = CGColor(gray: 1, alpha: 1) }
+            CGImageDestinationAddImage(out, result, metadata as CFDictionary)
+            guard CGImageDestinationFinalize(out) else { throw Failure.writing }
+            try token.check()
+            if fm.fileExists(atPath: destination.path) {
+                _ = try fm.replaceItemAt(destination, withItemAt: temp)
+            } else {
+                try fm.moveItem(at: temp, to: destination)
+            }
+        }
+    }
+}

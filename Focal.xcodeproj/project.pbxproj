@@ -1,0 +1,181 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A10000000000000000000001 = {
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = A10000000000000000000011;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			isa = PBXProject;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A10000000000000000000002;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = A10000000000000000000004;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A10000000000000000000005,
+			);
+		};
+		A10000000000000000000002 = {
+			children = (
+				A10000000000000000000003,
+				A10000000000000000000014,
+				A10000000000000000000004,
+			);
+			isa = PBXGroup;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000003 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Focal;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000004 = {
+			children = (
+				A10000000000000000000006,
+			);
+			isa = PBXGroup;
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000005 = {
+			buildConfigurationList = A10000000000000000000012;
+			buildPhases = (
+				A10000000000000000000007,
+				A10000000000000000000008,
+				A10000000000000000000009,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000003,
+			);
+			isa = PBXNativeTarget;
+			name = Focal;
+			productName = Focal;
+			productReference = A10000000000000000000006;
+			productType = com.apple.product-type.application;
+		};
+		A10000000000000000000006 = {
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			isa = PBXFileReference;
+			path = Focal.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		A10000000000000000000007 = {
+			buildActionMask = 2147483647;
+			files = ();
+			isa = PBXSourcesBuildPhase;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000008 = {
+			buildActionMask = 2147483647;
+			files = ();
+			isa = PBXFrameworksBuildPhase;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000009 = {
+			buildActionMask = 2147483647;
+			files = ();
+			isa = PBXResourcesBuildPhase;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000011 = {
+			buildConfigurations = (
+				A10000000000000000000021,
+				A10000000000000000000022,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+			isa = XCConfigurationList;
+		};
+		A10000000000000000000012 = {
+			buildConfigurations = (
+				A10000000000000000000023,
+				A10000000000000000000024,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+			isa = XCConfigurationList;
+		};
+		A10000000000000000000014 = {
+			children = (
+				A10000000000000000000015,
+				A10000000000000000000016,
+				A10000000000000000000017,
+			);
+			isa = PBXGroup;
+			path = Config;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000015 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000016 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = Focal.entitlements;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000017 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xcconfig;
+			path = Config/Focal.xcconfig;
+			sourceTree = SOURCE_ROOT;
+		};
+		A10000000000000000000021 = {
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_TESTABILITY = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = -Onone;
+				SWIFT_VERSION = 5.0;
+			};
+			isa = XCBuildConfiguration;
+			name = Debug;
+		};
+		A10000000000000000000022 = {
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = -O;
+				SWIFT_VERSION = 5.0;
+			};
+			isa = XCBuildConfiguration;
+			name = Release;
+		};
+		A10000000000000000000023 = {
+			baseConfigurationReference = A10000000000000000000017;
+			buildSettings = {};
+			isa = XCBuildConfiguration;
+			name = Debug;
+		};
+		A10000000000000000000024 = {
+			baseConfigurationReference = A10000000000000000000017;
+			buildSettings = {
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+			};
+			isa = XCBuildConfiguration;
+			name = Release;
+		};
+	};
+	rootObject = A10000000000000000000001;
+}

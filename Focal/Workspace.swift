@@ -1,0 +1,443 @@
+import AppKit
+import Combine
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Retains a file or folder grant for exactly as long as its viewer session needs it.
+private final class FileGrant {
+    let url: URL
+    private let started: Bool
+
+    init(_ url: URL) {
+        self.url = url
+        started = url.startAccessingSecurityScopedResource()
+    }
+
+    deinit {
+        if started { url.stopAccessingSecurityScopedResource() }
+    }
+}
+
+@MainActor
+final class Workspace: ObservableObject {
+    let library: PhotoLibrary
+    @Published var folder: UUID?
+    @Published var selection: URL?
+    @Published var cellSize: Double = {
+        let stored = UserDefaults.standard.double(forKey: "thumbnailSize")
+        return stored > 0 ? min(256, max(100, stored)) : 164
+    }() {
+        didSet { UserDefaults.standard.set(cellSize, forKey: "thumbnailSize") }
+    }
+    @Published private(set) var photo: URL?
+    @Published private(set) var position = 0
+    @Published private(set) var total = 0
+    @Published private(set) var needsFolderAccess = false
+    @Published private(set) var isEditing = false
+    @Published private(set) var edit = PhotoEdit()
+    @Published var isCropping = false
+    @Published var zoom: PhotoZoom = .fit
+    @Published private(set) var isExporting = false
+
+    private enum Origin { case grid(UUID?), finder }
+    private var origin: Origin = .finder
+    private var siblings = [URL]()
+    private var fileGrant: FileGrant?
+    private var folderGrant: FileGrant?
+    private var listing: Task<Void, Never>?
+    private var prefetch: Task<Void, Never>?
+    private var libraryUpdates: AnyCancellable?
+    private var initialEdit = PhotoEdit()
+    private var undoStack = [PhotoEdit]()
+    private var redoStack = [PhotoEdit]()
+    private var lastSlider: String?
+    private var lastChange = TimeInterval.zero
+
+    init(library: PhotoLibrary) {
+        self.library = library
+        libraryUpdates = library.$revision.dropFirst()
+            .debounce(for: .milliseconds(120), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.reconcileGridPosition() }
+    }
+
+    var selectedFolder: LibraryFolder? { library.folders.first { $0.id == folder } }
+    var libraryTitle: String { selectedFolder?.url.lastPathComponent ?? "All Photos" }
+    var canPrevious: Bool { photo != nil && !isEditing && position > 0 && total > 0 }
+    var canNext: Bool { photo != nil && !isEditing && position + 1 < total }
+    var canUndo: Bool { isEditing && !undoStack.isEmpty }
+    var canRedo: Bool { isEditing && !redoStack.isEmpty }
+
+    func chooseLibraryFolder(_ id: UUID?) {
+        selection = nil
+        folder = id
+    }
+
+    func chooseFolders() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Photo Folders"
+        panel.prompt = "Add Folders"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        present(panel) { [weak self] in
+            self?.library.addFolders(panel.urls)
+        }
+    }
+
+    func reconnect(_ item: LibraryFolder) {
+        let panel = NSOpenPanel()
+        panel.title = "Reconnect \(item.url.lastPathComponent)"
+        panel.prompt = "Reconnect"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        if FileManager.default.fileExists(atPath: item.url.path) { panel.directoryURL = item.url }
+        present(panel) { [weak self] in
+            if let url = panel.url { self?.library.reconnect(item.id, to: url) }
+        }
+    }
+
+    func removeFolder(_ id: UUID) {
+        if folder == id { chooseLibraryFolder(nil) }
+        library.removeFolder(id)
+    }
+
+    func choosePhoto() {
+        let panel = NSOpenPanel()
+        panel.title = "Open Photo"
+        panel.prompt = "Open"
+        panel.allowedContentTypes = [.jpeg, .png, .heic, .heif, .tiff, .webP]
+        present(panel) { [weak self] in
+            if let url = panel.url { self?.openExternal(url) }
+        }
+    }
+
+    func openExternal(_ url: URL) {
+        guard url.isFileURL, SupportedPhotoFiles.contains(url) else {
+            message("Unsupported Image", "Choose a JPEG, HEIC, HEIF, PNG, TIFF, or WebP photo.")
+            return
+        }
+        guard finishEditingBeforeLeaving() else { return }
+        let grant = FileGrant(url)
+        let target = url.resolvingSymlinksInPath().standardizedFileURL
+        let parent = target.deletingLastPathComponent()
+        let reusableFolder = folderGrant.flatMap { grant in
+            grant.url.resolvingSymlinksInPath().standardizedFileURL.path == parent.path ? grant : nil
+        }
+        clearNavigation()
+        fileGrant = grant
+        folderGrant = reusableFolder
+        origin = .finder
+        show(target)
+        siblings = [target]
+        total = 1
+        if reusableFolder != nil || library.containsAuthorized(target) {
+            listSiblings(of: target)
+        } else {
+            needsFolderAccess = true
+        }
+    }
+
+    func openFromGrid(_ url: URL) {
+        guard finishEditingBeforeLeaving() else { return }
+        clearNavigation()
+        origin = .grid(folder)
+        selection = url
+        position = library.index(of: url, in: folder) ?? 0
+        total = library.count(in: folder)
+        show(url)
+        prefetchNeighbors()
+    }
+
+    func browseParent() {
+        guard let photo else { return }
+        let parent = photo.deletingLastPathComponent()
+        let panel = NSOpenPanel()
+        panel.title = "Browse This Folder"
+        panel.message = "Choose “\(parent.lastPathComponent)” to browse its photos with the arrow keys."
+        panel.prompt = "Browse Folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.directoryURL = parent
+        present(panel) { [weak self] in
+            guard let self, self.photo == photo, let url = panel.url else { return }
+            let chosen = url.standardizedFileURL.resolvingSymlinksInPath()
+            let required = parent.standardizedFileURL.resolvingSymlinksInPath()
+            guard chosen.path == required.path else {
+                self.message("Choose the Containing Folder", "Select “\(parent.lastPathComponent)” to browse the photos next to this one.")
+                return
+            }
+            self.folderGrant = FileGrant(url)
+            self.listSiblings(of: photo)
+        }
+    }
+
+    private func listSiblings(of target: URL) {
+        listing?.cancel()
+        let directory = target.deletingLastPathComponent()
+        let task = Task.detached(priority: .userInitiated) { () throws -> [URL] in
+            let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            return try entries.filter { url in
+                try Task.checkCancellation()
+                return SupportedPhotoFiles.contains(url) &&
+                    (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            }.sorted { left, right in
+                let result = left.lastPathComponent.localizedStandardCompare(right.lastPathComponent)
+                return result == .orderedSame ? left.path < right.path : result == .orderedAscending
+            }
+        }
+        listing = Task { [weak self] in
+            do {
+                let urls = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                guard !Task.isCancelled, let self, self.photo == target else { return }
+                let index = urls.firstIndex { $0.standardizedFileURL.path == target.path }
+                self.siblings = index == nil ? [target] : urls
+                self.position = index ?? 0
+                self.total = self.siblings.count
+                self.needsFolderAccess = false
+                self.prefetchNeighbors()
+            } catch {
+                guard !Task.isCancelled, let self, self.photo == target else { return }
+                self.needsFolderAccess = true
+            }
+        }
+    }
+
+    private func clearNavigation() {
+        listing?.cancel()
+        prefetch?.cancel()
+        siblings.removeAll()
+        fileGrant = nil
+        folderGrant = nil
+        needsFolderAccess = false
+        total = 0
+        position = 0
+    }
+
+    private func show(_ url: URL) {
+        photo = url
+        edit = library.savedEdit(for: url)
+        initialEdit = edit
+        isEditing = false
+        isCropping = false
+        zoom = .fit
+        resetHistory()
+    }
+
+    private func url(at index: Int) -> URL? {
+        guard index >= 0, index < total else { return nil }
+        switch origin {
+        case .finder: return siblings.indices.contains(index) ? siblings[index] : nil
+        case .grid(let folder): return library.page(in: folder, offset: index, limit: 1).first?.url
+        }
+    }
+
+    func step(_ delta: Int) {
+        guard photo != nil, !isEditing, let next = url(at: position + delta) else { return }
+        position += delta
+        if case .grid = origin { selection = next }
+        show(next)
+        prefetchNeighbors()
+    }
+
+    private func prefetchNeighbors() {
+        prefetch?.cancel()
+        let adjacent = [position + 1, position - 1].compactMap { url(at: $0) }
+        let window = NSApp.mainWindow
+        let size = window?.contentView?.bounds.size ?? CGSize(width: 800, height: 600)
+        let pixels = Int(max(size.width, size.height) * (window?.backingScaleFactor ?? 2))
+        let requests = adjacent.map { ($0, library.savedEdit(for: $0)) }
+        prefetch = Task(priority: .utility) {
+            for (url, edit) in requests {
+                guard !Task.isCancelled else { return }
+                await ImagePipeline.shared.prefetch(url: url, edit: edit, pixels: pixels)
+            }
+        }
+    }
+
+    private func reconcileGridPosition() {
+        guard let photo, case .grid(let id) = origin else { return }
+        if let index = library.index(of: photo, in: id) {
+            position = index
+            total = library.count(in: id)
+        } else {
+            position = 0
+            total = 1
+        }
+    }
+
+    func backToLibrary() {
+        guard finishEditingBeforeLeaving() else { return }
+        clearNavigation()
+        photo = nil
+    }
+
+    func beginEditing() {
+        guard photo != nil, !isEditing else { return }
+        initialEdit = edit
+        resetHistory()
+        isEditing = true
+    }
+
+    func updateEdit(_ next: PhotoEdit) {
+        guard isEditing, next != edit else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        var slider: String?
+        if next.geometry == edit.geometry {
+            if next.exposure != edit.exposure { slider = "exposure" }
+            else if next.contrast != edit.contrast { slider = "contrast" }
+            else if next.saturation != edit.saturation { slider = "saturation" }
+        }
+        if slider == nil || slider != lastSlider || now - lastChange > 0.5 {
+            undoStack.append(edit)
+            if undoStack.count > 200 { undoStack.removeFirst() }
+        }
+        lastSlider = slider
+        lastChange = now
+        redoStack.removeAll()
+        edit = next
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        lastSlider = nil
+        redoStack.append(edit)
+        edit = previous
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        lastSlider = nil
+        undoStack.append(edit)
+        edit = next
+    }
+
+    private func resetHistory() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+        lastSlider = nil
+    }
+
+    @discardableResult
+    func commit() -> Bool {
+        guard let photo else { return false }
+        do {
+            try library.saveEdit(edit, for: photo)
+            initialEdit = edit
+            isEditing = false
+            isCropping = false
+            resetHistory()
+            return true
+        } catch {
+            message("Couldn’t Save Adjustments", error.localizedDescription)
+            return false
+        }
+    }
+
+    func cancelEditing() {
+        edit = initialEdit
+        isEditing = false
+        isCropping = false
+        resetHistory()
+    }
+
+    func revert() {
+        guard let photo else { return }
+        if isEditing {
+            updateEdit(PhotoEdit())
+        } else {
+            do {
+                try library.saveEdit(PhotoEdit(), for: photo)
+                edit = PhotoEdit()
+                initialEdit = edit
+            } catch { message("Couldn’t Revert Photo", error.localizedDescription) }
+        }
+    }
+
+    func finishEditingBeforeLeaving() -> Bool {
+        guard isEditing else { return true }
+        guard edit != initialEdit else { cancelEditing(); return true }
+        let alert = NSAlert()
+        alert.messageText = "Save your adjustments?"
+        alert.informativeText = "Focal can remember these edits for “\(photo?.lastPathComponent ?? "this photo")”."
+        alert.addButton(withTitle: "Save Edits")
+        alert.addButton(withTitle: "Discard")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return commit()
+        case .alertSecondButtonReturn: cancelEditing(); return true
+        default: return false
+        }
+    }
+
+    func exportCopy() {
+        guard let photo, !isExporting else { return }
+        let panel = NSSavePanel()
+        let format = ExportFormatPicker(panel: panel)
+        panel.title = "Export Edited Copy"
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = photo.deletingPathExtension().lastPathComponent + " – Edited.jpg"
+        panel.allowedContentTypes = [.jpeg]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.accessoryView = format.view
+        let recipe = edit
+        let sourceAccess = [fileGrant, folderGrant]
+        present(panel) { [weak self, format] in
+            guard let self, let destination = panel.url else { return }
+            _ = format
+            self.isExporting = true
+            Task {
+                let outputAccess = FileGrant(destination)
+                do { try await ImagePipeline.shared.export(url: photo, edit: recipe, to: destination) }
+                catch { self.message("Couldn’t Export Photo", error.localizedDescription) }
+                withExtendedLifetime((sourceAccess, outputAccess)) {}
+                self.isExporting = false
+            }
+        }
+    }
+
+    func message(_ title: String, _ detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        if let window = NSApp.mainWindow, window.attachedSheet == nil {
+            alert.beginSheetModal(for: window)
+        } else { alert.runModal() }
+    }
+
+    private func present(_ panel: NSSavePanel, onAccept: @escaping () -> Void) {
+        if let window = NSApp.mainWindow {
+            panel.beginSheetModal(for: window) { if $0 == .OK { onAccept() } }
+        } else if panel.runModal() == .OK { onAccept() }
+    }
+}
+
+@MainActor
+private final class ExportFormatPicker: NSObject {
+    let view: NSStackView
+    private weak var panel: NSSavePanel?
+    private let popup = NSPopUpButton()
+
+    init(panel: NSSavePanel) {
+        self.panel = panel
+        view = NSStackView(views: [NSTextField(labelWithString: "Format"), popup])
+        super.init()
+        view.spacing = 12
+        view.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        view.setFrameSize(view.fittingSize)
+        popup.addItems(withTitles: ["JPEG", "PNG"])
+        popup.setAccessibilityLabel("Export format")
+        popup.target = self
+        popup.action = #selector(changeFormat)
+        view.setFrameSize(view.fittingSize)
+    }
+
+    @objc private func changeFormat() {
+        guard let panel else { return }
+        let png = popup.indexOfSelectedItem == 1
+        let stem = (panel.nameFieldStringValue as NSString).deletingPathExtension
+        panel.allowedContentTypes = [png ? .png : .jpeg]
+        panel.nameFieldStringValue = stem + (png ? ".png" : ".jpg")
+    }
+}

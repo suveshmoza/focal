@@ -1,0 +1,190 @@
+import AppKit
+import SwiftUI
+
+@MainActor private final class Interaction: ObservableObject {
+    @Published var selection: URL?
+    @Published var gridVisible = true
+    var opened: URL?
+}
+
+private struct GridHarness: View {
+    @ObservedObject var library: PhotoLibrary
+    @ObservedObject var interaction: Interaction
+    let pipeline: ImagePipeline
+    var body: some View {
+        PhotoGrid(library: library, folder: nil, cellSize: 140, selection: $interaction.selection,
+                  isPresented: interaction.gridVisible, imagePipeline: pipeline) {
+            interaction.opened = $0
+        }
+    }
+}
+
+@main private enum GridChecks {
+    static let total = 100_000
+
+    @MainActor static func main() throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("Focal-grid-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        let databaseURL = scratch.appendingPathComponent("catalog.sqlite")
+        let imageFolder = scratch.appendingPathComponent("fixture")
+        try FileManager.default.createDirectory(at: imageFolder, withIntermediateDirectories: false)
+        let samples = stride(from: 0, through: 99_000, by: 3_000).map { $0 } + [total - 1]
+        try seed(databaseURL, imageFolder, samples: samples)
+        let openStarted = ProcessInfo.processInfo.systemUptime
+        let library = PhotoLibrary(databaseURL: databaseURL, watchChanges: false)
+        precondition(library.count(in: nil) == total)
+        let interaction = Interaction()
+        let pipeline = ImagePipeline(thumbnailDirectory: scratch.appendingPathComponent("thumbnails"))
+        let hosting = NSHostingView(rootView: GridHarness(library: library, interaction: interaction, pipeline: pipeline))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = hosting
+        // The window stays behind any other windows. Attaching it to the window
+        // server exercises AppKit's real visible-item lifecycle and clipping.
+        window.orderBack(nil)
+        // Measure the warm catalog from opening its connection through the first
+        // window with a decoded, drawable thumbnail, including main-loop work.
+        let timeout = openStarted + 5
+        while !hasDrawableThumbnail(in: hosting) {
+            precondition(ProcessInfo.processInfo.systemUptime < timeout, "First thumbnail did not appear")
+            spin(for: 0.002)
+        }
+        let windowSeconds = ProcessInfo.processInfo.systemUptime - openStarted
+        hosting.layoutSubtreeIfNeeded()
+        guard let collection = findCollection(in: hosting),
+              let layout = collection.collectionViewLayout as? PhotoGridLayout,
+              let scroll = collection.enclosingScrollView else { fatalError("Grid was not mounted") }
+        precondition(collection.numberOfItems(inSection: 0) == total)
+        let viewport = scroll.contentSize
+        precondition(viewport.width > 900 && viewport.height > 600)
+        let first = IndexPath(item: 0, section: 0)
+        precondition(layout.layoutAttributesForItem(at: first) != nil)
+
+        var elapsed: [Double] = []
+        var maxVisible = 0
+        for index in samples {
+            let target = IndexPath(item: index, section: 0)
+            let started = ProcessInfo.processInfo.systemUptime
+            collection.scrollToItems(at: [target], scrollPosition: .centeredVertically)
+            collection.layoutSubtreeIfNeeded()
+            let visible = collection.visibleItems()
+            elapsed.append((ProcessInfo.processInfo.systemUptime - started) * 1000)
+            precondition(!visible.isEmpty && visible.count < 120, "Collection created too many views")
+            maxVisible = max(maxVisible, visible.count)
+            guard let frame = layout.layoutAttributesForItem(at: target)?.frame,
+                  collection.visibleRect.intersects(frame) else { fatalError("Scroll missed item " + String(index)) }
+            spin(for: 0.008)
+        }
+        let lastURL = url(total - 1, imageFolder)
+        interaction.selection = lastURL
+        spin(for: 0.03)
+        precondition(collection.selectionIndexPaths.first?.item == total - 1)
+        let lastPosition = collection.visibleRect.minY
+        interaction.selection = url(total - 2, imageFolder)
+        spin(for: 0.03)
+        precondition(abs(lastPosition - collection.visibleRect.minY) < 1, "Nearby selection moved the viewport")
+        key(36, "\r", in: collection, window: window)
+        precondition(interaction.opened == interaction.selection, "Return did not open selected file")
+        key(123, "\u{F702}", in: collection, window: window)
+        precondition(interaction.selection == url(total - 3, imageFolder), "Left arrow did not move selection")
+        interaction.selection = url(0, imageFolder)
+        spin(for: 0.25)
+        guard collection.visibleRect.minY < viewport.height && collection.selectionIndexPaths.contains(first) else {
+            fatalError("Selection reveal failed: origin " + String(describing: collection.visibleRect.origin)
+                       + ", selected " + String(describing: collection.selectionIndexPaths.first))
+        }
+        guard let tile = collection.item(at: first) as? GridPhotoTile else { fatalError("First tile is missing") }
+        precondition(tile.view.accessibilityLabel() == "000000.png")
+        precondition(tile.view.accessibilityPerformPress() && interaction.opened == interaction.selection)
+        let openedIndex = 30_000
+        interaction.selection = url(openedIndex, imageFolder)
+        spin(for: 0.03)
+        collection.scrollToItems(at: [IndexPath(item: openedIndex, section: 0)], scrollPosition: .centeredVertically)
+        spin(for: 0.03)
+        let savedY = scroll.contentView.documentVisibleRect.minY
+        for returningIndex in [openedIndex, openedIndex + 50] {
+            interaction.gridVisible = false
+            spin(for: 0.03)
+            window.setContentSize(NSSize(width: 1250, height: 680))
+            spin(for: 0.03)
+            interaction.selection = url(returningIndex, imageFolder)
+            spin(for: 0.03)
+            interaction.gridVisible = true
+            spin(for: 0.03)
+            window.setContentSize(NSSize(width: 1000, height: 680))
+            spin(for: 0.05)
+            let path = IndexPath(item: returningIndex, section: 0)
+            let bounds = scroll.contentView.documentVisibleRect
+            precondition(layout.layoutAttributesForItem(at: path)!.frame.intersects(bounds), "Returned selection is offscreen")
+            precondition(collection.selectionIndexPaths.contains(path), "Returned selection differs from the photo")
+            precondition(window.firstResponder === collection, "Grid did not regain keyboard focus")
+            if returningIndex == openedIndex { precondition(abs(savedY - bounds.minY) < 1, "Scroll position was lost") }
+        }
+        let sorted = elapsed.sorted()
+        let p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
+        print(String(format: "Warm catalog open to first drawable thumbnail in a new window: %.3f s.", windowSeconds))
+        print(String(format: "%d synthetic rows, %d AppKit scroll jumps, up to %d visible tiles, median %.2f ms, p95 %.2f ms (main-thread scroll/layout; thumbnail decoding is asynchronous).",
+                     total, elapsed.count, maxVisible, sorted[sorted.count / 2], p95))
+    }
+
+    static func url(_ index: Int, _ folder: URL) -> URL {
+        folder.appendingPathComponent(String(format: "%06d.png", index))
+    }
+
+    static func seed(_ databaseURL: URL, _ folder: URL, samples: [Int]) throws {
+        let db = try LibraryDatabase(path: databaseURL.path)
+        try db.run("""
+            WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n+1<?)
+            INSERT INTO photos(path, modified) SELECT ? || printf('%06d.png',n), 1 FROM seq
+            """, [.integer(total), .text(folder.path + "/")])
+        let source = folder.appendingPathComponent("source.png")
+        let raster = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8,
+                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                      bytesPerRow: 0, bitsPerPixel: 0)!
+        memset(raster.bitmapData!, 0xBB, raster.bytesPerRow * raster.pixelsHigh)
+        try raster.representation(using: .png, properties: [:])!.write(to: source)
+        // Only the rows that can enter a tested viewport need on-disk images.
+        for index in samples {
+            for row in max(0, index - 64)...min(total - 1, index + 64) {
+                try FileManager.default.linkItem(at: source, to: url(row, folder))
+            }
+        }
+    }
+
+    @MainActor static func findCollection(in view: NSView) -> NSCollectionView? {
+        if let collection = view as? NSCollectionView { return collection }
+        for child in view.subviews {
+            if let collection = findCollection(in: child) { return collection }
+        }
+        return nil
+    }
+
+    @MainActor static func hasDrawableThumbnail(in hosting: NSView) -> Bool {
+        hosting.layoutSubtreeIfNeeded()
+        guard let collection = findCollection(in: hosting) else { return false }
+        return collection.visibleItems().contains { item in
+            item.view.subviews.contains { view in
+                guard view.wantsUpdateLayer, let contents = view.layer?.contents else { return false }
+                return CFGetTypeID(contents as CFTypeRef) == CGImage.typeID
+            }
+        }
+    }
+
+    @MainActor static func spin(for seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    @MainActor static func key(_ code: UInt16, _ text: String, in collection: NSCollectionView, window: NSWindow) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                     windowNumber: window.windowNumber, context: nil, characters: text,
+                                     charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+        collection.keyDown(with: event)
+    }
+}

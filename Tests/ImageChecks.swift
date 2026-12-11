@@ -1,0 +1,187 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+@main
+struct ImageChecks {
+    struct CheckError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static func check(_ condition: Bool, _ message: String) throws {
+        if !condition { throw CheckError(message: message) }
+    }
+
+    static let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    static func createPhoto(_ url: URL, type: UTType, width: Int, height: Int,
+                            orientation: CGImagePropertyOrientation = .up) throws {
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: rgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            throw CheckError(message: "Cannot allocate fixture")
+        }
+        let hw = CGFloat(width) / 2, hh = CGFloat(height) / 2
+        let colors: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+            (1, 0, 0, 0, hh), (0, 1, 0, hw, hh), (0, 0, 1, 0, 0), (1, 1, 0, hw, 0)
+        ]
+        for (r, g, b, x, y) in colors {
+            ctx.setFillColor(red: r, green: g, blue: b, alpha: 1)
+            ctx.fill(CGRect(x: x, y: y, width: hw, height: hh))
+        }
+        guard let image = ctx.makeImage(), let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)
+        else { throw CheckError(message: "Cannot encode fixture: " + type.identifier) }
+        let props: [CFString: Any] = [kCGImagePropertyOrientation: orientation.rawValue,
+                                      kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:08:10 12:13:14"]]
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        try check(CGImageDestinationFinalize(dest), "Encoding " + type.identifier)
+    }
+
+    static func sample(_ image: CGImage, _ x: Double, _ y: Double) throws -> [Int] {
+        let pixelRect = CGRect(x: floor(x * Double(image.width)), y: floor(y * Double(image.height)), width: 1, height: 1)
+        guard let pixel = image.cropping(to: pixelRect) else { throw CheckError(message: "Missing sample") }
+        var buffer = [UInt8](repeating: 0, count: 4)
+        try buffer.withUnsafeMutableBytes {
+            guard let ctx = CGContext(data: $0.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: rgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { throw CheckError(message: "Cannot allocate sample") }
+            ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return buffer.prefix(3).map(Int.init)
+    }
+
+    static func quadrantNames(_ image: CGImage) throws -> String {
+        let swatches = [("R", [255, 0, 0]), ("G", [0, 255, 0]), ("B", [0, 0, 255]), ("Y", [255, 255, 0])]
+        var names = ""
+        for (x, y) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+            let color = try sample(image, x, y)
+            guard let match = swatches.min(by: { a, b in
+                zip(a.1, color).reduce(0) { $0 + abs($1.0 - $1.1) } < zip(b.1, color).reduce(0) { $0 + abs($1.0 - $1.1) }
+            }) else { throw CheckError(message: "Missing color match") }
+            names += match.0
+        }
+        return names
+    }
+
+    static func source(_ url: URL) throws -> CGImageSource {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw CheckError(message: "Missing output") }
+        return src
+    }
+
+    static func main() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("Focal-ImageChecks-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let disk = dir.appendingPathComponent("cache", isDirectory: true)
+        let pipeline = ImagePipeline(thumbnailDirectory: disk, diskLimit: 8 * 1024)
+        let original = dir.appendingPathComponent("original.jpg")
+        try createPhoto(original, type: .jpeg, width: 128, height: 80)
+        let originalBytes = try Data(contentsOf: original)
+        for (type, ext) in [(UTType.jpeg, "jpg"), (.png, "png"), (.tiff, "tiff"), (.heic, "heic"), (.heic, "heif")] {
+            let file = dir.appendingPathComponent("input." + ext)
+            try createPhoto(file, type: type, width: 128, height: 80)
+            let preview = try await pipeline.preview(url: file, edit: PhotoEdit(), pixels: 160)
+            try check(preview.width == 128 && preview.height == 80, "Dimensions for " + ext)
+        }
+
+        // Image I/O decodes WebP. This tiny lossless fixture came from the supplied logo.
+        let webp = dir.appendingPathComponent("input.webp")
+        let encoded = "UklGRlYAAABXRUJQVlA4TEoAAAAvA4AAECdApG0z/0rmbPj8QtS0bcCUfVFOGr3IpG3q30TNlZnYQ5htNJrBTPu+BxXbDliq/0iFQjaS4OR+BHsEh3AGF9H/uH52AA=="
+        try Data(base64Encoded: encoded)!.write(to: webp)
+        let webpPreview = try await pipeline.preview(url: webp, edit: PhotoEdit(), pixels: 160)
+        try check(webpPreview.width == 4 && webpPreview.height == 3, "WebP decoding")
+
+        let orientations: [String] = ["RGBY", "GRYB", "YBGR", "BYRG", "RBGY", "BRYG", "YGBR", "GYRB"]
+        for n in 1...8 {
+            let file = dir.appendingPathComponent("oriented-\(n).tiff")
+            try createPhoto(file, type: .tiff, width: 128, height: 80, orientation: CGImagePropertyOrientation(rawValue: UInt32(n))!)
+            let preview = try await pipeline.preview(url: file, edit: PhotoEdit(), pixels: 160)
+            let names = try quadrantNames(preview)
+            try check(names == orientations[n - 1], "EXIF \(n) preview: \(names)")
+            let dest = dir.appendingPathComponent("oriented-\(n).png")
+            try await pipeline.export(url: file, edit: PhotoEdit(), to: dest)
+            let output = try await pipeline.preview(url: dest, edit: PhotoEdit(), pixels: 160)
+            try check(try quadrantNames(output) == names, "EXIF \(n) export")
+        }
+
+        var edit = PhotoEdit()
+        edit.geometry.append(.rotateRight)
+        edit.crop(to: CGRect(x: 0.5, y: 0, width: 0.5, height: 1))
+        edit.geometry.append(.flipVertical)
+        let exported = dir.appendingPathComponent("edited.jpg")
+        try await pipeline.export(url: original, edit: edit, to: exported)
+        let actual = try await pipeline.preview(url: exported, edit: PhotoEdit(), pixels: 256)
+        try check(actual.width == 40 && actual.height == 128, "Rotated crop dimensions")
+        try check(try quadrantNames(actual) == "GGRR", "Rotated crop coordinates or flip")
+        let props = CGImageSourceCopyPropertiesAtIndex(try source(exported), 0, nil) as? [CFString: Any]
+        let exif = props?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        try check(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:08:10 12:13:14", "Metadata lost")
+        edit.exposure = -1
+        edit.saturation = 0
+        edit.contrast = 0.8
+        try await pipeline.export(url: original, edit: edit, to: exported)
+        let adjusted = try await pipeline.preview(url: exported, edit: PhotoEdit(), pixels: 256)
+        let gray = try sample(adjusted, 0.5, 0.25)
+        try check(abs(gray[0] - gray[1]) < 4 && abs(gray[0] - gray[2]) < 4, "Saturation adjustment")
+        try check(try Data(contentsOf: original) == originalBytes, "Original changed during export")
+        let link = dir.appendingPathComponent("hard-link.jpg")
+        try fm.linkItem(at: original, to: link)
+        for refused in [original, link] {
+            do {
+                try await pipeline.export(url: original, edit: edit, to: refused)
+                throw CheckError(message: "Original overwrite was allowed")
+            } catch ImagePipeline.Failure.originalDestination {}
+        }
+        let bad = dir.appendingPathComponent("broken.png")
+        try Data([1, 2, 3]).write(to: bad)
+        let before = try Data(contentsOf: exported)
+        do {
+            try await pipeline.export(url: bad, edit: edit, to: exported)
+            throw CheckError(message: "Corrupt input accepted")
+        } catch ImagePipeline.Failure.unreadable {}
+        try check(try Data(contentsOf: exported) == before, "Existing export damaged on failure")
+
+        let large = dir.appendingPathComponent("large.jpg")
+        try autoreleasepool { try createPhoto(large, type: .jpeg, width: 8000, height: 6000, orientation: .right) }
+        let started = Date()
+        let thumb = try await pipeline.thumbnail(url: large, modified: .distantPast, edit: PhotoEdit(), pixels: 320)
+        try check(thumb.width == 240 && thumb.height == 320, "48 MP downsampling")
+        print(String(format: "48 MP JPEG to 240 × 320 thumbnail in %.3f s", -started.timeIntervalSinceNow))
+        let size = try await pipeline.dimensions(url: large, edit: PhotoEdit())
+        try check(size == CGSize(width: 6000, height: 8000), "48 MP upright dimensions")
+        let viewerStart = ProcessInfo.processInfo.systemUptime
+        let largePreview = try await pipeline.preview(url: large, edit: PhotoEdit(), pixels: 2048)
+        try check(largePreview.width == 1536 && largePreview.height == 2048, "48 MP viewer preview dimensions")
+        let viewerTime = ProcessInfo.processInfo.systemUptime - viewerStart
+        var largeEdit = PhotoEdit()
+        largeEdit.geometry.append(.rotateRight)
+        largeEdit.crop(to: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+        largeEdit.exposure = 0.3
+        let largeCopy = dir.appendingPathComponent("large-edited.jpg")
+        let exportStart = ProcessInfo.processInfo.systemUptime
+        try await pipeline.export(url: large, edit: largeEdit, to: largeCopy)
+        let exportedSize = try await pipeline.dimensions(url: largeCopy, edit: PhotoEdit())
+        try check(exportedSize == CGSize(width: 4000, height: 3000), "48 MP original-resolution crop export")
+        print(String(format: "48 MP viewer preview %.3f s, original-resolution crop and export %.3f s",
+                     viewerTime, ProcessInfo.processInfo.systemUptime - exportStart))
+
+
+        let date = Date()
+        _ = try await pipeline.thumbnail(url: original, modified: date, edit: PhotoEdit(), pixels: 96)
+        try fm.moveItem(at: original, to: dir.appendingPathComponent("temporarily-moved.jpg"))
+        let second = ImagePipeline(thumbnailDirectory: disk, diskLimit: 8 * 1024)
+        let fromDisk = try await second.thumbnail(url: original, modified: date, edit: PhotoEdit(), pixels: 96)
+        try check(fromDisk.width == 96 && fromDisk.height == 60, "Persistent cache missed a previous thumbnail")
+        for step in 0..<12 {
+            var variant = PhotoEdit()
+            variant.exposure = Double(step) / 10
+            _ = try await pipeline.thumbnail(url: link, modified: date, edit: variant, pixels: 96)
+        }
+        let cacheFiles = try fm.contentsOfDirectory(at: disk, includingPropertiesForKeys: [.fileSizeKey])
+        let total = try cacheFiles.reduce(0) { $0 + (try $1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+        try check(total <= 8 * 1024, "Disk cache exceeded its byte limit")
+        print("Image checks passed.")
+    }
+}

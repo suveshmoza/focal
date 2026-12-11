@@ -1,0 +1,263 @@
+import AppKit
+import SwiftUI
+import Combine
+
+@main
+enum FocalApp {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.setActivationPolicy(.regular)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private lazy var model = Workspace(library: PhotoLibrary())
+    private lazy var main = FocalWindow(model: model)
+    private lazy var commands = FocalCommands(model: model, window: main)
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        commands.install()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        main.present()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let url = urls.first {
+            model.openExternal(url)
+            main.present()
+        }
+    }
+
+    func application(_ sender: NSApplication, openFile filename: String) -> Bool {
+        application(sender, open: [URL(fileURLWithPath: filename)])
+        return true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        main.present()
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        model.finishEditingBeforeLeaving() ? .terminateNow : .terminateCancel
+    }
+}
+
+@MainActor
+final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+    private let model: Workspace
+    private let split = NSSplitViewController()
+    private let sidebar: NSSplitViewItem
+    private var subscriptions = Set<AnyCancellable>()
+    private var monitor: Any?
+    private var mode = ""
+    private var pendingRefresh = false
+    private var sidebarWanted = !UserDefaults.standard.bool(forKey: "hideSidebar")
+
+    init(model: Workspace) {
+        self.model = model
+        let source = NSHostingController(rootView: LibrarySidebar(model: model, library: model.library))
+        sidebar = NSSplitViewItem(sidebarWithViewController: source)
+        sidebar.minimumThickness = 168
+        sidebar.maximumThickness = 320
+        sidebar.preferredThicknessFraction = 0.2
+        sidebar.canCollapse = true
+        sidebar.allowsFullHeightLayout = true
+
+        let content = NSHostingController(rootView: FocalContent(model: model, library: model.library))
+        let contentItem = NSSplitViewItem(contentListWithViewController: content)
+        contentItem.minimumThickness = 420
+        contentItem.canCollapse = false
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 735),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        super.init(window: window)
+        split.splitView.isVertical = true
+        split.addSplitViewItem(sidebar)
+        split.addSplitViewItem(contentItem)
+        window.contentViewController = split
+        window.minSize = NSSize(width: 660, height: 430)
+        window.setContentSize(NSSize(width: 1100, height: 735))
+        window.center()
+        window.setFrameAutosaveName("Focal Main Window")
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.toolbarStyle = .unified
+        window.delegate = self
+        let toolbar = NSToolbar(identifier: "FocalWindowToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        refresh()
+        model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
+        model.library.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window, self.window?.attachedSheet == nil,
+                  NSApp.modalWindow == nil, self.model.photo != nil,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
+            switch event.keyCode {
+            case 53:
+                if self.model.isEditing { self.model.cancelEditing() } else { self.model.backToLibrary() }
+            case 123 where !self.model.isEditing: self.model.step(-1)
+            case 124 where !self.model.isEditing: self.model.step(1)
+            default: return event
+            }
+            return nil
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(model:)") }
+
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+    func present() {
+        refresh()
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard model.finishEditingBeforeLeaving() else { return false }
+        model.backToLibrary()
+        return true
+    }
+
+    func toggleSidebar() {
+        guard model.photo == nil, !model.library.folders.isEmpty else { return }
+        sidebarWanted = sidebar.isCollapsed
+        UserDefaults.standard.set(!sidebarWanted, forKey: "hideSidebar")
+        sidebar.isCollapsed = !sidebarWanted
+    }
+
+    private func scheduleRefresh() {
+        guard !pendingRefresh else { return }
+        pendingRefresh = true
+        DispatchQueue.main.async { [weak self] in
+            self?.pendingRefresh = false
+            self?.refresh()
+        }
+    }
+
+    private func refresh() {
+        guard let window, let toolbar = window.toolbar else { return }
+        let current: String
+        if let url = model.photo {
+            current = model.isEditing ? "editor" : "viewer"
+            window.title = url.lastPathComponent
+            window.subtitle = model.isEditing ? "Editing" : (model.total > 1 ? "\((model.position + 1).formatted()) of \(model.total.formatted())" : "")
+            window.representedURL = url
+        } else {
+            current = model.library.folders.isEmpty ? "welcome" : "library"
+            window.title = current == "welcome" ? "Focal" : model.libraryTitle
+            window.subtitle = ""
+            window.representedURL = nil
+        }
+        if mode != current {
+            mode = current
+            sidebar.isCollapsed = current != "library" || !sidebarWanted
+            let ids: [String]
+            switch current {
+            case "library": ids = ["sidebar","space","add","open"]
+            case "viewer": ids = ["back","space","previous","next","zoom","edit","export"]
+            case "editor": ids = ["undo","redo","space","cancel","done"]
+            default: ids = []
+            }
+            while !toolbar.items.isEmpty { toolbar.removeItem(at: 0) }
+            for (i, id) in ids.enumerated() {
+                toolbar.insertItem(withItemIdentifier: id == "space" ? .flexibleSpace : NSToolbarItem.Identifier(id), at: i)
+            }
+            if current != "library" { window.makeFirstResponder(nil) }
+        }
+        for item in toolbar.items {
+            item.isEnabled = enabled(item.itemIdentifier.rawValue)
+            if let button = item.view as? NSButton { button.isEnabled = item.isEnabled }
+        }
+    }
+
+    private func enabled(_ id: String) -> Bool {
+        switch id {
+        case "previous": return model.canPrevious
+        case "next": return model.canNext
+        case "undo": return model.canUndo
+        case "redo": return model.canRedo
+        case "export": return !model.isExporting
+        default: return true
+        }
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        ["sidebar","open","add","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
+            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace]
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        let spec: (String, String)
+        switch id.rawValue {
+        case "sidebar": spec = ("Toggle Sidebar","sidebar.left")
+        case "open": spec = ("Open Photo…","photo.badge.plus")
+        case "add": spec = ("Add Folder…","folder.badge.plus")
+        case "back": spec = ("Back to Library","chevron.backward")
+        case "previous": spec = ("Previous Photo","chevron.left")
+        case "next": spec = ("Next Photo","chevron.right")
+        case "zoom": spec = ("Toggle Actual Size and Fit","arrow.up.left.and.down.right.magnifyingglass")
+        case "edit": spec = ("Edit","slider.horizontal.3")
+        case "export": spec = ("Export Edited Copy…","square.and.arrow.up")
+        case "cancel": spec = ("Cancel","xmark")
+        case "done": spec = ("Done","checkmark")
+        case "undo": spec = ("Undo","arrow.uturn.backward")
+        case "redo": spec = ("Redo","arrow.uturn.forward")
+        default: return nil
+        }
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.label = spec.0
+        item.paletteLabel = spec.0
+        item.toolTip = spec.0
+        item.autovalidates = false
+        item.target = self
+        item.action = #selector(useToolbar(_:))
+        item.isBordered = true
+        item.image = NSImage(systemSymbolName: spec.1, accessibilityDescription: spec.0)
+        if ["edit", "cancel", "done"].contains(id.rawValue) {
+            let button = NSButton(title: spec.0, target: self, action: #selector(useToolbar(_:)))
+            button.identifier = NSUserInterfaceItemIdentifier(id.rawValue)
+            button.bezelStyle = .texturedRounded
+            if id.rawValue == "done" { button.bezelColor = .controlAccentColor }
+            if id.rawValue == "edit" { button.image = item.image; button.imagePosition = .imageLeading }
+            item.view = button
+        }
+        return item
+    }
+
+    @objc private func useToolbar(_ sender: AnyObject) {
+        let id = (sender as? NSToolbarItem)?.itemIdentifier.rawValue ?? (sender as? NSButton)?.identifier?.rawValue
+        switch id {
+        case "sidebar": toggleSidebar()
+        case "open": model.choosePhoto()
+        case "add": model.chooseFolders()
+        case "back": model.backToLibrary()
+        case "previous": model.step(-1)
+        case "next": model.step(1)
+        case "zoom": model.zoom = model.zoom == .actual ? .fit : .actual
+        case "edit": model.beginEditing()
+        case "export": model.exportCopy()
+        case "undo": model.undo()
+        case "redo": model.redo()
+        case "cancel": model.cancelEditing()
+        case "done": model.commit()
+        default: break
+        }
+    }
+}
+
