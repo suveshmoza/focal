@@ -54,6 +54,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     private let model: Workspace
     private let split = NSSplitViewController()
     private let sidebar: NSSplitViewItem
+    private let photoTransition = PhotoTransition()
     private var subscriptions = Set<AnyCancellable>()
     private var monitor: Any?
     private var mode = ""
@@ -70,7 +71,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         sidebar.canCollapse = true
         sidebar.allowsFullHeightLayout = true
 
-        let content = NSHostingController(rootView: FocalContent(model: model, library: model.library))
+        let content = NSHostingController(rootView: FocalContent(model: model, library: model.library,
+                                                                 photoTransition: photoTransition))
         let contentItem = NSSplitViewItem(contentListWithViewController: content)
         contentItem.minimumThickness = 420
         contentItem.canCollapse = false
@@ -80,6 +82,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                               backing: .buffered, defer: false)
         super.init(window: window)
         split.splitView.isVertical = true
+        split.splitView.wantsLayer = true
         split.addSplitViewItem(sidebar)
         split.addSplitViewItem(contentItem)
         window.contentViewController = split
@@ -99,6 +102,12 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         toolbar.centeredItemIdentifiers = [NSToolbarItem.Identifier("libraryView")]
         window.toolbar = toolbar
         refresh()
+        model.$photo.dropFirst().sink { [weak self] next in
+            guard let self else { return }
+            self.photoTransition.change(from: self.model.photo, to: next, in: self.window, fromGrid: self.model.browsingGrid)
+        }.store(in: &subscriptions)
+        model.$isEditing.filter { $0 }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
+        model.$zoom.filter { $0 != .fit }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
         model.library.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -130,8 +139,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard model.finishEditingBeforeLeaving() else { return false }
         model.backToLibrary()
+        photoTransition.cancel()
         return true
     }
+
+    func windowWillStartLiveResize(_ notification: Notification) { photoTransition.cancel() }
 
     func toggleSidebar() {
         guard model.photo == nil, !model.library.folders.isEmpty else { return }
@@ -142,7 +154,15 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             window?.makeFirstResponder(nil)
         }
         UserDefaults.standard.set(!sidebarWanted, forKey: "hideSidebar")
-        sidebar.isCollapsed = !sidebarWanted
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || NSApp.currentEvent?.type == .keyDown {
+            sidebar.isCollapsed = !sidebarWanted
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.24
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+                sidebar.animator().isCollapsed = !sidebarWanted
+            }
+        }
     }
 
     private func scheduleRefresh() {

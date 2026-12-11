@@ -24,12 +24,14 @@ struct PhotoCanvas: View {
     let edit: PhotoEdit
     @Binding var zoom: PhotoZoom
     let isCropping: Bool
+    var onPreview: ((URL, CGImage) -> Void)?
     let onCrop: (CGRect) -> Void
 
     @Environment(\.displayScale) private var displayScale
     @State private var photo: DisplayPhoto?
     @State private var loadError: (url: URL, message: String)?
     @State private var retry = 0
+    @State private var progressURL: URL?
 
     var body: some View {
         GeometryReader { geometry in
@@ -38,10 +40,15 @@ struct PhotoCanvas: View {
             let pixels = ImagePipeline.fitPixelBudget(longestSide)
             let request = PreviewRequest(url: url, edit: edit, viewportPixels: pixels, retry: retry, zoom: zoom)
             ZStack {
-                if let photo, photo.request.url == url {
-                    ImageSurface(photo: photo, zoom: $zoom, cropping: isCropping && photo.request.edit == edit,
-                                 onCrop: onCrop)
-                        .accessibilityLabel(url.lastPathComponent)
+                if let photo {
+                    // Leave the last frame mounted until its replacement is ready.
+                    // Never apply gestures or edits to a pending photo's placeholder.
+                    let current = photo.request.url == url
+                    ImageSurface(photo: photo, url: url, zoom: $zoom,
+                                 cropping: isCropping && photo.request.edit == edit, onCrop: onCrop)
+                        .allowsHitTesting(current)
+                        .accessibilityHidden(!current)
+                        .accessibilityLabel(photo.request.url.lastPathComponent)
                 }
                 if let loadError, loadError.url == url {
                     ContentUnavailableView {
@@ -52,7 +59,16 @@ struct PhotoCanvas: View {
                         Button("Try Again") { retry += 1 }
                     }
                 } else if photo?.request.url != url {
-                    ProgressView().controlSize(.small).accessibilityLabel("Opening photo")
+                    Color.clear.task(id: url) {
+                        progressURL = nil
+                        try? await Task.sleep(for: .milliseconds(150))
+                        if !Task.isCancelled { progressURL = url }
+                    }
+                    if progressURL == url {
+                        ProgressView().controlSize(.small).accessibilityLabel("Opening photo")
+                            .padding(10)
+                            .background(.regularMaterial, in: Circle())
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -64,7 +80,7 @@ struct PhotoCanvas: View {
 
     @MainActor
     private func load(_ request: PreviewRequest) async {
-        if photo?.request.url != request.url { photo = nil }
+        guard !Task.isCancelled else { return }
         loadError = nil
         do {
             // Give a live pinch priority over decoding at each intermediate scale.
@@ -82,17 +98,23 @@ struct PhotoCanvas: View {
             let pixels = max(1, Int(ceil(min(length, desired))))
             let image = try await ImagePipeline.shared.preview(url: request.url, edit: request.edit, pixels: pixels)
             try Task.checkCancellation()
+            progressURL = nil
+            onPreview?(request.url, image)
             photo = DisplayPhoto(request: request, image: image, fullSize: size)
         } catch is CancellationError {
             return
         } catch {
-            if !Task.isCancelled { loadError = (request.url, error.localizedDescription) }
+            if !Task.isCancelled {
+                photo = nil
+                loadError = (request.url, error.localizedDescription)
+            }
         }
     }
 }
 
 private struct ImageSurface: NSViewRepresentable {
     let photo: DisplayPhoto
+    let url: URL
     @Binding var zoom: PhotoZoom
     let cropping: Bool
     let onCrop: (CGRect) -> Void
@@ -100,17 +122,25 @@ private struct ImageSurface: NSViewRepresentable {
     func makeNSView(context: Context) -> ImageSurfaceView { ImageSurfaceView() }
 
     func updateNSView(_ view: ImageSurfaceView, context: Context) {
-        view.onZoom = { zoom = $0 }
-        view.onCrop = onCrop
-        view.update(photo: photo, zoom: zoom, cropping: cropping)
+        let current = photo.request.url == url
+        view.onZoom = current ? { zoom = $0 } : nil
+        view.onCrop = current ? onCrop : nil
+        view.update(photo: photo, url: url, zoom: zoom, cropping: cropping,
+                    reduceMotion: context.environment.accessibilityReduceMotion)
     }
 }
 
-private final class ImageSurfaceView: NSView {
+final class ImageSurfaceView: NSView {
     var onZoom: ((PhotoZoom) -> Void)?
     var onCrop: ((CGRect) -> Void)?
     private var rendered: CGImage?
-    private var displayed: NSImage?
+    private let imageLayer = CALayer()
+    private let shade = CAShapeLayer()
+    private let guides = CAShapeLayer()
+    private var requestedURL: URL?
+    private var lastRequestTime: CFTimeInterval = 0
+    private var crossfade = false
+    private var reduceMotion = false
     private var imageURL: URL?
     private var fullSize = CGSize.zero
     private var zoom = PhotoZoom.fit
@@ -122,8 +152,45 @@ private final class ImageSurfaceView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { cropping }
 
-    func update(photo: DisplayPhoto, zoom: PhotoZoom, cropping: Bool) {
-        if imageURL != photo.request.url || fullSize != photo.fullSize {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.addSublayer(imageLayer)
+        shade.fillRule = .evenOdd
+        shade.fillColor = NSColor.black.withAlphaComponent(0.5).cgColor
+        guides.strokeColor = NSColor.white.withAlphaComponent(0.75).cgColor
+        guides.fillColor = nil
+        layer?.addSublayer(shade)
+        layer?.addSublayer(guides)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var transitionPhoto: (url: URL, image: CGImage, rect: CGRect)? {
+        guard let imageURL, imageURL == requestedURL, let rendered else { return nil }
+        return (imageURL, rendered, presentedRect)
+    }
+
+    fileprivate func update(photo: DisplayPhoto, url: URL, zoom: PhotoZoom,
+                            cropping: Bool, reduceMotion: Bool) {
+        self.reduceMotion = reduceMotion
+        if requestedURL != url {
+            let now = CACurrentMediaTime()
+            let event = NSApp?.currentEvent
+            let held = event?.type == .keyDown && event?.isARepeat == true
+            crossfade = !held && now - lastRequestTime > 0.15
+            requestedURL = url
+            lastRequestTime = now
+            layer?.removeAnimation(forKey: "transition")
+            dragStart = nil
+            previousPoint = nil
+        }
+        guard photo.request.url == url else { return }
+        let switching = imageURL != url
+        let resizing = fullSize != photo.fullSize
+        let zoomChanged = self.zoom != zoom
+        if switching || resizing {
             pan = .zero
             selection = nil
         }
@@ -131,20 +198,25 @@ private final class ImageSurfaceView: NSView {
             selection = nil
             window?.invalidateCursorRects(for: self)
         }
-        imageURL = photo.request.url
-        fullSize = photo.fullSize
-        if rendered !== photo.image {
-            rendered = photo.image
-            displayed = NSImage(cgImage: photo.image, size: CGSize(width: photo.image.width, height: photo.image.height))
+        if reduceMotion || cropping || resizing || switching {
+            imageLayer.removeAnimation(forKey: "zoom")
         }
+        if switching, imageURL != nil, crossfade, !reduceMotion {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.125
+            layer?.add(fade, forKey: "transition")
+        }
+        imageURL = url
+        fullSize = photo.fullSize
         self.cropping = cropping
-        if self.zoom != zoom {
+        if zoomChanged {
             self.zoom = zoom
             window?.invalidateCursorRects(for: self)
             if zoom == .fit { pan = .zero }
         }
         constrainPan()
-        needsDisplay = true
+        updateLayers(image: photo.image, animateZoom: zoomChanged && !switching && !resizing)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel(photo.request.url.lastPathComponent)
@@ -184,37 +256,65 @@ private final class ImageSurfaceView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         constrainPan()
-        needsDisplay = true
+        updateLayers()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        guard let displayed else { return }
-        NSGraphicsContext.current?.imageInterpolation = .high
-        displayed.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        if cropping, let selection {
-            let shade = NSBezierPath(rect: imageRect.intersection(bounds))
-            shade.append(NSBezierPath(rect: selection))
-            shade.windingRule = .evenOdd
-            NSColor.black.withAlphaComponent(0.5).setFill()
-            shade.fill()
-            NSColor.white.setStroke()
-            let border = NSBezierPath(rect: selection)
-            border.lineWidth = 1.5
-            border.stroke()
-            let grid = NSBezierPath()
-            for fraction in [CGFloat(1.0 / 3), CGFloat(2.0 / 3)] {
-                let x = selection.minX + selection.width * fraction
-                let y = selection.minY + selection.height * fraction
-                grid.move(to: CGPoint(x: x, y: selection.minY))
-                grid.line(to: CGPoint(x: x, y: selection.maxY))
-                grid.move(to: CGPoint(x: selection.minX, y: y))
-                grid.line(to: CGPoint(x: selection.maxX, y: y))
-            }
-            NSColor.white.withAlphaComponent(0.5).setStroke()
-            grid.lineWidth = 0.5
-            grid.stroke()
+    private var presentedRect: CGRect {
+        guard imageLayer.animation(forKey: "zoom") != nil else { return imageLayer.frame }
+        return imageLayer.presentation()?.frame ?? imageLayer.frame
+    }
+
+    // Only animate the transform. A higher resolution preview may arrive
+    // during a zoom without restarting it or changing its destination.
+    private func updateLayers(image: CGImage? = nil, animateZoom: Bool = false) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if let image, image !== rendered {
+            rendered = image
+            imageLayer.contents = image
         }
+        let target = imageRect
+        let center = CGPoint(x: target.midX, y: target.midY)
+        if imageLayer.position != center || imageLayer.bounds.size != target.size {
+            let from = presentedRect
+            imageLayer.removeAnimation(forKey: "zoom")
+            imageLayer.position = center
+            imageLayer.bounds = CGRect(origin: .zero, size: target.size)
+            if animateZoom, !reduceMotion, !cropping, !from.isEmpty, !target.isEmpty {
+                let animation = CABasicAnimation(keyPath: "transform")
+                let initial = CGAffineTransform(a: from.width / target.width, b: 0, c: 0,
+                                               d: from.height / target.height,
+                                               tx: from.midX - target.midX, ty: from.midY - target.midY)
+                animation.fromValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(initial))
+                animation.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                animation.duration = 0.2
+                animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+                imageLayer.add(animation, forKey: "zoom")
+            }
+        }
+        guard cropping, let selection else {
+            shade.path = nil
+            guides.path = nil
+            return
+        }
+        shade.frame = bounds
+        guides.frame = bounds
+        let mask = CGMutablePath()
+        mask.addRect(target.intersection(bounds))
+        mask.addRect(selection)
+        shade.path = mask
+        let grid = CGMutablePath()
+        grid.addRect(selection)
+        for fraction in [CGFloat(1.0 / 3), CGFloat(2.0 / 3)] {
+            let x = selection.minX + selection.width * fraction
+            let y = selection.minY + selection.height * fraction
+            grid.move(to: CGPoint(x: x, y: selection.minY))
+            grid.addLine(to: CGPoint(x: x, y: selection.maxY))
+            grid.move(to: CGPoint(x: selection.minX, y: y))
+            grid.addLine(to: CGPoint(x: selection.maxX, y: y))
+        }
+        guides.path = grid
     }
 
     override func resetCursorRects() {
@@ -226,7 +326,7 @@ private final class ImageSurfaceView: NSView {
     }
 
     private func changeZoom(to mode: PhotoZoom, around anchor: CGPoint) {
-        let original = imageRect
+        let original = presentedRect
         guard original.width > 0, original.height > 0 else { return }
         let local = CGPoint(x: (anchor.x - original.minX) / original.width,
                             y: (anchor.y - original.minY) / original.height)
@@ -236,15 +336,16 @@ private final class ImageSurfaceView: NSView {
         pan = CGPoint(x: anchor.x - (updated.minX + local.x * updated.width),
                       y: anchor.y - (updated.minY + local.y * updated.height))
         constrainPan()
-        needsDisplay = true
+        updateLayers(animateZoom: mode == .fit || mode == .actual)
         window?.invalidateCursorRects(for: self)
         onZoom?(mode)
     }
 
     override func magnify(with event: NSEvent) {
-        guard dragStart == nil else { return }
+        guard dragStart == nil, fullSize.width > 0 else { return }
         let lowerLimit = min(fitScale, 0.1)
-        let scale = min(max(8, fitScale), max(lowerLimit, currentScale * (1 + event.magnification)))
+        let start = presentedRect.width * backing / fullSize.width
+        let scale = min(max(8, fitScale), max(lowerLimit, start * (1 + event.magnification)))
         changeZoom(to: .scale(scale), around: convert(event.locationInWindow, from: nil))
     }
 
@@ -252,7 +353,18 @@ private final class ImageSurfaceView: NSView {
         changeZoom(to: zoom == .fit ? .actual : .fit, around: convert(event.locationInWindow, from: nil))
     }
 
+    private func interruptZoomForPan() {
+        guard imageLayer.animation(forKey: "zoom") != nil, fullSize.width > 0 else { return }
+        let rect = presentedRect
+        guard rect.width > bounds.width || rect.height > bounds.height else { return }
+        imageLayer.removeAnimation(forKey: "zoom")
+        zoom = .scale(rect.width * backing / fullSize.width)
+        pan = CGPoint(x: rect.midX - bounds.midX, y: rect.midY - bounds.midY)
+        onZoom?(zoom)
+    }
+
     override func scrollWheel(with event: NSEvent) {
+        interruptZoomForPan()
         if imageRect.width <= bounds.width && imageRect.height <= bounds.height {
             super.scrollWheel(with: event)
             return
@@ -261,7 +373,7 @@ private final class ImageSurfaceView: NSView {
         pan.x += event.scrollingDeltaX * multiplier
         pan.y += event.scrollingDeltaY * multiplier
         constrainPan()
-        needsDisplay = true
+        updateLayers()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -286,12 +398,13 @@ private final class ImageSurfaceView: NSView {
             selection = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                                width: abs(end.x - start.x), height: abs(end.y - start.y))
         } else if let previous = previousPoint {
+            interruptZoomForPan()
             pan.x += point.x - previous.x
             pan.y += point.y - previous.y
             previousPoint = point
             constrainPan()
         }
-        needsDisplay = true
+        updateLayers()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -299,7 +412,7 @@ private final class ImageSurfaceView: NSView {
             dragStart = nil
             previousPoint = nil
             selection = nil
-            needsDisplay = true
+            updateLayers()
             window?.invalidateCursorRects(for: self)
         }
         if let selection, selection.width >= 4, selection.height >= 4 {

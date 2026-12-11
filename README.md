@@ -8,6 +8,7 @@ Focal is a native photo viewer and non-destructive editor for macOS 14 and later
 - **Browse by date.** Use **Years**, **Months**, or **All Photos** in the center of the toolbar. Select a year to jump to its months, then select a month to reveal its newest photo in the grid. The views use each file’s modification date and respect the selected folder.
 - **Viewer.** Double-click a thumbnail, or select it and press Return. Left and Right follow the grid order when you open from the library. From Finder, they browse the immediate folder in natural filename order. For a folder outside your library, **Browse This Folder…** grants access for the viewing session. Escape returns to the library.
 - **Zoom.** Press ⌘0 to fit and ⌘1 for actual pixels. Pinch to zoom and drag or scroll to pan.
+- **Motion.** Photos expand from the grid and return to the thumbnail of the last photo you viewed. Holding an arrow key skips fades. Enable **Reduce Motion** in **System Settings → Accessibility → Display** to skip zoom and slide animations.
 - **Editing.** Press ⌘E to crop, rotate, flip, or adjust exposure, contrast, and saturation. Crop by dragging a rectangle or entering edge percentages. Use ⌘Z and ⇧⌘Z for undo and redo. **Done** saves the adjustments locally. **Cancel** restores the state at the start of the session. **Revert to Original** clears saved adjustments when committed.
 - **Export.** Press ⇧⌘E to save an edited JPEG or PNG at the source image’s resolution after cropping. Focal protects the original, including when another path points to the same file.
 - **Files and storage.** The viewer handles JPEG, HEIC/HEIF, PNG, TIFF, and WebP still photos. Focal keeps folder bookmarks, a SQLite index, and edit recipes inside its sandbox. It loads thumbnails on demand and caps the persistent thumbnail cache at 256 MiB. The app uses Apple frameworks and system SQLite.
@@ -19,7 +20,7 @@ Open `Focal.xcodeproj` and run the **Focal** scheme, or run these commands from 
 | Command | Result |
 | --- | --- |
 | `make app` | Build and verify the sandboxed Release bundle at `dist/Focal.app`. |
-| `make check` | Test imaging, indexing, live filesystem changes, viewer navigation, edit persistence, and the AppKit grid. |
+| `make check` | Test imaging, indexing, live filesystem changes, viewer navigation and zoom, edit persistence, and grid selection after sidebar reflow. |
 | `make benchmark` | Create an isolated 100,000-file archive, time indexing and reopening, and measure grid scrolling and memory. |
 | `make launch-check` | With the built app closed, time its next launch against your current library. |
 | `make volume-check` | Disconnect and reconnect a temporary disk image and verify the offline index survives. |

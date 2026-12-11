@@ -71,6 +71,7 @@ struct PhotoGrid: NSViewRepresentable {
     var isPresented: Bool = true
     var isBrowsingDates: Bool = false
     var imagePipeline: ImagePipeline = .shared
+    var onRestoredTile: ((GridPhotoTile) -> Void)?
     let onOpen: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -193,7 +194,16 @@ struct PhotoGrid: NSViewRepresentable {
                 scroll.contentView.scroll(to: viewport.origin)
                 scroll.reflectScrolledClipView(scroll.contentView)
                 self.reconcileSelection(reveal: true)
-                if abs(viewport.width - scroll.contentSize.width) < 1 { self.libraryViewport = nil }
+                if abs(viewport.width - scroll.contentSize.width) < 1 {
+                    self.libraryViewport = nil
+                    if let onRestoredTile = self.parent.onRestoredTile,
+                       let path = collection.selectionIndexPaths.first {
+                        collection.layoutSubtreeIfNeeded()
+                        if let tile = collection.item(at: path) as? GridPhotoTile, tile.url == self.selectedURL {
+                            onRestoredTile(tile)
+                        }
+                    }
+                }
             }
         }
 

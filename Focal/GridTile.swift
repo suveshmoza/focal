@@ -82,6 +82,25 @@ final class GridPhotoTile: NSCollectionViewItem {
     private var task: Task<Void, Never>?
     private var tile: GridTileView { view as! GridTileView }
     var url: URL? { request?.url }
+    var thumbnail: CGImage? { tile.surface.photo }
+
+    func thumbnailFrame(in container: NSView) -> CGRect {
+        tile.surface.convert(tile.surface.bounds, to: container)
+    }
+
+    // Hide the duplicate thumbnail until the returning image reaches its cell.
+    func reveal(after delay: TimeInterval) {
+        let reveal = CABasicAnimation(keyPath: "opacity")
+        reveal.fromValue = 0
+        reveal.toValue = 1
+        reveal.duration = 0.08
+        reveal.beginTime = CACurrentMediaTime() + delay
+        reveal.fillMode = .backwards
+        tile.surface.layer?.add(reveal, forKey: "reveal")
+    }
+
+    func cancelReveal() { tile.surface.layer?.removeAnimation(forKey: "reveal") }
+
     override func loadView() { view = GridTileView() }
 
     override var isSelected: Bool {
@@ -99,7 +118,10 @@ final class GridPhotoTile: NSCollectionViewItem {
         let samePhoto = request?.url == item.url
         task?.cancel()
         request = next
-        if !samePhoto { tile.surface.photo = nil }
+        if !samePhoto {
+            cancelReveal()
+            tile.surface.photo = nil
+        }
         let name = item.url.lastPathComponent
         tile.caption.stringValue = name
         tile.toolTip = name
@@ -124,6 +146,7 @@ final class GridPhotoTile: NSCollectionViewItem {
     }
 
     func clear() {
+        cancelReveal()
         task?.cancel()
         task = nil
         request = nil

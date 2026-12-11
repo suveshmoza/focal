@@ -68,6 +68,8 @@ struct LibrarySidebar: View {
 struct FocalContent: View {
     @ObservedObject var model: Workspace
     @ObservedObject var library: PhotoLibrary
+    let photoTransition: PhotoTransition
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dropTarget = false
 
     var body: some View {
@@ -124,6 +126,7 @@ struct FocalContent: View {
                     library: library, folder: model.folder, cellSize: model.cellSize,
                     selection: $model.selection, isPresented: model.photo == nil,
                     isBrowsingDates: model.libraryView != .allPhotos,
+                    onRestoredTile: photoTransition.restored,
                     onOpen: model.openFromGrid
                 )
                 .opacity(model.libraryView == .allPhotos ? 1 : 0)
@@ -138,6 +141,7 @@ struct FocalContent: View {
                         )
                         .id(model.libraryView)
                         .id(model.folder)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
                     }
                 } else {
                     VStack(spacing: 10) {
@@ -155,6 +159,8 @@ struct FocalContent: View {
                     .padding(20)
                 }
             }
+            .animation(.timingCurve(0.23, 1, 0.32, 1, duration: reduceMotion ? 0.1 : 0.2), value: model.libraryView)
+            .clipped()
             Divider()
             HStack(spacing: 8) {
                 if library.isIndexing {
@@ -195,14 +201,14 @@ struct FocalContent: View {
                 Divider()
             }
             HStack(spacing: 0) {
-                PhotoCanvas(url: url, edit: model.edit, zoom: $model.zoom, isCropping: model.isCropping) { rect in
+                PhotoCanvas(url: url, edit: model.edit, zoom: $model.zoom, isCropping: model.isCropping,
+                            onPreview: photoTransition.previewReady) { rect in
                     var edit = model.edit
                     edit.crop(to: rect)
                     model.updateEdit(edit)
                     model.isCropping = false
                 }
                 if model.isEditing {
-                    Divider()
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Edit Photo").font(.title2.weight(.semibold))
                             .padding(.horizontal, 18).padding(.top, 18)
@@ -216,8 +222,12 @@ struct FocalContent: View {
                     }
                     .frame(width: 245)
                     .background(.background)
+                    .overlay(alignment: .leading) { Divider() }
+                    .transition(.move(edge: .trailing))
                 }
             }
+            .animation(reduceMotion ? nil : .timingCurve(0.32, 0.72, 0, 1, duration: 0.24), value: model.isEditing)
+            .clipped()
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }

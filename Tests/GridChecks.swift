@@ -6,6 +6,7 @@ import SwiftUI
     @Published var gridVisible = true
     @Published var browsingDates = false
     var opened: URL?
+    var restored: (url: URL, frame: CGRect)?
 }
 
 private struct GridHarness: View {
@@ -15,7 +16,10 @@ private struct GridHarness: View {
     var body: some View {
         PhotoGrid(library: library, folder: nil, cellSize: 140, selection: $interaction.selection,
                   isPresented: interaction.gridVisible, isBrowsingDates: interaction.browsingDates,
-                  imagePipeline: pipeline) {
+                  imagePipeline: pipeline, onRestoredTile: { tile in
+            guard let url = tile.url, let root = tile.view.window?.contentView else { return }
+            interaction.restored = (url, tile.thumbnailFrame(in: root))
+        }) {
             interaction.opened = $0
         }
     }
@@ -112,6 +116,7 @@ private struct GridHarness: View {
         spin(for: 0.03)
         let savedY = scroll.contentView.documentVisibleRect.minY
         for returningIndex in [openedIndex, openedIndex + 50] {
+            interaction.restored = nil
             interaction.gridVisible = false
             spin(for: 0.03)
             window.setContentSize(NSSize(width: 1250, height: 680))
@@ -127,6 +132,11 @@ private struct GridHarness: View {
             precondition(layout.layoutAttributesForItem(at: path)!.frame.intersects(bounds), "Returned selection is offscreen")
             precondition(collection.selectionIndexPaths.contains(path), "Returned selection differs from the photo")
             precondition(window.firstResponder === collection, "Grid did not regain keyboard focus")
+            let cell = layout.layoutAttributesForItem(at: path)!.frame
+            let imageFrame = CGRect(x: cell.minX, y: cell.minY, width: cell.width, height: cell.width)
+            precondition(interaction.restored?.url == interaction.selection, "Return animation targeted the wrong file")
+            precondition(interaction.restored?.frame == collection.convert(imageFrame, to: hosting),
+                         "Return animation missed the square thumbnail after the sidebar reflow")
             if returningIndex == openedIndex { precondition(abs(savedY - bounds.minY) < 1, "Scroll position was lost") }
         }
         interaction.browsingDates = true

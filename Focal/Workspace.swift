@@ -76,6 +76,10 @@ final class Workspace: ObservableObject {
 
     var selectedFolder: LibraryFolder? { library.folders.first { $0.id == folder } }
     var libraryTitle: String { selectedFolder?.url.lastPathComponent ?? "All Photos" }
+    var browsingGrid: Bool {
+        if case .grid = origin { return true }
+        return false
+    }
     var canPrevious: Bool { photo != nil && !isEditing && position > 0 && total > 0 }
     var canNext: Bool { photo != nil && !isEditing && position + 1 < total }
     var canUndo: Bool { isEditing && !undoStack.isEmpty }
