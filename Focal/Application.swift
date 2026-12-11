@@ -136,6 +136,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     func toggleSidebar() {
         guard model.photo == nil, !model.library.folders.isEmpty else { return }
         sidebarWanted = sidebar.isCollapsed
+        // Resign sidebar focus before AppKit moves it to the toolbar toggle.
+        if !sidebarWanted, let focused = window?.firstResponder as? NSView,
+           focused.isDescendant(of: sidebar.viewController.view) {
+            window?.makeFirstResponder(nil)
+        }
         UserDefaults.standard.set(!sidebarWanted, forKey: "hideSidebar")
         sidebar.isCollapsed = !sidebarWanted
     }
@@ -252,7 +257,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         item.autovalidates = false
         item.target = self
         item.action = #selector(useToolbar(_:))
-        item.isBordered = id.rawValue != "sidebar"
+        item.isBordered = true
         if id.rawValue == "sidebar" { item.visibilityPriority = .high }
         item.image = NSImage(systemSymbolName: spec.1, accessibilityDescription: spec.0)
         if ["edit", "cancel", "done"].contains(id.rawValue) {
