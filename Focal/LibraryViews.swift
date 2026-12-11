@@ -158,21 +158,7 @@ struct FocalContent: View {
             }
             .animation(.timingCurve(0.23, 1, 0.32, 1, duration: reduceMotion ? 0.1 : 0.2), value: model.libraryView)
         }
-        .scrollControls {
-            HStack(spacing: 8) {
-                Spacer()
-                Image(systemName: "square.grid.3x3").accessibilityHidden(true)
-                Slider(value: $model.cellSize, in: 100...256)
-                    .frame(width: 88)
-                    .accessibilityLabel("Thumbnail size")
-                    .help("Thumbnail size")
-                Image(systemName: "square.grid.2x2").accessibilityHidden(true)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .frame(height: 33)
-        }
+        .softScrollEdges()
     }
 
     @ViewBuilder

@@ -50,6 +50,15 @@ struct WorkspaceChecks {
 
         let library = PhotoLibrary(databaseURL: db, watchChanges: false)
         let work = Workspace(library: library)
+
+        // AppKit copies menu items when opening the toolbar overflow.
+        let sizeItem = ThumbnailSizeItem(model: work, window: nil)
+        guard let overflow = sizeItem.menuFormRepresentation, overflow.view == nil,
+              let copy = overflow.copy() as? NSMenuItem, let action = copy.action else {
+            throw CatalogError(message: "Thumbnail size needs a copyable overflow command.")
+        }
+        try require(copy.target === sizeItem && sizeItem.responds(to: action), "Overflow lost its slider action")
+
         work.openExternal(outside)
         try require(work.photo?.lastPathComponent == "Outside.png" && work.needsFolderAccess &&
                     work.total == 1 && library.folders.isEmpty, "External open should precede onboarding.")

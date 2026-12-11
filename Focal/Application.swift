@@ -238,7 +238,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             switch current {
             case "library":
                 // Keep the toggle against the sidebar divider as it moves.
-                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "add", "open"]
+                ids = ["space", "sidebar", "separator", "space", "libraryView", "space",
+                       "thumbnailSize", "gap", "add", "open"]
             case "viewer": ids = ["back","space","previous","next","zoom","edit","export"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
@@ -248,6 +249,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 let identifier: NSToolbarItem.Identifier
                 switch id {
                 case "space": identifier = .flexibleSpace
+                case "gap": identifier = .space
                 case "separator": identifier = .sidebarTrackingSeparator
                 default: identifier = NSToolbarItem.Identifier(id)
                 }
@@ -278,12 +280,15 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","editMode","open","add","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
-            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
+        ["sidebar","libraryView","thumbnailSize","editMode","open","add","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
+            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .space, .sidebarTrackingSeparator]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id.rawValue == "thumbnailSize" {
+            return ThumbnailSizeItem(model: model, window: window)
+        }
         if id.rawValue == "libraryView" || id.rawValue == "editMode" {
             let editing = id.rawValue == "editMode"
             let tabs = NSSegmentedControl(labels: editing ? ["Adjust", "Crop"] : LibraryView.allCases.map(\.title),
