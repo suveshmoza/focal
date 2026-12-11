@@ -50,20 +50,23 @@ final class PhotoGridLayout: NSCollectionViewLayout {
 
     override func invalidationContext(forBoundsChange newBounds: NSRect) -> NSCollectionViewLayoutInvalidationContext {
         let context = super.invalidationContext(forBoundsChange: newBounds)
-        guard side > 0, newBounds.width != width, newBounds.minY > 0 else { return context }
+        guard side > 0, newBounds.width != width else { return context }
+        let insets = collectionView?.enclosingScrollView?.contentInsets ?? NSEdgeInsets()
+        let top = newBounds.minY + insets.top
+        guard top > 0 else { return context }
         let delta = tileSide(for: newBounds.width) - side
         // "Reveal" can align the last tile with the viewport before the
         // bottom padding itself is visible. Pin the row in either case.
-        if newBounds.maxY >= collectionViewContentSize.height - inset {
+        if newBounds.maxY - insets.bottom >= collectionViewContentSize.height - inset {
             context.contentOffsetAdjustment.y = CGFloat(rows) * delta
-        } else if newBounds.minY > inset {
+        } else if top > inset {
             // Hold the fractional row across frames. AppKit rounds each scroll
             // position to pixels, so recalculating it every frame causes drift.
-            if abs(newBounds.minY - (inset + topRow * strideY)) >= 1 {
-                topRow = (newBounds.minY - inset) / strideY
+            if abs(top - (inset + topRow * strideY)) >= 1 {
+                topRow = (top - inset) / strideY
             }
             let targetY = inset + topRow * (strideY + delta)
-            context.contentOffsetAdjustment.y = targetY.rounded() - newBounds.minY
+            context.contentOffsetAdjustment.y = targetY.rounded() - top
         }
         return context
     }

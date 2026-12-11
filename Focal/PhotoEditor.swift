@@ -55,19 +55,18 @@ struct PhotoEditor: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                Group {
-                    if let draft = model.crop {
-                        CropControls(model: model, draft: draft)
-                    } else {
-                        adjustments
-                    }
+        ScrollView {
+            Group {
+                if let draft = model.crop {
+                    CropControls(model: model, draft: draft)
+                } else {
+                    adjustments
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
             }
-            Divider()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+        }
+        .scrollControls {
             HStack {
                 if model.isCropping {
                     Button("Discard Crop") { model.finishCrop(apply: false) }

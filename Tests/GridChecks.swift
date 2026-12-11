@@ -3,6 +3,8 @@ import SwiftUI
 
 @MainActor private final class Interaction: ObservableObject {
     @Published var selection: URL?
+    @Published var folder: UUID?
+    @Published var overlap = EdgeInsets()
     @Published var gridVisible = true
     @Published var browsingDates = false
     var opened: URL?
@@ -14,7 +16,8 @@ private struct GridHarness: View {
     @ObservedObject var interaction: Interaction
     let pipeline: ImagePipeline
     var body: some View {
-        PhotoGrid(library: library, folder: nil, cellSize: 140, selection: $interaction.selection,
+        PhotoGrid(library: library, folder: interaction.folder, cellSize: 140,
+                  overlap: interaction.overlap, selection: $interaction.selection,
                   isPresented: interaction.gridVisible, isBrowsingDates: interaction.browsingDates,
                   imagePipeline: pipeline, onRestoredTile: { tile in
             guard let url = tile.url, let root = tile.view.window?.contentView else { return }
@@ -168,17 +171,54 @@ private struct GridHarness: View {
                          "Return animation missed the square thumbnail after the sidebar reflow")
             if returningIndex == openedIndex { precondition(abs(savedY - bounds.minY) < 1, "Scroll position was lost") }
         }
+        // Simulate toolbar and footer overlap in this borderless test window.
+        let insets = EdgeInsets(top: 52, leading: 0, bottom: 33, trailing: 0)
+        interaction.overlap = insets
         interaction.browsingDates = true
         spin(for: 0.03)
+        precondition(scroll.contentInsets.top == insets.top && scroll.contentInsets.bottom == insets.bottom)
         precondition(scroll.isHidden && scroll.isAccessibilityHidden(), "The hidden photo grid should be out of the accessibility tree")
         let monthStart = 60_000
         interaction.selection = url(monthStart, imageFolder)
         interaction.browsingDates = false
         spin(for: 0.05)
         let selectedMonth = IndexPath(item: monthStart, section: 0)
-        let monthFrame = layout.layoutAttributesForItem(at: selectedMonth)!.frame
         precondition(!scroll.isHidden && collection.selectionIndexPaths.contains(selectedMonth))
-        precondition(abs(scroll.contentView.documentVisibleRect.minY - monthFrame.minY) < 1, "Month jump should align the selected row at the top")
+        func checkSidebarResize(_ check: () -> Void) {
+            for width: CGFloat in [1000, 760, 1000] {
+                hosting.setFrameSize(NSSize(width: width, height: pane.bounds.height))
+                spin(for: 0.02)
+                check()
+            }
+        }
+        checkSidebarResize {
+            let monthFrame = layout.layoutAttributesForItem(at: selectedMonth)!.frame
+            precondition(abs(scroll.contentView.documentVisibleRect.minY + insets.top - monthFrame.minY) < 1,
+                         "Month jump should keep the selected row below the toolbar as the sidebar moves")
+        }
+        for code: UInt16 in [126, 125, 125, 125, 125] {
+            key(code, code == 126 ? "\u{F700}" : "\u{F701}", in: collection, window: window)
+            let frame = layout.layoutAttributesForItem(at: collection.selectionIndexPaths.first!)!.frame
+            let bounds = scroll.contentView.documentVisibleRect
+            precondition(frame.minY >= bounds.minY + insets.top && frame.maxY <= bounds.maxY - insets.bottom,
+                         "Keyboard navigation left the selected photo behind controls")
+        }
+        interaction.selection = lastURL
+        spin(for: 0.03)
+        checkSidebarResize {
+            let lastFrame = layout.layoutAttributesForItem(at: last)!.frame
+            precondition(lastFrame.maxY <= scroll.contentView.documentVisibleRect.maxY - insets.bottom,
+                         "Sidebar moved the final row behind the footer")
+        }
+        interaction.selection = nil
+        interaction.folder = UUID()
+        spin(for: 0.03)
+        interaction.folder = nil
+        spin(for: 0.03)
+        checkSidebarResize {
+            precondition(abs(scroll.contentView.documentVisibleRect.minY + insets.top) < 1,
+                         "Folder changes should reveal the first row below the toolbar")
+        }
         let sorted = elapsed.sorted()
         let p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
         print(String(format: "Warm catalog open to first drawable thumbnail in a new window: %.3f s.", windowSeconds))

@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+private extension NSScrollView {
+    // The clip view also shows content behind the toolbar and bottom controls.
+    // Save positions and reveal tiles in the unobscured part of the grid.
+    var gridViewport: NSRect {
+        var rect = contentView.documentVisibleRect
+        rect.origin.y += contentInsets.top
+        rect.size.height = max(0, rect.height - contentInsets.top - contentInsets.bottom)
+        return rect
+    }
+
+    func scrollGrid(to y: CGFloat) {
+        contentView.scroll(to: NSPoint(x: 0, y: max(0, y) - contentInsets.top))
+        reflectScrolledClipView(contentView)
+    }
+}
+
 private final class PhotoCollectionView: NSCollectionView {
     var openAt: ((IndexPath) -> Void)?
     var choseAt: ((IndexPath) -> Void)?
@@ -21,15 +37,16 @@ private final class PhotoCollectionView: NSCollectionView {
         if let path = indexPathForItem(at: recognizer.location(in: self)) { openAt?(path) }
     }
 
-    func reveal(_ path: IndexPath, alignToTop: Bool = false) {
+    enum Reveal { case atTop, fully, ifHidden }
+
+    func reveal(_ path: IndexPath, _ placement: Reveal) {
         guard let scroll = enclosingScrollView,
               let frame = collectionViewLayout?.layoutAttributesForItem(at: path)?.frame else { return }
-        let viewport = scroll.contentView.documentVisibleRect
-        guard alignToTop || !frame.intersects(viewport) else { return }
-        let target = alignToTop || frame.minY < viewport.minY ? frame.minY : frame.maxY - viewport.height
-        let origin = NSPoint(x: viewport.minX, y: max(0, target))
-        scroll.contentView.scroll(to: origin)
-        scroll.reflectScrolledClipView(scroll.contentView)
+        let viewport = scroll.gridViewport
+        if placement == .ifHidden && frame.intersects(viewport) { return }
+        if placement == .fully && viewport.contains(frame) { return }
+        let alignTop = placement == .atTop || frame.minY < viewport.minY || frame.height > viewport.height
+        scroll.scrollGrid(to: alignTop ? frame.minY : frame.maxY - viewport.height)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -58,7 +75,7 @@ private final class PhotoCollectionView: NSCollectionView {
         let destination = min(count - 1, max(0, selected.map { $0.item + offset } ?? 0))
         let path = IndexPath(item: destination, section: 0)
         selectionIndexPaths = [path]
-        reveal(path)
+        reveal(path, .fully)
         choseAt?(path)
     }
 }
@@ -67,6 +84,7 @@ struct PhotoGrid: NSViewRepresentable {
     @ObservedObject var library: PhotoLibrary
     let folder: UUID?
     let cellSize: CGFloat
+    let overlap: EdgeInsets
     @Binding var selection: URL?
     var isPresented: Bool = true
     var isBrowsingDates: Bool = false
@@ -108,6 +126,12 @@ struct PhotoGrid: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        // SwiftUI's footer isn't part of AppKit's automatic titlebar insets.
+        if scroll.contentInsets.top != overlap.top || scroll.contentInsets.bottom != overlap.bottom {
+            let y = scroll.gridViewport.minY
+            scroll.contentInsets = NSEdgeInsets(top: overlap.top, left: 0, bottom: overlap.bottom, right: 0)
+            scroll.scrollGrid(to: y)
+        }
         scroll.isHidden = isBrowsingDates
         scroll.setAccessibilityHidden(isBrowsingDates)
         context.coordinator.update(self)
@@ -138,7 +162,7 @@ struct PhotoGrid: NSViewRepresentable {
             let leaving = parent.isPresented && !next.isPresented
             let returning = !parent.isPresented && next.isPresented
             if leaving, libraryViewport == nil {
-                libraryViewport = collection?.enclosingScrollView?.contentView.documentVisibleRect
+                libraryViewport = collection?.enclosingScrollView?.gridViewport
             }
             let changedFolder = parent.folder != next.folder || parent.library !== next.library
             let changedSize = layout.preferredSide != next.cellSize
@@ -167,7 +191,7 @@ struct PhotoGrid: NSViewRepresentable {
             }
             if changedSelection && next.isPresented && !next.isBrowsingDates {
                 if !returning { libraryViewport = nil }
-                reconcileSelection(reveal: !returning, alignToTop: fromDates)
+                reconcileSelection(reveal: returning ? nil : (fromDates ? .atTop : .fully))
             }
             if returning { scheduleRestore() }
             if returning || fromDates {
@@ -191,9 +215,8 @@ struct PhotoGrid: NSViewRepresentable {
                 guard self.parent.isPresented, let viewport = self.libraryViewport,
                       let collection = self.collection, let scroll = collection.enclosingScrollView else { return }
                 collection.window?.contentView?.layoutSubtreeIfNeeded()
-                scroll.contentView.scroll(to: viewport.origin)
-                scroll.reflectScrolledClipView(scroll.contentView)
-                self.reconcileSelection(reveal: true)
+                scroll.scrollGrid(to: viewport.minY)
+                self.reconcileSelection(reveal: .ifHidden)
                 if abs(viewport.width - scroll.contentSize.width) < 1 {
                     self.libraryViewport = nil
                     if let onRestoredTile = self.parent.onRestoredTile,
@@ -212,7 +235,7 @@ struct PhotoGrid: NSViewRepresentable {
             refreshTask?.cancel()
             refreshTask = nil
             let scroll = collection.enclosingScrollView
-            let y = scroll?.contentView.bounds.minY ?? 0
+            let y = scroll?.gridViewport.minY ?? 0
             let anchor = resetPosition || y < 2 ? nil : collection.visibleItems()
                 .compactMap { $0 as? GridPhotoTile }
                 .filter { $0.view.frame.maxY > y }
@@ -232,17 +255,16 @@ struct PhotoGrid: NSViewRepresentable {
                 configureVisible()
             }
             if resetPosition {
-                scroll?.contentView.scroll(to: .zero)
+                scroll?.scrollGrid(to: 0)
             } else if let anchorURL, let index = parent.library.index(of: anchorURL, in: parent.folder),
                       let frame = layout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame,
                       abs(frame.minY + offset - y) >= 1 {
-                scroll?.contentView.scroll(to: NSPoint(x: 0, y: frame.minY + offset))
+                scroll?.scrollGrid(to: frame.minY + offset)
             }
-            if let scroll { scroll.reflectScrolledClipView(scroll.contentView) }
             reconcileSelection()
         }
 
-        private func reconcileSelection(reveal: Bool = false, alignToTop: Bool = false) {
+        private func reconcileSelection(reveal: PhotoCollectionView.Reveal? = nil) {
             guard let collection else { return }
             selectedURL = parent.selection
             var paths: Set<IndexPath> = []
@@ -250,7 +272,7 @@ struct PhotoGrid: NSViewRepresentable {
                 paths.insert(IndexPath(item: index, section: 0))
             }
             if collection.selectionIndexPaths != paths { collection.selectionIndexPaths = paths }
-            if reveal, let path = paths.first { collection.reveal(path, alignToTop: alignToTop) }
+            if let reveal, let path = paths.first { collection.reveal(path, reveal) }
         }
 
         private func photo(at index: Int) -> PhotoItem? {
@@ -275,7 +297,7 @@ struct PhotoGrid: NSViewRepresentable {
         fileprivate func open(_ path: IndexPath) {
             guard let url = photo(at: path.item)?.url else { return }
             select(path)
-            libraryViewport = collection?.enclosingScrollView?.contentView.documentVisibleRect
+            libraryViewport = collection?.enclosingScrollView?.gridViewport
             parent.onOpen(url)
         }
 

@@ -21,36 +21,35 @@ struct LibrarySidebar: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            List(selection: selected) {
-                Section("Library") {
-                    Label("All Photos", systemImage: "photo.on.rectangle.angled")
-                        .tag(SidebarSource.all)
-                }
-                Section("Folders") {
-                    ForEach(library.folders) { item in
-                        HStack {
-                            Label(item.url.lastPathComponent, systemImage: item.isAvailable ? "folder" : "externaldrive.badge.exclamationmark")
-                                .lineLimit(1)
-                            if !item.isAvailable {
-                                Spacer()
-                                Image(systemName: "exclamationmark.circle")
-                                    .accessibilityLabel("Offline")
-                            }
+        List(selection: selected) {
+            Section("Library") {
+                Label("All Photos", systemImage: "photo.on.rectangle.angled")
+                    .tag(SidebarSource.all)
+            }
+            Section("Folders") {
+                ForEach(library.folders) { item in
+                    HStack {
+                        Label(item.url.lastPathComponent, systemImage: item.isAvailable ? "folder" : "externaldrive.badge.exclamationmark")
+                            .lineLimit(1)
+                        if !item.isAvailable {
+                            Spacer()
+                            Image(systemName: "exclamationmark.circle")
+                                .accessibilityLabel("Offline")
                         }
-                        .tag(SidebarSource.folder(item.id))
-                        .help(item.url.path)
-                        .contextMenu {
-                            if !item.isAvailable {
-                                Button("Reconnect Folder…") { model.reconnect(item) }
-                            }
-                            Button("Remove from Library") { model.removeFolder(item.id) }
+                    }
+                    .tag(SidebarSource.folder(item.id))
+                    .help(item.url.path)
+                    .contextMenu {
+                        if !item.isAvailable {
+                            Button("Reconnect Folder…") { model.reconnect(item) }
                         }
+                        Button("Remove from Library") { model.removeFolder(item.id) }
                     }
                 }
             }
-            .listStyle(.sidebar)
-            Divider()
+        }
+        .listStyle(.sidebar)
+        .scrollControls {
             HStack {
                 Button(action: model.chooseFolders) {
                     Label("Add Folder…", systemImage: "folder.badge.plus")
@@ -126,16 +125,10 @@ struct FocalContent: View {
                 Divider()
             }
             ZStack {
-                PhotoGrid(
-                    library: library, folder: model.folder, cellSize: model.cellSize,
-                    selection: $model.selection, isPresented: model.photo == nil,
-                    isBrowsingDates: model.libraryView != .allPhotos,
-                    onRestoredTile: photoTransition.restored,
-                    onOpen: model.openFromGrid
-                )
-                .opacity(model.libraryView == .allPhotos ? 1 : 0)
-                .allowsHitTesting(model.libraryView == .allPhotos)
-                .accessibilityHidden(model.libraryView != .allPhotos)
+                photoGrid
+                    .opacity(model.libraryView == .allPhotos ? 1 : 0)
+                    .allowsHitTesting(model.libraryView == .allPhotos)
+                    .accessibilityHidden(model.libraryView != .allPhotos)
                 if library.count(in: model.folder) > 0 {
                     if model.libraryView != .allPhotos {
                         PhotoTimeline(
@@ -164,8 +157,8 @@ struct FocalContent: View {
                 }
             }
             .animation(.timingCurve(0.23, 1, 0.32, 1, duration: reduceMotion ? 0.1 : 0.2), value: model.libraryView)
-            .clipped()
-            Divider()
+        }
+        .scrollControls {
             HStack(spacing: 8) {
                 if library.isIndexing {
                     ProgressView().controlSize(.mini)
@@ -187,6 +180,28 @@ struct FocalContent: View {
             .padding(.horizontal, 16)
             .frame(height: 33)
         }
+    }
+
+    @ViewBuilder
+    private var photoGrid: some View {
+        if #available(macOS 26, *) {
+            GeometryReader { geometry in
+                grid(overlap: geometry.safeAreaInsets)
+                    .ignoresSafeArea(.container, edges: .vertical)
+            }
+        } else {
+            grid(overlap: EdgeInsets())
+        }
+    }
+
+    private func grid(overlap: EdgeInsets) -> some View {
+        PhotoGrid(
+            library: library, folder: model.folder, cellSize: model.cellSize,
+            overlap: overlap, selection: $model.selection, isPresented: model.photo == nil,
+            isBrowsingDates: model.libraryView != .allPhotos,
+            onRestoredTile: photoTransition.restored,
+            onOpen: model.openFromGrid
+        )
     }
 
     private func viewer(_ url: URL) -> some View {
@@ -236,7 +251,6 @@ struct FocalContent: View {
                 }
             }
             .animation(reduceMotion ? nil : .timingCurve(0.32, 0.72, 0, 1, duration: 0.24), value: model.isEditing)
-            .clipped()
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }

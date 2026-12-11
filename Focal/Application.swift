@@ -104,6 +104,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.toolbarStyle = .unified
+        // On macOS 27 the unified toolbar draws a hard edge over the pane's
+        // soft material even when SwiftUI requests the soft style.
+        if #available(macOS 27, *) { window.titlebarAppearsTransparent = true }
         window.delegate = self
         let toolbar = NSToolbar(identifier: "FocalWindowToolbar")
         toolbar.delegate = self

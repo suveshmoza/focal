@@ -39,7 +39,7 @@ $(CHECKS)/images: $(IMAGE) Tests/ImageChecks.swift | $(CHECKS)
 $(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/workspace: $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Tests/WorkspaceChecks.swift | $(CHECKS)
+$(CHECKS)/workspace: $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/ScrollEdges.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Tests/WorkspaceChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift | $(CHECKS)
