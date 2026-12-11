@@ -5,8 +5,9 @@
 Focal is a sandboxed Swift photo viewer and editor for macOS 14 and later.
 
 - `Focal/` contains the app. Start with `Application.swift` for windows and toolbars, `Workspace.swift` for navigation and editing state, and `Grid.swift` for the AppKit collection view.
+- `PhotoEditor.swift` contains the inspector. `Editing.swift` manages crop drafts and edit history. `ImageViewer.swift` handles the canvas and gestures.
 - `LibraryScanner.swift` discovers files, `LibraryDatabase.swift` manages the SQLite index, and `ImagePipeline.swift` handles decoding, caching, and export.
-- `Focal/Assets.xcassets/` holds the icon and logo. `Config/` contains build settings, entitlements, and Finder file associations.
+- `Focal/AppIcon.icon/` holds the Icon Composer app icon. `Focal/Assets.xcassets/` holds the onboarding logo. `Config/` contains build settings, entitlements, and Finder file associations.
 - `Tests/` contains standalone Swift checks. Keep generated files in `.build/` and `dist/` out of Git.
 
 ## Build, Run, and Test

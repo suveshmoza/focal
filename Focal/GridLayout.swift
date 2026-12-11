@@ -12,21 +12,34 @@ final class PhotoGridLayout: NSCollectionViewLayout {
     private var count = 0
     private var width: CGFloat = 0
     private var side: CGFloat = 0
+    private var topRow: CGFloat = 0
     private(set) var columns = 1
+    private(set) var thumbnailSide: CGFloat = 0
+    private var rows: Int { (count + columns - 1) / columns }
     private var strideY: CGFloat { side + 22 + spacing }
+
+    private func columnStride(for width: CGFloat) -> CGFloat {
+        (width - 2 * inset + spacing) / CGFloat(columns)
+    }
+
+    private func tileSide(for width: CGFloat) -> CGFloat {
+        max(1, columnStride(for: width).rounded() - spacing)
+    }
 
     override func prepare() {
         super.prepare()
         guard let collectionView else { return }
         width = collectionView.enclosingScrollView?.contentSize.width ?? collectionView.bounds.width
-        let available = max(1, width - 2 * inset)
-        columns = max(1, Int((available + spacing) / (max(64, preferredSide) + spacing)))
-        side = floor(max(1, (available - CGFloat(columns - 1) * spacing) / CGFloat(columns)))
+        // The window determines row membership. Only the tile size changes
+        // when the sidebar slides or the divider is dragged.
+        let windowWidth = collectionView.window?.contentLayoutRect.width ?? width
+        columns = max(1, Int((windowWidth - 2 * inset + spacing) / (max(64, preferredSide) + spacing)))
+        side = tileSide(for: width)
+        thumbnailSide = tileSide(for: windowWidth)
         count = collectionView.numberOfSections > 0 ? collectionView.numberOfItems(inSection: 0) : 0
     }
 
     override var collectionViewContentSize: NSSize {
-        let rows = (count + columns - 1) / columns
         let height = rows == 0 ? 0 : 2 * inset + CGFloat(rows) * strideY - spacing
         return NSSize(width: width, height: height)
     }
@@ -35,11 +48,31 @@ final class PhotoGridLayout: NSCollectionViewLayout {
         newBounds.width != width
     }
 
+    override func invalidationContext(forBoundsChange newBounds: NSRect) -> NSCollectionViewLayoutInvalidationContext {
+        let context = super.invalidationContext(forBoundsChange: newBounds)
+        guard side > 0, newBounds.width != width, newBounds.minY > 0 else { return context }
+        let delta = tileSide(for: newBounds.width) - side
+        // "Reveal" can align the last tile with the viewport before the
+        // bottom padding itself is visible. Pin the row in either case.
+        if newBounds.maxY >= collectionViewContentSize.height - inset {
+            context.contentOffsetAdjustment.y = CGFloat(rows) * delta
+        } else if newBounds.minY > inset {
+            // Hold the fractional row across frames. AppKit rounds each scroll
+            // position to pixels, so recalculating it every frame causes drift.
+            if abs(newBounds.minY - (inset + topRow * strideY)) >= 1 {
+                topRow = (newBounds.minY - inset) / strideY
+            }
+            let targetY = inset + topRow * (strideY + delta)
+            context.contentOffsetAdjustment.y = targetY.rounded() - newBounds.minY
+        }
+        return context
+    }
+
     override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
         guard indexPath.section == 0, indexPath.item >= 0, indexPath.item < count else { return nil }
         let attributes = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
         attributes.frame = NSRect(
-            x: inset + CGFloat(indexPath.item % columns) * (side + spacing),
+            x: inset + (CGFloat(indexPath.item % columns) * columnStride(for: width)).rounded(),
             y: inset + CGFloat(indexPath.item / columns) * strideY,
             width: side,
             height: side + 22

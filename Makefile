@@ -5,6 +5,7 @@ CHECKS := $(BUILD)/checks
 SWIFTC := xcrun swiftc -O -swift-version 5 -module-cache-path $(CHECKS)/modules
 LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift
 IMAGE := Focal/ImagePipeline.swift
+VIEWER := Focal/CropSelection.swift Focal/ImageViewer.swift
 GRID := Focal/Grid.swift Focal/GridLayout.swift Focal/GridTile.swift
 
 .PHONY: app check benchmark volume-check
@@ -38,10 +39,10 @@ $(CHECKS)/images: $(IMAGE) Tests/ImageChecks.swift | $(CHECKS)
 $(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/workspace: $(LIBRARY) $(IMAGE) Focal/ImageViewer.swift Focal/Workspace.swift Tests/WorkspaceChecks.swift | $(CHECKS)
+$(CHECKS)/workspace: $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Tests/WorkspaceChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/viewer: $(IMAGE) Focal/ImageViewer.swift Tests/ViewerChecks.swift | $(CHECKS)
+$(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/grid: $(LIBRARY) $(IMAGE) $(GRID) Tests/GridChecks.swift | $(CHECKS)

@@ -51,7 +51,11 @@ private struct GridHarness: View {
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.contentView = hosting
+        let pane = NSView(frame: window.contentLayoutRect)
+        hosting.frame = pane.bounds
+        hosting.autoresizingMask = [.width, .height]
+        pane.addSubview(hosting)
+        window.contentView = pane
         // The window stays behind any other windows. Attaching it to the window
         // server exercises AppKit's real visible-item lifecycle and clipping.
         window.orderBack(nil)
@@ -93,6 +97,14 @@ private struct GridHarness: View {
         spin(for: 0.03)
         precondition(collection.selectionIndexPaths.first?.item == total - 1)
         let lastPosition = collection.visibleRect.minY
+        let last = IndexPath(item: total - 1, section: 0)
+        for width: CGFloat in [760, 1000] {
+            hosting.setFrameSize(NSSize(width: width, height: pane.bounds.height))
+            spin(for: 0.02)
+            precondition(collection.selectionIndexPaths.contains(last))
+            precondition(collection.visibleRect.contains(layout.layoutAttributesForItem(at: last)!.frame),
+                         "Sidebar lost the final row")
+        }
         interaction.selection = url(total - 2, imageFolder)
         spin(for: 0.03)
         precondition(abs(lastPosition - collection.visibleRect.minY) < 1, "Nearby selection moved the viewport")
@@ -115,6 +127,23 @@ private struct GridHarness: View {
         collection.scrollToItems(at: [IndexPath(item: openedIndex, section: 0)], scrollPosition: .centeredVertically)
         spin(for: 0.03)
         let savedY = scroll.contentView.documentVisibleRect.minY
+        // Simulate the split view moving on both sides of a column threshold.
+        // A fixed scroll offset here would display completely different photos.
+        let columns = layout.columns
+        let thumbnailSide = layout.thumbnailSide
+        let anchor = IndexPath(item: openedIndex, section: 0)
+        let start = layout.layoutAttributesForItem(at: anchor)!.frame
+        for width: CGFloat in [940, 830, 760, 830, 940, 1000] {
+            hosting.frame = NSRect(x: pane.bounds.width - width, y: 0, width: width, height: pane.bounds.height)
+            spin(for: 0.02)
+            let frame = layout.layoutAttributesForItem(at: anchor)!.frame
+            let visible = scroll.contentView.documentVisibleRect
+            precondition(layout.columns == columns, "Sidebar changed row membership")
+            precondition(layout.thumbnailSide == thumbnailSide, "Sidebar changed the requested thumbnail size")
+            precondition(width == 1000 ? frame == start : frame.width < start.width, "Tile did not follow the divider")
+            precondition(frame.intersects(visible), "Sidebar lost the visible photo")
+        }
+        precondition(abs(savedY - scroll.contentView.documentVisibleRect.minY) < 1, "Sidebar moved the viewport")
         for returningIndex in [openedIndex, openedIndex + 50] {
             interaction.restored = nil
             interaction.gridVisible = false
@@ -135,7 +164,7 @@ private struct GridHarness: View {
             let cell = layout.layoutAttributesForItem(at: path)!.frame
             let imageFrame = CGRect(x: cell.minX, y: cell.minY, width: cell.width, height: cell.width)
             precondition(interaction.restored?.url == interaction.selection, "Return animation targeted the wrong file")
-            precondition(interaction.restored?.frame == collection.convert(imageFrame, to: hosting),
+            precondition(interaction.restored?.frame == collection.convert(imageFrame, to: pane),
                          "Return animation missed the square thumbnail after the sidebar reflow")
             if returningIndex == openedIndex { precondition(abs(savedY - bounds.minY) < 1, "Scroll position was lost") }
         }

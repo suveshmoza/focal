@@ -112,9 +112,16 @@ struct WorkspaceChecks {
         work.beginEditing()
         var recipe = work.edit
         recipe.exposure = 0.25
-        work.updateEdit(recipe)
+        work.updateEdit(recipe, continuous: true)
         recipe.exposure = 0.50
-        work.updateEdit(recipe)
+        work.updateEdit(recipe, continuous: true)
+        work.endAdjustment()
+        var secondDrag = recipe
+        secondDrag.exposure = 0.75
+        work.updateEdit(secondDrag, continuous: true)
+        work.endAdjustment()
+        work.undo()
+        try require(work.edit == recipe, "Consecutive slider drags should undo separately")
         recipe.geometry.append(.rotateRight)
         work.updateEdit(recipe)
         work.undo()
@@ -126,7 +133,52 @@ struct WorkspaceChecks {
         try require(work.edit == recipe && !work.canRedo, "Redo restores all edits")
         work.step(1)
         try require(work.photo?.lastPathComponent == two.lastPathComponent, "Navigation during editing")
-        try require(work.commit() && !work.isEditing, "Commit edits")
+        work.compare(true)
+        try require(work.showingOriginal && work.previewEdit == PhotoEdit() && work.pendingEdit == recipe,
+                    "Comparison must leave the active edit intact")
+        work.compare(false)
+        let size = CGSize(width: 1600, height: 1200)
+        work.beginCrop()
+        var crop = work.crop!
+        crop.choose(.square, source: size)
+        work.updateCrop(crop)
+        try require(work.pendingEdit.outputSize(for: size) == CGSize(width: 1200, height: 1200),
+                    "A square preset must use upright pixels")
+        let square = crop
+        crop.transform(.rotateLeft)
+        work.updateCrop(crop)
+        try require(work.previewEdit.geometry.count == 2 && work.pendingEdit.geometry.count == 3,
+                    "Transform should keep the full frame under the crop overlay")
+        work.undo()
+        try require(work.crop == square, "Undo inside Crop")
+        work.redo()
+        try require(work.crop == crop, "Redo inside Crop")
+        work.finishCrop(apply: false)
+        try require(work.edit == recipe && work.canUndo, "Discard Crop should preserve prior adjustments and history")
+        work.beginCrop()
+        let selection = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        work.moveCrop(to: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5))
+        work.moveCrop(to: selection)
+        work.endCropDrag()
+        work.undo()
+        try require(work.crop?.rect == CropDraft.full && !work.canUndo, "A crop drag should be one change")
+        work.redo()
+        work.finishCrop(apply: true)
+        let trimmed = work.edit
+        work.beginCrop()
+        try require(work.crop?.rect == selection && work.previewEdit == recipe, "Reopening should reveal the untrimmed base")
+        work.moveCrop(to: CropDraft.full)
+        work.finishCrop(apply: true)
+        try require(work.edit == recipe, "Extending the frame should restore the full image")
+        work.undo()
+        try require(work.edit == trimmed, "Undo applied crop")
+        work.redo()
+        try require(work.edit == recipe, "Redo applied crop")
+        work.beginCrop()
+        work.moveCrop(to: selection)
+        recipe.crop(to: selection)
+        try require(work.commit() && !work.isEditing && !work.isCropping && work.edit == recipe,
+                    "Done should save the active crop")
 
         let reopenedLibrary = PhotoLibrary(databaseURL: db, watchChanges: false)
         let reopened = Workspace(library: reopenedLibrary)

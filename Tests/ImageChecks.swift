@@ -17,13 +17,16 @@ struct ImageChecks {
     static let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
     static func createPhoto(_ url: URL, type: UTType, width: Int, height: Int,
-                            orientation: CGImagePropertyOrientation = .up) throws {
+                            orientation: CGImagePropertyOrientation = .up, grayscale: Bool = false) throws {
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: rgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
             throw CheckError(message: "Cannot allocate fixture")
         }
         let hw = CGFloat(width) / 2, hh = CGFloat(height) / 2
-        let colors: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+        let colors: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = grayscale ? [
+            (0.25, 0.25, 0.25, 0, hh), (0.75, 0.75, 0.75, hw, hh),
+            (0.5, 0.5, 0.5, 0, 0), (1, 1, 1, hw, 0)
+        ] : [
             (1, 0, 0, 0, hh), (0, 1, 0, hw, hh), (0, 0, 1, 0, 0), (1, 1, 0, hw, 0)
         ]
         for (r, g, b, x, y) in colors {
@@ -69,6 +72,50 @@ struct ImageChecks {
         return src
     }
 
+    static func checkTones(in dir: URL, pipeline: ImagePipeline) async throws {
+        let legacy = Data(#"{"contrast":1.25,"exposure":-0.5,"geometry":[{"rotateRight":{}}],"saturation":0.75}"#.utf8)
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let previous = try decoder.decode(PhotoEdit.self, from: legacy)
+        try check(previous == PhotoEdit(geometry: [.rotateRight], exposure: -0.5, contrast: 1.25, saturation: 0.75),
+                  "Older edits must load with neutral tone settings")
+        try check(try encoder.encode(previous) == legacy, "Existing thumbnail cache keys changed")
+
+        let file = dir.appendingPathComponent("tones.png")
+        try createPhoto(file, type: .png, width: 128, height: 80, grayscale: true)
+        let original = try Data(contentsOf: file)
+        for direction in [-1.0, 1.0] {
+            let tones = PhotoEdit(highlights: direction, shadows: -direction)
+            let image = try await pipeline.preview(url: file, edit: tones, pixels: 128)
+            let dark = try sample(image, 0.25, 0.25)[0]
+            let bright = try sample(image, 0.75, 0.25)[0]
+            try check(Double(dark - 64) * -direction > 8, "Incorrect shadow adjustment")
+            try check(Double(bright - 191) * direction > 8, "Incorrect highlight adjustment")
+            let tinted = try await pipeline.preview(url: file, edit: PhotoEdit(warmth: direction), pixels: 128)
+            let gray = try sample(tinted, 0.25, 0.75)
+            try check(Double(gray[0] - gray[2]) * direction > 8, "Incorrect warmth adjustment")
+        }
+        let edit = PhotoEdit(highlights: -0.4, shadows: 0.7, warmth: 0.8)
+        try check(try decoder.decode(PhotoEdit.self, from: encoder.encode(edit)) == edit, "Tone settings did not persist")
+        let preview = try await pipeline.preview(url: file, edit: edit, pixels: 128)
+        let thumbnail = try await pipeline.thumbnail(url: file, modified: .distantPast, edit: edit, pixels: 64)
+        let copy = dir.appendingPathComponent("tones-edited.png")
+        try await pipeline.export(url: file, edit: edit, to: copy)
+        let exported = try await pipeline.preview(url: copy, edit: PhotoEdit(), pixels: 128)
+        try check(preview.width == 128 && preview.height == 80 && exported.width == 128 && exported.height == 80,
+                  "Tone edits changed the image dimensions")
+        try check(thumbnail.width == 64 && thumbnail.height == 40, "Tone edits changed the thumbnail dimensions")
+        for x in [0.25, 0.75] {
+            let expected = try sample(preview, x, 0.25)
+            for image in [thumbnail, exported] {
+                let actual = try sample(image, x, 0.25)
+                try check(zip(expected, actual).allSatisfy { abs($0 - $1) <= 2 }, "Tone preview and output differ")
+            }
+        }
+        try check(try Data(contentsOf: file) == original, "Tone edits changed the original")
+    }
+
     static func main() async throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("Focal-ImageChecks-" + UUID().uuidString, isDirectory: true)
@@ -76,6 +123,7 @@ struct ImageChecks {
         defer { try? fm.removeItem(at: dir) }
         let disk = dir.appendingPathComponent("cache", isDirectory: true)
         let pipeline = ImagePipeline(thumbnailDirectory: disk, diskLimit: 8 * 1024)
+        try await checkTones(in: dir, pipeline: pipeline)
         let original = dir.appendingPathComponent("original.jpg")
         try createPhoto(original, type: .jpeg, width: 128, height: 80)
         let originalBytes = try Data(contentsOf: original)

@@ -54,9 +54,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     private let model: Workspace
     private let split = NSSplitViewController()
     private let sidebar: NSSplitViewItem
+    private let timelineLayout = TimelineLayout()
     private let photoTransition = PhotoTransition()
     private var subscriptions = Set<AnyCancellable>()
     private var monitor: Any?
+    private var comparingByKey = false
     private var mode = ""
     private var pendingRefresh = false
     private var sidebarWanted = !UserDefaults.standard.bool(forKey: "hideSidebar")
@@ -70,9 +72,16 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         sidebar.preferredThicknessFraction = 0.2
         sidebar.canCollapse = true
         sidebar.allowsFullHeightLayout = true
+        // The split item supplies its own timing instead of inheriting the
+        // surrounding animation group's duration.
+        let slide = CABasicAnimation()
+        slide.duration = 0.16
+        slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        sidebar.animations = ["collapsed": slide]
 
         let content = NSHostingController(rootView: FocalContent(model: model, library: model.library,
-                                                                 photoTransition: photoTransition))
+                                                                 photoTransition: photoTransition)
+            .environment(timelineLayout))
         let contentItem = NSSplitViewItem(contentListWithViewController: content)
         contentItem.minimumThickness = 420
         contentItem.canCollapse = false
@@ -90,6 +99,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         window.setContentSize(NSSize(width: 1100, height: 735))
         window.center()
         window.setFrameAutosaveName("Focal Main Window")
+        timelineLayout.windowWidth = window.contentLayoutRect.width
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.collectionBehavior.insert(.fullScreenPrimary)
@@ -99,7 +109,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
-        toolbar.centeredItemIdentifiers = [NSToolbarItem.Identifier("libraryView")]
+        toolbar.centeredItemIdentifiers = [.init("libraryView"), .init("editMode")]
         window.toolbar = toolbar
         refresh()
         model.$photo.dropFirst().sink { [weak self] next in
@@ -110,13 +120,35 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         model.$zoom.filter { $0 != .fit }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
         model.library.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window, self.window?.attachedSheet == nil,
-                  NSApp.modalWindow == nil, self.model.photo != nil,
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self, event.window === self.window else { return event }
+            if event.type == .keyUp {
+                guard self.comparingByKey, event.charactersIgnoringModifiers?.lowercased() == "m" else { return event }
+                self.stopComparing()
+                return nil
+            }
+            guard self.window?.attachedSheet == nil, NSApp.modalWindow == nil, self.model.photo != nil,
+                  !(self.window?.firstResponder is NSTextView),
                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
+            if self.model.isEditing, event.charactersIgnoringModifiers == "m", self.model.canCompare {
+                if !event.isARepeat, !self.model.showingOriginal {
+                    self.comparingByKey = true
+                    self.model.compare(true)
+                }
+                return nil
+            }
             switch event.keyCode {
             case 53:
-                if self.model.isEditing { self.model.cancelEditing() } else { self.model.backToLibrary() }
+                if event.isARepeat { return nil }
+                if self.model.showingOriginal { self.model.compare(false) }
+                else if self.model.isCropping { self.model.finishCrop(apply: false) }
+                else if self.model.isEditing { self.model.cancelEditing() }
+                else { self.model.backToLibrary() }
+            case 36, 76:
+                guard self.model.isEditing else { return event }
+                if event.isARepeat { return nil }
+                if self.model.isCropping { self.model.finishCrop(apply: true) }
+                else { self.model.commit() }
             case 123 where !self.model.isEditing: self.model.step(-1)
             case 124 where !self.model.isEditing: self.model.step(1)
             default: return event
@@ -143,7 +175,19 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         return true
     }
 
+    private func stopComparing() {
+        guard comparingByKey else { return }
+        comparingByKey = false
+        model.compare(false)
+    }
+
+    func windowDidResignKey(_ notification: Notification) { stopComparing() }
+
     func windowWillStartLiveResize(_ notification: Notification) { photoTransition.cancel() }
+
+    func windowDidResize(_ notification: Notification) {
+        if let window { timelineLayout.windowWidth = window.contentLayoutRect.width }
+    }
 
     func toggleSidebar() {
         guard model.photo == nil, !model.library.folders.isEmpty else { return }
@@ -157,11 +201,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || NSApp.currentEvent?.type == .keyDown {
             sidebar.isCollapsed = !sidebarWanted
         } else {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.24
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
-                sidebar.animator().isCollapsed = !sidebarWanted
-            }
+            sidebar.animator().isCollapsed = !sidebarWanted
         }
     }
 
@@ -197,7 +237,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 // Keep the toggle against the sidebar divider as it moves.
                 ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "add", "open"]
             case "viewer": ids = ["back","space","previous","next","zoom","edit","export"]
-            case "editor": ids = ["undo","redo","space","cancel","done"]
+            case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
             }
             while !toolbar.items.isEmpty { toolbar.removeItem(at: 0) }
@@ -216,7 +256,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             item.isEnabled = enabled(item.itemIdentifier.rawValue)
             if let button = item.view as? NSButton { button.isEnabled = item.isEnabled }
             if let tabs = item.view as? NSSegmentedControl {
-                tabs.selectedSegment = model.libraryView.rawValue
+                tabs.selectedSegment = item.itemIdentifier.rawValue == "editMode"
+                    ? (model.isCropping ? 1 : 0) : model.libraryView.rawValue
             }
         }
     }
@@ -234,20 +275,22 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","open","add","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
+        ["sidebar","libraryView","editMode","open","add","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        if id.rawValue == "libraryView" {
-            let tabs = NSSegmentedControl(labels: LibraryView.allCases.map(\.title), trackingMode: .selectOne,
-                                          target: self, action: #selector(switchLibraryView(_:)))
-            tabs.selectedSegment = model.libraryView.rawValue
-            tabs.setAccessibilityLabel("Library view")
+        if id.rawValue == "libraryView" || id.rawValue == "editMode" {
+            let editing = id.rawValue == "editMode"
+            let tabs = NSSegmentedControl(labels: editing ? ["Adjust", "Crop"] : LibraryView.allCases.map(\.title),
+                                          trackingMode: .selectOne, target: self,
+                                          action: editing ? #selector(switchEditor(_:)) : #selector(switchLibraryView(_:)))
+            tabs.selectedSegment = editing ? (model.isCropping ? 1 : 0) : model.libraryView.rawValue
+            tabs.setAccessibilityLabel(editing ? "Editing tool" : "Library view")
             tabs.setContentCompressionResistancePriority(.required, for: .horizontal)
             let item = NSToolbarItem(itemIdentifier: id)
-            item.label = "Library View"
+            item.label = editing ? "Editing Tool" : "Library View"
             item.visibilityPriority = .high
             item.autovalidates = false
             item.view = tabs
@@ -278,7 +321,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         item.target = self
         item.action = #selector(useToolbar(_:))
         item.isBordered = true
-        if id.rawValue == "sidebar" { item.visibilityPriority = .high }
+        item.isNavigational = id.rawValue == "back"
+        if item.isNavigational || id.rawValue == "sidebar" { item.visibilityPriority = .high }
         item.image = NSImage(systemSymbolName: spec.1, accessibilityDescription: spec.0)
         if ["edit", "cancel", "done"].contains(id.rawValue) {
             let button = NSButton(title: spec.0, target: self, action: #selector(useToolbar(_:)))
@@ -291,6 +335,12 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         return item
     }
 
+    @objc private func switchEditor(_ sender: NSSegmentedControl) {
+        window?.makeFirstResponder(nil)
+        if sender.selectedSegment == 1 { model.beginCrop() }
+        else { model.finishCrop(apply: true) }
+    }
+
     @objc private func switchLibraryView(_ sender: NSSegmentedControl) {
         guard let view = LibraryView(rawValue: sender.selectedSegment) else { return }
         model.changeLibraryView(view)
@@ -298,6 +348,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     @objc private func useToolbar(_ sender: AnyObject) {
         let id = (sender as? NSToolbarItem)?.itemIdentifier.rawValue ?? (sender as? NSButton)?.identifier?.rawValue
+        if model.isEditing { window?.makeFirstResponder(nil) }
         switch id {
         case "sidebar": toggleSidebar()
         case "open": model.choosePhoto()

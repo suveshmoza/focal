@@ -6,7 +6,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
     private let window: FocalWindow
 
     private enum Action: Int {
-        case open, add, remove, export, edit, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
+        case open, add, remove, export, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -52,6 +52,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         add(.edit, "Edit Photo", to: edit, key: "e")
+        add(.crop, "Crop", to: edit, key: "k")
         add(.revert, "Revert to Original", to: edit)
 
         let view = menu("View")
@@ -89,12 +90,14 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         case .browse: return model.needsFolderAccess
         case .export: return model.photo != nil && !model.isExporting
         case .edit: return model.photo != nil && !model.isEditing
+        case .crop: return model.photo != nil && !model.isCropping
         case .undo: return model.canUndo
         case .redo: return model.canRedo
-        case .revert: return model.photo != nil && model.edit != PhotoEdit()
+        case .revert: return model.photo != nil && model.pendingEdit != PhotoEdit()
         case .previous: return model.canPrevious
         case .next: return model.canNext
-        case .fit, .actual, .library: return model.photo != nil
+        case .fit, .actual: return model.photo != nil && !model.isCropping
+        case .library: return model.photo != nil
         case .sidebar: return model.photo == nil && !model.library.folders.isEmpty
         }
     }
@@ -108,6 +111,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         case .browse: model.browseParent()
         case .export: model.exportCopy()
         case .edit: model.beginEditing()
+        case .crop: model.beginEditing(); model.beginCrop()
         case .undo: model.undo()
         case .redo: model.redo()
         case .revert: model.revert()

@@ -71,6 +71,7 @@ struct FocalContent: View {
     let photoTransition: PhotoTransition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dropTarget = false
+    @State private var previewImage: CGImage?
 
     var body: some View {
         ZStack {
@@ -83,6 +84,9 @@ struct FocalContent: View {
                     .accessibilityHidden(model.photo != nil)
             }
             if let url = model.photo { viewer(url) }
+        }
+        .onChange(of: model.photo) {
+            previewImage = nil
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
@@ -187,7 +191,7 @@ struct FocalContent: View {
 
     private func viewer(_ url: URL) -> some View {
         VStack(spacing: 0) {
-            if model.needsFolderAccess {
+            if model.needsFolderAccess && !model.isEditing {
                 HStack(spacing: 10) {
                     Image(systemName: "folder")
                     Text("Choose the containing folder to browse nearby photos.")
@@ -201,29 +205,34 @@ struct FocalContent: View {
                 Divider()
             }
             HStack(spacing: 0) {
-                PhotoCanvas(url: url, edit: model.edit, zoom: $model.zoom, isCropping: model.isCropping,
-                            onPreview: photoTransition.previewReady) { rect in
-                    var edit = model.edit
-                    edit.crop(to: rect)
-                    model.updateEdit(edit)
-                    model.isCropping = false
+                VStack(spacing: 0) {
+                    PhotoCanvas(url: url, edit: model.previewEdit, zoom: $model.zoom,
+                                isCropping: model.isCropping && !model.showingOriginal, isAdjusting: model.isAdjusting,
+                                cropRect: model.crop?.rect ?? CropDraft.full,
+                                cropAspect: model.crop?.ratio(for: model.sourceSize),
+                                onCropEnded: model.endCropDrag, onPreview: { url, image in
+                                    previewImage = image
+                                    photoTransition.previewReady(url, image: image)
+                                }, onCrop: model.moveCrop)
+                        .padding(model.isEditing ? 16 : 0)
+                        .overlay(alignment: .top) {
+                            if model.showingOriginal {
+                                Text("Original").font(.headline)
+                                    .padding(.horizontal, 14).padding(.vertical, 6)
+                                    .background(.regularMaterial, in: Capsule())
+                                    .padding(.top, 12).allowsHitTesting(false)
+                            }
+                        }
+                    if model.isEditing {
+                        Divider()
+                        EditorStatusBar(model: model)
+                    }
                 }
                 if model.isEditing {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Edit Photo").font(.title2.weight(.semibold))
-                            .padding(.horizontal, 18).padding(.top, 18)
-                        PhotoEditor(edit: Binding(get: { model.edit }, set: model.updateEdit), isCropping: $model.isCropping)
-                        Divider()
-                        HStack {
-                            Button("Revert to Original", action: model.revert)
-                                .disabled(model.edit == PhotoEdit())
-                            Spacer()
-                        }.padding(14)
-                    }
-                    .frame(width: 245)
-                    .background(.background)
-                    .overlay(alignment: .leading) { Divider() }
-                    .transition(.move(edge: .trailing))
+                    PhotoEditor(model: model, image: previewImage)
+                        .frame(width: 272)
+                        .overlay(alignment: .leading) { Divider() }
+                        .transition(.move(edge: .trailing))
                 }
             }
             .animation(reduceMotion ? nil : .timingCurve(0.32, 0.72, 0, 1, duration: 0.24), value: model.isEditing)

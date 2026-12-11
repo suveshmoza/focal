@@ -289,8 +289,7 @@ struct PhotoGrid: NSViewRepresentable {
         private func configure(_ tile: GridPhotoTile, at path: IndexPath) {
             guard let item = photo(at: path.item) else { tile.clear(); return }
             let scale = collection?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-            let side = layout.layoutAttributesForItem(at: path)?.size.width ?? layout.preferredSide
-            let pixels = max(128, Int(ceil(side * scale / 64)) * 64)
+            let pixels = max(128, Int(ceil(layout.thumbnailSide * scale / 64)) * 64)
             tile.display(item, edit: parent.library.savedEdit(for: item.url), pixels: pixels, pipeline: parent.imagePipeline) { [weak self] in
                 self?.open(path)
             }

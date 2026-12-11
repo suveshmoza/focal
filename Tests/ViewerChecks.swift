@@ -4,6 +4,12 @@ import SwiftUI
 @MainActor private final class ViewerState: ObservableObject {
     @Published var url: URL
     @Published var zoom: PhotoZoom = .fit
+    @Published var cropping = false
+    @Published var adjusting = false
+    @Published var edit = PhotoEdit()
+    @Published var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+    @Published var aspect: CGFloat?
+    var cropGestures = 0
     init(_ url: URL) { self.url = url }
 }
 
@@ -11,7 +17,10 @@ private struct ViewerHarness: View {
     @ObservedObject var state: ViewerState
 
     var body: some View {
-        PhotoCanvas(url: state.url, edit: PhotoEdit(), zoom: $state.zoom, isCropping: false) { _ in }
+        PhotoCanvas(url: state.url, edit: state.edit, zoom: $state.zoom, isCropping: state.cropping,
+                    isAdjusting: state.adjusting,
+                    cropRect: state.cropRect, cropAspect: state.aspect,
+                    onCropEnded: { state.cropGestures += 1 }) { state.cropRect = $0 }
     }
 }
 
@@ -23,7 +32,7 @@ private struct ViewerHarness: View {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Focal-viewer-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let wide = try fixture(in: folder, width: 1800, height: 1200)
+        let wide = try fixture(in: folder, width: 3600, height: 2400)
         let tall = try fixture(in: folder, width: 240, height: 360)
         let square = try fixture(in: folder, width: 300, height: 300)
         let unreadable = folder.appendingPathComponent("unreadable.png")
@@ -51,10 +60,28 @@ private struct ViewerHarness: View {
                      "Discrete zoom should honor Reduce Motion")
         eventually("Actual size did not settle at one image pixel per display pixel") {
             guard let photo = view.transitionPhoto else { return false }
-            return photo.image.width == 1800 && abs(photo.rect.width * window.backingScaleFactor - 1800) < 0.01
+            return photo.image.width == 3600 && abs(photo.rect.width * window.backingScaleFactor - 3600) < 0.01
         }
+        state.adjusting = true
+        state.edit.shadows = 0.3
+        eventually("A slider drag kept rendering at full resolution") {
+            view.transitionPhoto?.image.width == 1536
+        }
+        let frame = view.transitionPhoto!.rect
+        for step in 1...12 {
+            state.edit.exposure = Double(step) / 24
+            hosting.layoutSubtreeIfNeeded()
+        }
+        state.adjusting = false
+        eventually("The full-size preview did not return at the end of the drag") {
+            view.transitionPhoto?.image.width == 3600
+        }
+        precondition(view.transitionPhoto?.rect == frame, "Slider preview changed the zoom")
+        state.edit = PhotoEdit()
         state.zoom = .fit
         eventually("Zoom to fit did not settle") { view.transitionPhoto?.rect == original.rect }
+        checkCropping(state, view: view, window: window)
+        eventually("Exiting crop did not restore the viewer") { view.transitionPhoto?.rect == original.rect }
 
         // Flush the URL change before the async decode can complete. Preserve the
         // old frame visually, but never hand it to the grid as the new selection.
@@ -75,7 +102,62 @@ private struct ViewerHarness: View {
         eventually("A failed load left a stale preview") { surface(in: hosting) == nil }
         state.url = tall
         eventually("The viewer did not recover after a failed load") { surface(in: hosting)?.transitionPhoto?.url == tall }
-        print("Viewer navigation, failure recovery, and zoom checks passed.")
+        print("Viewer navigation, failure recovery, zoom, and crop gestures passed.")
+    }
+
+    private static func checkCropping(_ state: ViewerState, view: ImageSurfaceView, window: NSWindow) {
+        state.cropping = true
+        eventually("Crop tools did not activate") { view.acceptsFirstResponder }
+        func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+            let image = view.transitionPhoto!.rect
+            let point = CGPoint(x: image.minX + x * image.width, y: image.minY + y * image.height)
+            return NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                                      timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                      eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        func drag(_ x: CGFloat, _ y: CGFloat, to newX: CGFloat, _ newY: CGFloat) {
+            let previous = state.cropRect
+            let gestures = state.cropGestures
+            view.mouseDown(with: event(.leftMouseDown, x, y))
+            view.mouseDragged(with: event(.leftMouseDragged, (x + newX) / 2, (y + newY) / 2))
+            view.mouseDragged(with: event(.leftMouseDragged, newX, newY))
+            precondition(state.cropRect != previous && state.cropGestures == gestures, "Crop did not track live")
+            let tracked = state.cropRect
+            view.mouseUp(with: event(.leftMouseUp, newX, newY))
+            window.contentView?.layoutSubtreeIfNeeded()
+            precondition(state.cropRect == tracked && state.cropGestures == gestures + 1,
+                         "Mouse up must preserve the selection and finish exactly one gesture")
+        }
+        func expect(_ expected: CGRect) {
+            let result = state.cropRect
+            precondition(abs(result.minX - expected.minX) < 0.001 && abs(result.minY - expected.minY) < 0.001
+                         && abs(result.width - expected.width) < 0.001 && abs(result.height - expected.height) < 0.001,
+                         "Expected \(expected), got \(result)")
+        }
+        drag(0.75, 0.75, to: 0.25, 0.25)
+        expect(CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+        drag(0.5, 0.5, to: 1.2, 1.2)
+        expect(CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5))
+        drag(0.5, 0.5, to: 0.25, 0.25)
+        expect(CGRect(x: 0.25, y: 0.25, width: 0.75, height: 0.75))
+
+        state.aspect = 1
+        state.cropRect = CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.75)
+        window.contentView?.layoutSubtreeIfNeeded()
+        drag(0.75, 0.5, to: 0.625, 0.5)
+        let square = state.cropRect
+        precondition(abs(square.midY - 0.5) < 0.0001 && abs(square.width * 1.5 - square.height) < 0.0001,
+                     "Resizing a locked edge lost the aspect ratio or shifted its center")
+        window.setContentSize(NSSize(width: 660, height: 420))
+        eventually("Window resize lost the crop canvas") { view.bounds.width == 660 }
+        precondition(state.cropRect == square)
+        drag(square.minX, square.minY, to: -1, -1)
+        let larger = state.cropRect
+        precondition(abs(larger.width * 1.5 - larger.height) < 0.0001 && larger.minY >= 0)
+        precondition(abs(larger.maxX - square.maxX) < 0.0001 && abs(larger.maxY - square.maxY) < 0.0001,
+                     "Resizing a corner moved its opposite anchor")
+        state.cropping = false
+        window.setContentSize(NSSize(width: 480, height: 360))
     }
 
     private static func surface(in view: NSView) -> ImageSurfaceView? {

@@ -49,7 +49,10 @@ final class Workspace: ObservableObject {
     @Published private(set) var needsFolderAccess = false
     @Published private(set) var isEditing = false
     @Published private(set) var edit = PhotoEdit()
-    @Published var isCropping = false
+    @Published private(set) var crop: CropDraft?
+    @Published private(set) var sourceSize = CGSize.zero
+    @Published private(set) var showingOriginal = false
+    @Published private(set) var isAdjusting = false
     @Published var zoom: PhotoZoom = .fit
     @Published private(set) var isExporting = false
 
@@ -62,10 +65,8 @@ final class Workspace: ObservableObject {
     private var prefetch: Task<Void, Never>?
     private var libraryUpdates: AnyCancellable?
     private var initialEdit = PhotoEdit()
-    private var undoStack = [PhotoEdit]()
-    private var redoStack = [PhotoEdit]()
-    private var lastSlider: String?
-    private var lastChange = TimeInterval.zero
+    private var history = EditHistory<PhotoEdit>()
+    private var cropHistory = EditHistory<CropDraft>()
 
     init(library: PhotoLibrary) {
         self.library = library
@@ -82,8 +83,12 @@ final class Workspace: ObservableObject {
     }
     var canPrevious: Bool { photo != nil && !isEditing && position > 0 && total > 0 }
     var canNext: Bool { photo != nil && !isEditing && position + 1 < total }
-    var canUndo: Bool { isEditing && !undoStack.isEmpty }
-    var canRedo: Bool { isEditing && !redoStack.isEmpty }
+    var isCropping: Bool { crop != nil }
+    var canUndo: Bool { isEditing && (isCropping ? cropHistory.canUndo : history.canUndo) }
+    var canRedo: Bool { isEditing && (isCropping ? cropHistory.canRedo : history.canRedo) }
+    var pendingEdit: PhotoEdit { crop?.result ?? edit }
+    var previewEdit: PhotoEdit { showingOriginal ? PhotoEdit() : (crop?.base ?? edit) }
+    var canCompare: Bool { isEditing && pendingEdit != PhotoEdit() }
 
     func chooseLibraryFolder(_ id: UUID?) {
         yearToReveal = nil
@@ -256,7 +261,7 @@ final class Workspace: ObservableObject {
         edit = library.savedEdit(for: url)
         initialEdit = edit
         isEditing = false
-        isCropping = false
+        sourceSize = .zero
         zoom = .fit
         resetHistory()
     }
@@ -310,59 +315,104 @@ final class Workspace: ObservableObject {
     }
 
     func beginEditing() {
-        guard photo != nil, !isEditing else { return }
+        guard let photo, !isEditing else { return }
         initialEdit = edit
         resetHistory()
         isEditing = true
+        Task { [weak self] in
+            guard let size = try? await ImagePipeline.shared.dimensions(url: photo, edit: PhotoEdit()),
+                  let self, self.photo == photo else { return }
+            self.sourceSize = size
+        }
     }
 
-    func updateEdit(_ next: PhotoEdit) {
-        guard isEditing, next != edit else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        var slider: String?
-        if next.geometry == edit.geometry {
-            if next.exposure != edit.exposure { slider = "exposure" }
-            else if next.contrast != edit.contrast { slider = "contrast" }
-            else if next.saturation != edit.saturation { slider = "saturation" }
-        }
-        if slider == nil || slider != lastSlider || now - lastChange > 0.5 {
-            undoStack.append(edit)
-            if undoStack.count > 200 { undoStack.removeFirst() }
-        }
-        lastSlider = slider
-        lastChange = now
-        redoStack.removeAll()
+    func compare(_ visible: Bool) {
+        showingOriginal = visible && canCompare
+    }
+
+    func updateEdit(_ next: PhotoEdit, continuous: Bool = false) {
+        guard isEditing, !isCropping, next != edit else { return }
+        showingOriginal = false
+        if isAdjusting != continuous { isAdjusting = continuous }
+        history.record(edit, continuous: continuous)
         edit = next
+    }
+
+    func endAdjustment() {
+        history.endDrag(at: edit)
+        isAdjusting = false
+    }
+
+    func beginCrop() {
+        guard isEditing, !isCropping else { return }
+        if isAdjusting { endAdjustment() }
+        showingOriginal = false
+        zoom = .fit
+        crop = CropDraft(edit)
+    }
+
+    func updateCrop(_ next: CropDraft, continuous: Bool = false) {
+        guard let current = crop, next != current else { return }
+        showingOriginal = false
+        cropHistory.record(current, continuous: continuous)
+        crop = next
+    }
+
+    func moveCrop(to rect: CGRect) {
+        guard var next = crop else { return }
+        next.rect = rect
+        updateCrop(next, continuous: true)
+    }
+
+    func endCropDrag() {
+        if let crop { cropHistory.endDrag(at: crop) }
+        objectWillChange.send()
+    }
+
+    func finishCrop(apply: Bool) {
+        guard let draft = crop else { return }
+        crop = nil
+        cropHistory = EditHistory()
+        showingOriginal = false
+        if apply { updateEdit(draft.result) }
     }
 
     func undo() {
-        guard let previous = undoStack.popLast() else { return }
-        lastSlider = nil
-        redoStack.append(edit)
-        edit = previous
+        if isAdjusting { endAdjustment() }
+        showingOriginal = false
+        if let crop {
+            if let previous = cropHistory.undo(crop) { self.crop = previous }
+        } else if let previous = history.undo(edit) {
+            edit = previous
+        }
     }
 
     func redo() {
-        guard let next = redoStack.popLast() else { return }
-        lastSlider = nil
-        undoStack.append(edit)
-        edit = next
+        if isAdjusting { endAdjustment() }
+        showingOriginal = false
+        if let crop {
+            if let next = cropHistory.redo(crop) { self.crop = next }
+        } else if let next = history.redo(edit) {
+            edit = next
+        }
     }
 
     private func resetHistory() {
-        undoStack.removeAll()
-        redoStack.removeAll()
-        lastSlider = nil
+        crop = nil
+        showingOriginal = false
+        isAdjusting = false
+        history = EditHistory()
+        cropHistory = EditHistory()
     }
 
     @discardableResult
     func commit() -> Bool {
         guard let photo else { return false }
+        finishCrop(apply: true)
         do {
             try library.saveEdit(edit, for: photo)
             initialEdit = edit
             isEditing = false
-            isCropping = false
             resetHistory()
             return true
         } catch {
@@ -374,13 +424,13 @@ final class Workspace: ObservableObject {
     func cancelEditing() {
         edit = initialEdit
         isEditing = false
-        isCropping = false
         resetHistory()
     }
 
     func revert() {
         guard let photo else { return }
         if isEditing {
+            finishCrop(apply: true)
             updateEdit(PhotoEdit())
         } else {
             do {
@@ -393,7 +443,7 @@ final class Workspace: ObservableObject {
 
     func finishEditingBeforeLeaving() -> Bool {
         guard isEditing else { return true }
-        guard edit != initialEdit else { cancelEditing(); return true }
+        guard pendingEdit != initialEdit else { cancelEditing(); return true }
         let alert = NSAlert()
         alert.messageText = "Save your adjustments?"
         alert.informativeText = "Focal can remember these edits for “\(photo?.lastPathComponent ?? "this photo")”."
@@ -418,7 +468,7 @@ final class Workspace: ObservableObject {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.accessoryView = format.view
-        let recipe = edit
+        let recipe = pendingEdit
         let sourceAccess = [fileGrant, folderGrant]
         present(panel) { [weak self, format] in
             guard let self, let destination = panel.url else { return }

@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// Use the window for column count and decode size, leaving the split pane
+/// free to resize the existing covers as the sidebar moves.
+@Observable final class TimelineLayout {
+    var windowWidth: CGFloat = 0
+}
+
 /// Each period points into the same newest-first sequence used by the full grid.
 struct PhotoTimeline: View {
     @ObservedObject var library: PhotoLibrary
@@ -10,20 +16,25 @@ struct PhotoTimeline: View {
     let onSelect: (PhotoPeriod) -> Void
 
     @Environment(\.calendar) private var calendar
+    @Environment(TimelineLayout.self) private var layout
     @State private var periods: [PhotoPeriod]?
     @State private var errorMessage: String?
 
-    private var columns: [GridItem] {
+    private let inset: CGFloat = 18
+    private let spacing: CGFloat = 16
+    private var availableWidth: CGFloat { layout.windowWidth - 2 * inset + spacing }
+    private var columnCount: Int {
         let minimum = view == .years ? max(250, cellSize * 2) : max(175, cellSize * 1.35)
-        return [GridItem(.adaptive(minimum: minimum), spacing: 16)]
+        return max(1, Int(availableWidth / (minimum + spacing)))
     }
 
     var body: some View {
         Group {
             if let periods {
+                let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: columnCount)
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVGrid(columns: columns, spacing: 16) {
+                        LazyVGrid(columns: columns, spacing: spacing) {
                             if view == .years {
                                 covers(periods)
                             } else {
@@ -41,7 +52,7 @@ struct PhotoTimeline: View {
                                 }
                             }
                         }
-                        .padding(18)
+                        .padding(inset)
                     }
                     .onAppear {
                         if let yearToReveal { proxy.scrollTo(Year.ID(start: yearToReveal), anchor: .top) }
@@ -71,7 +82,8 @@ struct PhotoTimeline: View {
     private func covers(_ items: [PhotoPeriod]) -> some View {
         ForEach(items) { period in
             Button { onSelect(period) } label: {
-                PeriodCover(period: period, isYear: view == .years, edit: library.savedEdit(for: period.cover.url))
+                PeriodCover(period: period, isYear: view == .years, edit: library.savedEdit(for: period.cover.url),
+                            decodeWidth: availableWidth / CGFloat(columnCount) - spacing)
             }
             .buttonStyle(.plain)
             .accessibilityHint(view == .years ? "Show months in this year" : "Go to this month in All Photos")
@@ -102,6 +114,7 @@ private struct PeriodCover: View {
     let period: PhotoPeriod
     let isYear: Bool
     let edit: PhotoEdit
+    let decodeWidth: CGFloat
 
     @Environment(\.displayScale) private var displayScale
     @State private var thumbnail: CGImage?
@@ -122,7 +135,7 @@ private struct PeriodCover: View {
             .aspectRatio(isYear ? 1.65 : 1.45, contentMode: .fit)
             .overlay {
                 GeometryReader { bounds in
-                    let pixels = max(128, Int(ceil(bounds.size.width * displayScale / 64)) * 64)
+                    let pixels = max(128, Int(ceil(decodeWidth * displayScale / 64)) * 64)
                     let request = Request(photo: period.cover, edit: edit, pixels: pixels)
                     ZStack {
                         if let thumbnail {

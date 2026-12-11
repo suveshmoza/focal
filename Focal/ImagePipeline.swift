@@ -16,6 +16,9 @@ struct PhotoEdit: Codable, Hashable {
     var exposure = 0.0
     var contrast = 1.0
     var saturation = 1.0
+    var highlights = 0.0
+    var shadows = 0.0
+    var warmth = 0.0
 
     mutating func crop(to rect: CGRect) {
         let r = rect.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -42,6 +45,35 @@ struct PhotoEdit: Codable, Hashable {
             case let .crop(x, y, w, h): return Self.cropBounds(in: size, x: x, y: y, width: w, height: h).size
             }
         }
+    }
+}
+
+extension PhotoEdit {
+    private enum CodingKeys: String, CodingKey {
+        case geometry, exposure, contrast, saturation, highlights, shadows, warmth
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        geometry = try values.decode([Geometry].self, forKey: .geometry)
+        exposure = try values.decode(Double.self, forKey: .exposure)
+        contrast = try values.decode(Double.self, forKey: .contrast)
+        saturation = try values.decode(Double.self, forKey: .saturation)
+        highlights = try values.decodeIfPresent(Double.self, forKey: .highlights) ?? 0
+        shadows = try values.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
+        warmth = try values.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(geometry, forKey: .geometry)
+        try values.encode(exposure, forKey: .exposure)
+        try values.encode(contrast, forKey: .contrast)
+        try values.encode(saturation, forKey: .saturation)
+        // Keep the same disk cache keys for existing thumbnails and recipes.
+        if highlights != 0 { try values.encode(highlights, forKey: .highlights) }
+        if shadows != 0 { try values.encode(shadows, forKey: .shadows) }
+        if warmth != 0 { try values.encode(warmth, forKey: .warmth) }
     }
 }
 
@@ -330,6 +362,23 @@ final class ImagePipeline: @unchecked Sendable {
         }
         if edit.exposure != 0 {
             image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: edit.exposure])
+        }
+        if edit.warmth != 0 {
+            image = image.applyingFilter("CITemperatureAndTint", parameters: [
+                "inputNeutral": CIVector(x: 6500, y: 0),
+                "inputTargetNeutral": CIVector(x: 6500 - edit.warmth * 1900, y: 0)
+            ])
+        }
+        if edit.shadows != 0 || edit.highlights != 0 {
+            // Anchor black, middle gray and white. Shift the quarter points
+            // in a single pass, independent of preview or export resolution.
+            image = image.applyingFilter("CIToneCurve", parameters: [
+                "inputPoint0": CIVector(x: 0, y: 0),
+                "inputPoint1": CIVector(x: 0.25, y: 0.25 + edit.shadows * 0.1),
+                "inputPoint2": CIVector(x: 0.5, y: 0.5),
+                "inputPoint3": CIVector(x: 0.75, y: 0.75 + edit.highlights * 0.1),
+                "inputPoint4": CIVector(x: 1, y: 1)
+            ])
         }
         if edit.contrast != 1 || edit.saturation != 1 {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: edit.contrast,
