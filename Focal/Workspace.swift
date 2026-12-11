@@ -173,6 +173,31 @@ final class Workspace: ObservableObject {
         }
     }
 
+    @discardableResult
+    func handleDrop(_ urls: [URL]) -> Bool {
+        guard !urls.isEmpty else { return false }
+        let welcome = library.folders.isEmpty && photo == nil
+        let items = welcome ? urls[...] : urls.prefix(1)
+        // Validate the entire welcome drop before saving any folder bookmarks.
+        for url in items {
+            let values = url.isFileURL ? withExtendedLifetime(FileGrant(url)) {
+                try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isPackageKey])
+            } : nil
+            if items.count == 1, values?.isRegularFile == true, SupportedPhotoFiles.contains(url) {
+                openExternal(url)
+                return true
+            }
+            guard welcome, values?.isDirectory == true, values?.isPackage == false else {
+                library.statusMessage = welcome
+                    ? "Drop one or more folders together, or drop a single photo to open it."
+                    : "Drop a JPEG, HEIC, HEIF, PNG, TIFF, or WebP photo."
+                return false
+            }
+        }
+        library.addFolders(urls)
+        return !library.folders.isEmpty
+    }
+
     func openExternal(_ url: URL) {
         guard url.isFileURL, SupportedPhotoFiles.contains(url) else {
             message("Unsupported Image", "Choose a JPEG, HEIC, HEIF, PNG, TIFF, or WebP photo.")

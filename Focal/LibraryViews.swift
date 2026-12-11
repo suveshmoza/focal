@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 private enum SidebarSource: Hashable {
     case all
@@ -88,22 +87,19 @@ struct FocalContent: View {
             previewImage = nil
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
         .overlay {
             if dropTarget {
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(Color.accentColor, lineWidth: 3)
-                    .padding(5).allowsHitTesting(false)
+                    .padding(5)
+                    .allowsHitTesting(false)
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: $dropTarget) { providers in
-            guard let first = providers.first else { return false }
-            first.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let url: URL?
-                if let bytes = item as? Data { url = URL(dataRepresentation: bytes, relativeTo: nil) }
-                else { url = item as? URL }
-                if let url { Task { @MainActor in model.openExternal(url) } }
-            }
-            return true
+        .dropDestination(for: URL.self) { urls, _ in
+            model.handleDrop(urls)
+        } isTargeted: { targeted in
+            dropTarget = targeted
         }
         .alert("Photo Library", isPresented: Binding(get: { library.statusMessage != nil }, set: {
             if !$0 { library.statusMessage = nil }

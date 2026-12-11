@@ -65,12 +65,33 @@ struct WorkspaceChecks {
         work.step(1)
         try require(!work.canNext && !work.canPrevious && work.position == 0, "Single-file bounds")
 
+        work.backToLibrary()
+        let package = base.appendingPathComponent("Sample.app")
+        try fm.createDirectory(at: package, withIntermediateDirectories: false)
+        for invalid in [[root, outside], [root, package], [root, base.appendingPathComponent("Missing")],
+                        [two, ten], [root.appendingPathComponent("notes.txt")]] {
+            try require(!work.handleDrop(invalid) && library.statusMessage != nil &&
+                        library.folders.isEmpty && work.photo == nil, "Invalid drops must leave onboarding intact")
+            library.statusMessage = nil
+        }
+        let target = outside.resolvingSymlinksInPath().standardizedFileURL
+        try require(work.handleDrop([outside]) && work.photo == target && work.needsFolderAccess &&
+                    library.folders.isEmpty, "Dropping a photo must not enroll its folder")
+        try require(!work.handleDrop([root]) && library.folders.isEmpty && work.photo == target,
+                    "A viewer drop must not grant library access")
+        library.statusMessage = nil
+        work.backToLibrary()
         try require(work.libraryCount == 0, "New library should start empty")
-        library.addFolders([root, other])
+        try require(work.handleDrop([root, other]) && library.folders.count == 2 && work.photo == nil,
+                    "A folder drop should open the library")
         try await eventually("Library indexing timed out.") { !library.isIndexing }
         try require(library.statusMessage == nil, library.statusMessage ?? "Bookmark creation failed.")
         try require(library.count(in: nil) == 5, "Expected five indexed photos.")
         try require(work.librarySubtitle == "5 photos", "The library subtitle must update after indexing")
+        try require(!work.handleDrop([nested]) && library.folders.count == 2, "Only onboarding accepts folders")
+        library.statusMessage = nil
+        try require(work.handleDrop([two, ten]) && work.photo?.lastPathComponent == two.lastPathComponent,
+                    "Library drops still open the first photo")
         guard let rootID = library.folders.first(where: { $0.url.lastPathComponent == "Photos" })?.id else {
             throw CatalogError(message: "Missing root.")
         }
