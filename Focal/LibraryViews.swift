@@ -129,7 +129,7 @@ struct FocalContent: View {
                     .opacity(model.libraryView == .allPhotos ? 1 : 0)
                     .allowsHitTesting(model.libraryView == .allPhotos)
                     .accessibilityHidden(model.libraryView != .allPhotos)
-                if library.count(in: model.folder) > 0 {
+                if model.libraryCount > 0 {
                     if model.libraryView != .allPhotos {
                         PhotoTimeline(
                             library: library, folder: model.folder, view: model.libraryView,
@@ -160,13 +160,6 @@ struct FocalContent: View {
         }
         .scrollControls {
             HStack(spacing: 8) {
-                if library.isIndexing {
-                    ProgressView().controlSize(.mini)
-                    Text("Indexing photos…")
-                } else {
-                    let count = library.count(in: model.folder)
-                    Text("\(count.formatted()) \(count == 1 ? "photo" : "photos")")
-                }
                 Spacer()
                 Image(systemName: "square.grid.3x3").accessibilityHidden(true)
                 Slider(value: $model.cellSize, in: 100...256)

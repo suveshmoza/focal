@@ -64,6 +64,7 @@ final class Workspace: ObservableObject {
     private var listing: Task<Void, Never>?
     private var prefetch: Task<Void, Never>?
     private var libraryUpdates: AnyCancellable?
+    private var cachedCount: (folder: UUID?, revision: Int, count: Int)?
     private var initialEdit = PhotoEdit()
     private var history = EditHistory<PhotoEdit>()
     private var cropHistory = EditHistory<CropDraft>()
@@ -77,6 +78,24 @@ final class Workspace: ObservableObject {
 
     var selectedFolder: LibraryFolder? { library.folders.first { $0.id == folder } }
     var libraryTitle: String { selectedFolder?.url.lastPathComponent ?? "All Photos" }
+
+    // The grid and toolbar update continuously as the thumbnail slider moves.
+    // Only recount when the user changes folders or the catalog changes.
+    var libraryCount: Int {
+        if let cachedCount, cachedCount.folder == folder, cachedCount.revision == library.revision {
+            return cachedCount.count
+        }
+        let count = library.count(in: folder)
+        cachedCount = (folder, library.revision, count)
+        return count
+    }
+
+    var librarySubtitle: String {
+        let count = libraryCount
+        let text = count == 1 ? "1 photo" : "\(count.formatted()) photos"
+        return library.isIndexing ? "\(text) · Indexing…" : text
+    }
+
     var browsingGrid: Bool {
         if case .grid = origin { return true }
         return false

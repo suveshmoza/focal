@@ -228,7 +228,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         } else {
             current = model.library.folders.isEmpty ? "welcome" : "library"
             window.title = current == "welcome" ? "Focal" : model.libraryTitle
-            window.subtitle = ""
+            window.subtitle = current == "library" ? model.librarySubtitle : ""
             window.representedURL = nil
         }
         if mode != current {
