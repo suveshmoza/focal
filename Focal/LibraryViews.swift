@@ -74,7 +74,7 @@ struct FocalContent: View {
     var body: some View {
         ZStack {
             if library.folders.isEmpty {
-                if model.photo == nil { WelcomeView(model: model) }
+                if model.photo == nil { WelcomeView(model: model, isTargeted: dropTarget) }
             } else {
                 libraryPage
                     .opacity(model.photo == nil ? 1 : 0)
@@ -228,36 +228,5 @@ struct FocalContent: View {
             .animation(reduceMotion ? nil : .timingCurve(0.32, 0.72, 0, 1, duration: 0.24), value: model.isEditing)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-    }
-}
-
-private struct WelcomeView: View {
-    @ObservedObject var model: Workspace
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Image("FocalMark")
-                .resizable().interpolation(.high).frame(width: 100, height: 100)
-                .accessibilityHidden(true)
-            Text("Welcome to Focal")
-                .font(.system(size: 31, weight: .semibold))
-                .padding(.top, 18)
-            Text("Choose the folders you’d like to browse. Your photos stay right where they are.")
-                .font(.body).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 315)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 9)
-            Button(action: model.chooseFolders) {
-                Label("Choose Folders…", systemImage: "folder.badge.plus")
-            }
-            .buttonStyle(.borderedProminent).controlSize(.large)
-            .padding(.top, 23)
-            Button("Open a Photo…", action: model.choosePhoto)
-                .buttonStyle(.link)
-                .padding(.top, 13)
-        }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

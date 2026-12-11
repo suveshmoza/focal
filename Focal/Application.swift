@@ -233,6 +233,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         }
         if mode != current {
             mode = current
+            window.titleVisibility = current == "welcome" ? .hidden : .visible
             sidebar.isCollapsed = current != "library" || !sidebarWanted
             let ids: [String]
             switch current {

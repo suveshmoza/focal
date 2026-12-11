@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="240" viewBox="0 0 300 240">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#e47b83"/><stop offset=".52" stop-color="#ffab73"/><stop offset="1" stop-color="#ffdf98"/>
+    </linearGradient>
+    <linearGradient id="sea" x2=".13" y2="1">
+      <stop stop-color="#f9a56d"/><stop offset=".5" stop-color="#dc7381"/><stop offset="1" stop-color="#86537a"/>
+    </linearGradient>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop stop-color="#fffbc8"/><stop offset="1" stop-color="#ffd48d" stop-opacity=".1"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H300V132H0Z"/>
+  <circle cx="205" cy="86" r="38" fill="#ffd684" opacity=".3"/>
+  <circle cx="205" cy="86" r="29" fill="#fff9cc"/>
+  <path fill="#ffe2a1" opacity=".7" d="M93 67L162 58 137 65 201 61 138 70ZM196 99L281 91 241 98 300 96V102Z"/>
+  <path fill="#ec8a69" d="M0 79L58 83 107 99 138 106 168 116 237 129H0Z"/>
+  <path fill="#c36369" d="M0 93L66 102 113 117 175 130H0Z"/>
+  <path fill="url(#sea)" d="M0 128H300V240H0Z"/>
+  <path fill="url(#light)" d="M173 128H243L213 132 225 134 190 135 240 140 194 142 215 144 172 146 249 148 186 153 224 157 211 160 232 164 163 172 221 178 186 183 239 188 204 198 167 202 199 210 150 210 190 203 148 201 182 193 134 188 199 180 112 176 178 166 143 162 181 157 139 155 184 151 159 148 193 143 159 141 193 138 168 135 201 131Z"/>
+  <path fill="#ffdfaa" d="M112 138H184L146 140ZM192 157L272 154 213 158ZM118 164H160L141 166ZM144 183L206 181 159 185ZM68 192H156L117 194Z" opacity=".7"/>
+  <path fill="#a34c61" d="M300 100L285 96 269 105 248 115 243 123 212 132H300Z"/>
+  <path fill="#68365a" d="M300 109L275 123 258 143 243 147 238 159 200 167 256 167 300 165Z"/>
+  <path fill="#3b284c" d="M300 139L277 143 262 168 226 179 214 193 158 214 92 240H300Z"/>
+  <path fill="#251f3d" d="M300 166L262 176 258 188 219 205 193 226 142 240H300Z"/>
+  <path fill="none" stroke="#5e384e" stroke-width="2.6" stroke-linecap="round" d="M109 48Q119 47 125 55Q129 45 140 43M143 30Q149 30 153 35Q155 29 162 28M253 64Q259 62 263 67Q266 60 273 60"/>
+</svg>

@@ -1,6 +1,10 @@
 # Focal
 
-Focal is a native photo viewer and non-destructive editor for macOS 14 and later. Open `dist/Focal.app` to get started. Choose folders for the library, or open a photo from Finder with **Open With → Focal**.
+Focal is a native photo viewer and non-destructive editor for macOS 14 and later. Open `dist/Focal.app` to get started.
+
+On the welcome screen, click **Choose Folders…** or drag one or more folders into the window. Focal remembers these folders and includes their subfolders. Your originals stay in place.
+
+To view a single photo without adding its folder to the library, drag the photo into the window, click **Open a Photo…**, or use **Open With → Focal** in Finder.
 
 ## Using Focal
 

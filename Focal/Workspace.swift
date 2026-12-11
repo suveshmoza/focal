@@ -136,7 +136,8 @@ final class Workspace: ObservableObject {
     func chooseFolders() {
         let panel = NSOpenPanel()
         panel.title = "Choose Photo Folders"
-        panel.prompt = "Add Folders"
+        panel.prompt = "Add to Library"
+        panel.message = "Choose one or more folders. Focal includes photos in subfolders and remembers your choices on this Mac."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
