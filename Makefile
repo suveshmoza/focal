@@ -3,7 +3,7 @@
 BUILD := .build
 CHECKS := $(BUILD)/checks
 SWIFTC := xcrun swiftc -O -swift-version 5 -module-cache-path $(CHECKS)/modules
-LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift
+LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift Focal/LibraryMetadata.swift
 IMAGE := Focal/ImagePipeline.swift
 VIEWER := Focal/CropSelection.swift Focal/ImageViewer.swift
 WORKSPACE := $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Focal/PhotoActions.swift Focal/PhotoShare.swift

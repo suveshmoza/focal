@@ -34,7 +34,7 @@ struct CatalogError: LocalizedError {
 }
 
 enum CatalogValue {
-    case text(String), number(Double), integer(Int), data(Data)
+    case text(String), number(Double), integer(Int), data(Data), null
 }
 
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -61,6 +61,8 @@ final class CatalogStatement {
             let index = Int32(offset + 1)
             let rc: Int32
             switch value {
+            case .null:
+                rc = sqlite3_bind_null(statement, index)
             case .text(let string):
                 rc = sqlite3_bind_text(statement, index, string, -1, sqliteTransient)
             case .number(let number):
@@ -85,6 +87,7 @@ final class CatalogStatement {
         }
     }
 
+    func isNull(_ column: Int32) -> Bool { sqlite3_column_type(statement, column) == SQLITE_NULL }
     func string(_ column: Int32) -> String { String(cString: sqlite3_column_text(statement, column)) }
     func double(_ column: Int32) -> Double { sqlite3_column_double(statement, column) }
     func integer(_ column: Int32) -> Int { Int(sqlite3_column_int64(statement, column)) }
@@ -123,6 +126,7 @@ final class LibraryDatabase {
                 CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, modified REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS photo_order ON photos(modified DESC,path);
                 CREATE TABLE IF NOT EXISTS edits(path TEXT PRIMARY KEY, recipe BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS displaced_edits(identity TEXT PRIMARY KEY, recipe BLOB NOT NULL);
                 CREATE TRIGGER IF NOT EXISTS add_photo AFTER INSERT ON entries BEGIN
                     INSERT INTO photos(path,modified) VALUES(NEW.path,NEW.modified)
                     ON CONFLICT(path) DO UPDATE SET modified=excluded.modified WHERE modified != excluded.modified;
@@ -133,6 +137,24 @@ final class LibraryDatabase {
                 CREATE TRIGGER IF NOT EXISTS forget_photo AFTER DELETE ON entries BEGIN
                     DELETE FROM photos WHERE path=OLD.path AND NOT EXISTS(SELECT 1 FROM entries WHERE path=OLD.path);
                 END;
+                """)
+            try migrateCatalog()
+        }
+    }
+
+    private func migrateCatalog() throws {
+        let version = try query("PRAGMA user_version")
+        guard try version.step() else { return }
+        let source = version.integer(0)
+        guard source < 1 else { return }
+        try transaction {
+            try exec("""
+                ALTER TABLE folders ADD COLUMN writable INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE photos ADD COLUMN identity TEXT;
+                ALTER TABLE edits ADD COLUMN identity TEXT;
+                ALTER TABLE edits ADD COLUMN movable INTEGER NOT NULL DEFAULT 0;
+                CREATE INDEX edit_identity ON edits(identity) WHERE identity IS NOT NULL;
+                PRAGMA user_version=1;
                 """)
         }
     }

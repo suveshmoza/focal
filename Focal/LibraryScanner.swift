@@ -27,7 +27,7 @@ func pathIsWithin(_ path: String, directory: String) -> Bool {
 }
 
 private let scanKeys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isPackageKey,
-                                             .isSymbolicLinkKey, .isHiddenKey, .contentModificationDateKey]
+                                             .isSymbolicLinkKey, .isHiddenKey]
 
 struct LibraryScanner {
     let db: LibraryDatabase
@@ -47,7 +47,8 @@ struct LibraryScanner {
         let bounds: [CatalogValue] = [folderID, .text(path), .text(prefix), .text(afterPrefix)]
         let fm = FileManager.default
         try db.exec("CREATE TEMP TABLE IF NOT EXISTS seen(path TEXT PRIMARY KEY) WITHOUT ROWID; DELETE FROM seen;")
-        var files: [(String, Date)] = []
+        let indexer = try CatalogIndexer(db)
+        var files: [CatalogFile] = []
         var lastNotification = Date.distantPast
         var changedSinceNotification = false
         let seen = try db.query("INSERT OR IGNORE INTO seen VALUES(?)")
@@ -59,12 +60,14 @@ struct LibraryScanner {
             guard !files.isEmpty, !token.isCancelled else { return }
             try db.transaction {
                 guard !token.isCancelled else { return }
-                for (file, date) in files {
-                    try seen.bind([.text(file)])
+                let reconcile = try indexer.hasEdits()
+                for file in files {
+                    try seen.bind([.text(file.path)])
                     try seen.step()
-                    try upsert.bind([folderID, .text(file), .number(date.timeIntervalSince1970)])
+                    try upsert.bind([folderID, .text(file.path), .number(file.modified)])
                     try upsert.step()
                     changedSinceNotification = changedSinceNotification || db.changes > 0
+                    try indexer.write(file, reconcileEdits: reconcile)
                 }
             }
             files.removeAll(keepingCapacity: true)
@@ -78,7 +81,8 @@ struct LibraryScanner {
         func accept(_ item: URL, attributes: URLResourceValues) {
             guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
                   attributes.isHidden != true, SupportedPhotoFiles.contains(item) else { return }
-            files.append((item.standardizedFileURL.path, attributes.contentModificationDate ?? .distantPast))
+            guard let file = indexer.file(at: item.standardizedFileURL) else { return }
+            files.append(file)
         }
         // Item-level events can point inside a package or symlink the recursive
         // enumerator would skip. Apply the same ancestor policy to these events.

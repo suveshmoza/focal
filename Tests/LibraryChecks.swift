@@ -21,7 +21,7 @@ struct LibraryChecks {
         let db = try LibraryDatabase(path: url.path)
         let folder = UUID()
         let id = folder.uuidString
-        try db.run("INSERT INTO folders VALUES(?, ?, ?)", [.text(id), .text("/test"), .data(Data([0]))])
+        try db.run("INSERT INTO folders(id,path,bookmark) VALUES(?, ?, ?)", [.text(id), .text("/test"), .data(Data([0]))])
         try db.exec("""
             WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<99999)
             INSERT INTO entries(folder,path,modified)
@@ -39,7 +39,6 @@ struct LibraryChecks {
         let elapsed = Date().timeIntervalSince(start)
         print(String(format: "100,000 rows: 6 pages and reverse lookups in %.3f s", elapsed))
         try require(elapsed < 2, "Large catalog paging exceeded two seconds.")
-
         let started = Date()
         for unit in [Calendar.Component.year, .month] {
             let groups = try db.periods(in: nil, by: unit, calendar: .current)
@@ -57,7 +56,7 @@ struct LibraryChecks {
         let root = UUID()
         let nested = UUID()
         for id in [root, nested] {
-            try db.run("INSERT INTO folders VALUES(?,?,?)", [.text(id.uuidString), .text("/test"), .data(Data())])
+            try db.run("INSERT INTO folders(id,path,bookmark) VALUES(?,?,?)", [.text(id.uuidString), .text("/test"), .data(Data())])
         }
         var local = Calendar(identifier: .gregorian)
         local.timeZone = TimeZone(secondsFromGMT: 19_800)!
@@ -102,6 +101,115 @@ struct LibraryChecks {
         }
         CGImageDestinationAddImage(output, image, nil)
         try require(CGImageDestinationFinalize(output), "Couldn’t save the fixture JPEG.")
+    }
+
+    @MainActor static func queryAndMoves(_ base: URL) async throws {
+        let fm = FileManager.default
+        let root = base.appendingPathComponent("Search", isDirectory: true)
+        let nested = root.appendingPathComponent("Day", isDirectory: true)
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        let two = root.appendingPathComponent("Photo 2.jpg")
+        let ten = nested.appendingPathComponent("Photo 10.jpg")
+        let accented = nested.appendingPathComponent("LÉAF_%10.jpg")
+        try fixtureJPEG(at: ten)
+        try fixtureJPEG(at: two)
+        try Data([42]).write(to: accented)
+        for (index, url) in [two,ten,accented].enumerated() {
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(100 + index))], ofItemAtPath: url.path)
+        }
+        let db = base.appendingPathComponent("query.sqlite")
+        var library = PhotoLibrary(databaseURL: db, watchChanges: false)
+        library.addFolders([root, nested])
+        try await waitUntil({ !library.isIndexing }, "Query fixtures didn't finish indexing.")
+        let parent = library.folders[0].id
+        let child = library.folders[1].id
+        try require(library.writableAccessCovering(ten) != nil, "New folders should retain write access.")
+
+        let recipe = PhotoEdit(exposure: 0.2)
+        try library.saveEdit(recipe, for: ten)
+        let renamed = nested.appendingPathComponent("Photo 3.jpg")
+        try fm.moveItem(at: ten, to: renamed)
+        try await library.recordMoves([ten: renamed])
+        try require(library.savedEdit(for: renamed) == recipe && library.savedEdit(for: ten) == PhotoEdit(), "Rename lost edits")
+        try require(library.index(of: renamed, in: parent) != nil && library.index(of: renamed, in: child) != nil,
+                    "Rename lost overlap membership")
+        let trashed = base.appendingPathComponent("temporary-trash.jpg")
+        try fm.moveItem(at: renamed, to: trashed)
+        try await library.recordMoves([renamed: trashed], trashing: true)
+        try require(library.count(in: nil) == 2 && library.count(in: child) == 1, "Trash didn't invalidate folder membership")
+        try fm.moveItem(at: trashed, to: renamed)
+        try await library.recordMoves([trashed: renamed])
+        let recipes = try await library.savedEdits(for: [two,renamed,accented])
+        try require(recipes == [renamed: recipe] && library.count(in: child) == 2, "Restoration lost the saved recipe")
+        // After Finder empties Trash the same Trash path can be reused.
+        let previous = root.appendingPathComponent("Previous.jpg")
+        try fixtureJPEG(at: previous)
+        try library.saveEdit(PhotoEdit(exposure: -0.5), for: previous)
+        try fm.moveItem(at: previous, to: trashed)
+        try await library.recordMoves([previous: trashed], trashing: true)
+        try fm.removeItem(at: trashed)
+        try fm.moveItem(at: renamed, to: trashed)
+        try await library.recordMoves([renamed: trashed], trashing: true)
+        try fm.moveItem(at: trashed, to: renamed)
+        try await library.recordMoves([trashed: renamed])
+        try require(library.savedEdit(for: renamed) == recipe, "An old Trash location eclipsed the current photo’s edits")
+        let moved = root.appendingPathComponent("Moved.jpg")
+        try fm.moveItem(at: renamed, to: moved)
+        try fixtureJPEG(at: renamed)
+        try require(library.savedEdit(for: renamed) == PhotoEdit(), "Path replacement inherited edits")
+        library = PhotoLibrary(databaseURL: db, watchChanges: false)
+        try await waitUntil({ !library.isIndexing }, "Rescan timed out.")
+        try require(library.savedEdit(for: moved) == recipe && library.savedEdit(for: renamed) == PhotoEdit(),
+                    "Finder move should retain edits across relaunch")
+        try require(library.writableAccessCovering(moved) != nil, "Write permission lost after relaunch")
+        let linked = root.appendingPathComponent("Other.jpg")
+        try fm.linkItem(at: moved, to: linked)
+        library = PhotoLibrary(databaseURL: db, watchChanges: false)
+        try await waitUntil({ !library.isIndexing }, "Hard links timed out.")
+        try require(library.savedEdit(for: moved) == recipe && library.savedEdit(for: linked) == PhotoEdit(),
+                    "Linked files incorrectly shared adjustments")
+    }
+
+    @MainActor static func migration(_ base: URL) async throws {
+        let fm = FileManager.default
+        let root = base.appendingPathComponent("Legacy", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let photo = root.appendingPathComponent("Active.jpg")
+        let recipe = PhotoEdit(exposure: 0.7)
+        try fixtureJPEG(at: photo)
+        let url = base.appendingPathComponent("legacy.sqlite")
+        let id = UUID()
+        let offline = UUID()
+        let bookmark = try root.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess])
+        do {
+            let old = try LibraryDatabase(path: url.path, createSchema: false)
+            try old.exec("""
+                CREATE TABLE folders(id TEXT PRIMARY KEY, path TEXT NOT NULL, bookmark BLOB NOT NULL);
+                CREATE TABLE entries(folder TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+                    path TEXT NOT NULL, modified REAL NOT NULL, PRIMARY KEY(folder,path)) WITHOUT ROWID;
+                CREATE TABLE photos(path TEXT PRIMARY KEY, modified REAL NOT NULL);
+                CREATE TABLE edits(path TEXT PRIMARY KEY, recipe BLOB NOT NULL);
+                """)
+            try old.run("INSERT INTO folders VALUES(?,?,?)", [.text(id.uuidString), .text(root.path), .data(bookmark)])
+            try old.run("INSERT INTO folders VALUES(?,?,?)", [.text(offline.uuidString), .text("/missing"), .data(Data([0]))])
+            for (folder, path) in [(id, photo.path), (offline, "/missing/Offline.JPG")] {
+                try old.run("INSERT INTO entries VALUES(?,?,1)", [.text(folder.uuidString), .text(path)])
+                try old.run("INSERT INTO photos VALUES(?,1)", [.text(path)])
+            }
+            try old.run("INSERT INTO edits VALUES(?,?)", [.text(photo.path), .data(try JSONEncoder().encode(recipe))])
+        }
+        var library = PhotoLibrary(databaseURL: url, watchChanges: false)
+        try require(library.count(in: nil) == 2, "Migration discarded the cached grid")
+        try await waitUntil({ !library.isIndexing && library.count(in: offline) == 1 },
+                            "Disconnected files were lost after migration")
+        try require(library.savedEdit(for: photo) == recipe, "Migration lost edits")
+        try require(library.containsAuthorized(photo) && library.writableAccessCovering(photo) == nil,
+                    "A read-only bookmark changed access during migration")
+        try require((try? library.upgradeAccess(for: id, using: base)) == nil, "Upgrade accepted a different directory")
+        try library.upgradeAccess(for: id, using: root)
+        library = PhotoLibrary(databaseURL: url, watchChanges: false)
+        try require(library.writableAccessCovering(photo) != nil, "Upgraded grant missing after relaunch")
+        try await waitUntil({ !library.isIndexing }, "Upgrade rescan timed out.")
     }
 
     @MainActor static func archive(_ base: URL) async throws {
@@ -249,6 +357,8 @@ struct LibraryChecks {
         try require(library!.count(in: nil) == 1, "Disconnecting a root must keep its index.")
         library!.removeFolder(subID)
         try require(library!.count(in: nil) == 0 && library!.folders.isEmpty, "Last root removed.")
+        try await migration(base)
+        try await queryAndMoves(base)
         try await periodBoundaries(base.appendingPathComponent("periods.sqlite"))
         try largeCatalog(base.appendingPathComponent("large.sqlite"))
         if CommandLine.arguments.contains("--events") {

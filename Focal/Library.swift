@@ -14,6 +14,7 @@ final class PhotoLibrary: ObservableObject {
     private var db: LibraryDatabase?
     private var access: [UUID: ScopedAccess] = [:]
     private var bookmarks: [UUID: Data] = [:]
+    private var writableFolders = Set<UUID>()
     private var pending: [UUID: Set<String>] = [:]
     private var active: [UUID: ScanToken] = [:]
     private var watcher: LibraryEvents?
@@ -75,18 +76,22 @@ final class PhotoLibrary: ObservableObject {
         record([]) { try database().page(in: folder, offset: offset, limit: limit) }
     }
 
-    func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current) async throws -> [PhotoPeriod] {
+    private func read<T: Sendable>(_ work: @escaping @Sendable (LibraryDatabase) throws -> T) async throws -> T {
         let path = databasePath
-        let query = Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let reader = try LibraryDatabase(path: path, createSchema: false)
-            return try reader.periods(in: folder, by: unit, calendar: calendar)
+            return try work(reader)
         }
         return try await withTaskCancellationHandler {
-            try await query.value
+            try await task.value
         } onCancel: {
-            query.cancel()
+            task.cancel()
         }
+    }
+
+    func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current) async throws -> [PhotoPeriod] {
+        try await read { try $0.periods(in: folder, by: unit, calendar: calendar) }
     }
 
     func index(of url: URL, in folder: UUID?) -> Int? {
@@ -95,18 +100,42 @@ final class PhotoLibrary: ObservableObject {
 
     func savedEdit(for url: URL) -> PhotoEdit {
         record(PhotoEdit()) {
-            let q = try database().query("SELECT recipe FROM edits WHERE path=?", [.text(canonical(url).path)])
-            return try q.step() ? JSONDecoder().decode(PhotoEdit.self, from: q.data(0)) : PhotoEdit()
+            let target = canonical(url)
+            let q = try database().query("SELECT recipe,identity FROM edits WHERE path=?", [.text(target.path)])
+            guard try q.step(), q.isNull(1) || CatalogFile(target)?.identity == q.string(1) else { return PhotoEdit() }
+            return try JSONDecoder().decode(PhotoEdit.self, from: q.data(0))
+        }
+    }
+
+    // Unedited photos are absent from this sparse result. Read only matching
+    // recipes under a single snapshot, without decoding any image data.
+    func savedEdits(for urls: [URL]) async throws -> [URL: PhotoEdit] {
+        try await read { db in
+            let wanted = Set(urls)
+            let rows = try db.query("SELECT path,recipe,identity FROM edits")
+            var edits = [URL: PhotoEdit]()
+            let decoder = JSONDecoder()
+            while try rows.step() {
+                try Task.checkCancellation()
+                let target = URL(fileURLWithPath: rows.string(0), isDirectory: false)
+                guard wanted.contains(target), rows.isNull(2) || CatalogFile(target)?.identity == rows.string(2) else { continue }
+                edits[target] = try decoder.decode(PhotoEdit.self, from: rows.data(1))
+            }
+            return edits
         }
     }
 
     func saveEdit(_ edit: PhotoEdit, for url: URL) throws {
         let db = try database()
-        let path = CatalogValue.text(canonical(url).path)
+        let target = canonical(url)
+        let path = CatalogValue.text(target.path)
         if edit == PhotoEdit() {
             try db.run("DELETE FROM edits WHERE path=?", [path])
         } else {
-            try db.run("INSERT OR REPLACE INTO edits(path,recipe) VALUES(?,?)", [path, .data(try JSONEncoder().encode(edit))])
+            let file = CatalogFile(target)
+            try db.run("INSERT OR REPLACE INTO edits(path,recipe,identity,movable) VALUES(?,?,?,?)",
+                       [path, .data(try JSONEncoder().encode(edit)), file?.identity.map(CatalogValue.text) ?? .null,
+                        .integer(file?.movable == true ? 1 : 0)])
         }
         revision += 1
     }
@@ -123,6 +152,56 @@ final class PhotoLibrary: ObservableObject {
         return access[folder.id]
     }
 
+    func writableAccessCovering(_ url: URL) -> ScopedAccess? {
+        let folder = folders.first {
+            writableFolders.contains($0.id) && $0.isAvailable && pathIsWithin(url.path, directory: $0.url.path)
+        }
+        return folder.flatMap { access[$0.id] }
+    }
+
+    @discardableResult
+    func upgradeAccess(for folderID: UUID, using url: URL) throws -> ScopedAccess {
+        let lease = ScopedAccess(url)
+        guard let folder = folders.first(where: { $0.id == folderID && $0.isAvailable }),
+              canonical(url) == folder.url, FileManager.default.isWritableFile(atPath: folder.url.path) else {
+            throw CatalogError(message: "Choose the same library folder with write access.")
+        }
+        let data = try bookmark(url)
+        try database().run("UPDATE folders SET bookmark=?,writable=1 WHERE id=?",
+                           [.data(data), .text(folderID.uuidString)])
+        bookmarks[folderID] = data
+        access[folderID] = lease
+        writableFolders.insert(folderID)
+        return lease
+    }
+
+    func recordMoves(_ changes: [URL: URL], trashing: Bool = false) async throws {
+        guard !changes.isEmpty else { return }
+        let roots = folders.filter(\.isAvailable)
+        let affected = roots.filter { root in
+            changes.contains { pathIsWithin($0.key.path, directory: root.url.path)
+                || (!trashing && pathIsWithin($0.value.path, directory: root.url.path)) }
+        }
+        // A traversal already in progress may have staged the old path. Restart
+        // only those traversals after committing the real filesystem outcome.
+        let interrupted = affected.filter { active[$0.id] != nil }
+        for root in interrupted { cancel(root.id) }
+        defer {
+            for root in interrupted where access[root.id] != nil { enqueue(root.url, in: root.id) }
+        }
+        let path = databasePath
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                let db = try LibraryDatabase(path: path, createSchema: false)
+                try db.recordMoves(changes, roots: affected, trashing: trashing)
+            }.value
+            revision += 1
+        } catch {
+            for root in affected where access[root.id] != nil { enqueue(root.url, in: root.id) }
+            throw error
+        }
+    }
+
     func addFolders(_ urls: [URL]) {
         for url in urls {
             do {
@@ -130,11 +209,12 @@ final class PhotoLibrary: ObservableObject {
                 let root = canonical(url)
                 if folders.contains(where: { $0.url == root }) { continue }
                 guard readableDirectory(root) else { throw CatalogError(message: "Focal couldn’t read “" + root.lastPathComponent + "”.") }
-                let data = try bookmark(url)
+                let (data, writable) = try selectedBookmark(url)
                 let id = UUID()
-                try database().run("INSERT INTO folders(id,path,bookmark) VALUES(?,?,?)",
-                                   [.text(id.uuidString), .text(root.path), .data(data)])
+                try database().run("INSERT INTO folders(id,path,bookmark,writable) VALUES(?,?,?,?)",
+                                   [.text(id.uuidString), .text(root.path), .data(data), .integer(writable ? 1 : 0)])
                 access[id] = lease
+                if writable { writableFolders.insert(id) }
                 bookmarks[id] = data
                 folders.append(LibraryFolder(id: id, url: root, isAvailable: true))
                 enqueue(root, in: id)
@@ -150,6 +230,7 @@ final class PhotoLibrary: ObservableObject {
             try database().run("DELETE FROM folders WHERE id=?", [.text(id.uuidString)])
             access.removeValue(forKey: id)
             bookmarks.removeValue(forKey: id)
+            writableFolders.remove(id)
             folders.removeAll { $0.id == id }
             revision += 1
             rebuildWatch()
@@ -165,14 +246,16 @@ final class PhotoLibrary: ObservableObject {
             guard !folders.contains(where: { $0.id != id && $0.url == root }) else {
                 throw CatalogError(message: "This folder is already in Focal.")
             }
-            let data = try bookmark(url)
+            let (data, writable) = try selectedBookmark(url)
             cancel(id)
             let db = try database()
             try db.transaction {
                 if folders[index].url != root { try db.run("DELETE FROM entries WHERE folder=?", [.text(id.uuidString)]) }
-                try db.run("UPDATE folders SET path=?,bookmark=? WHERE id=?", [.text(root.path), .data(data), .text(id.uuidString)])
+                try db.run("UPDATE folders SET path=?,bookmark=?,writable=? WHERE id=?",
+                           [.text(root.path), .data(data), .integer(writable ? 1 : 0), .text(id.uuidString)])
             }
             bookmarks[id] = data
+            if writable { writableFolders.insert(id) } else { writableFolders.remove(id) }
             access[id] = lease
             folders[index] = LibraryFolder(id: id, url: root, isAvailable: true)
             revision += 1
@@ -189,16 +272,26 @@ final class PhotoLibrary: ObservableObject {
             && directory.boolValue && FileManager.default.isReadableFile(atPath: url.path)
     }
 
-    private func bookmark(_ url: URL) throws -> Data {
-        try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess], includingResourceValuesForKeys: nil, relativeTo: nil)
+    private func selectedBookmark(_ url: URL) throws -> (Data, Bool) {
+        if FileManager.default.isWritableFile(atPath: url.path), let data = try? bookmark(url) {
+            return (data, true)
+        }
+        return (try bookmark(url, writable: false), false)
+    }
+
+    private func bookmark(_ url: URL, writable: Bool = true) throws -> Data {
+        var options: URL.BookmarkCreationOptions = .withSecurityScope
+        if !writable { options.insert(.securityScopeAllowOnlyReadAccess) }
+        return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     private func restoreFolders() throws {
         let db = try database()
-        let q = try db.query("SELECT id,path,bookmark FROM folders ORDER BY rowid")
+        let q = try db.query("SELECT id,path,bookmark,writable FROM folders ORDER BY rowid")
         var stored: [(UUID, URL, Data)] = []
         while try q.step() {
             guard let id = UUID(uuidString: q.string(0)) else { continue }
+            if q.integer(3) != 0 { writableFolders.insert(id) }
             stored.append((id, URL(fileURLWithPath: q.string(1), isDirectory: true), q.data(2)))
         }
         for (id, oldURL, data) in stored {
@@ -225,7 +318,7 @@ final class PhotoLibrary: ObservableObject {
         }
         let root = canonical(lease.url)
         if stale || root.path != folder.url.path {
-            let renewedData = try bookmark(lease.url)
+            let renewedData = try bookmark(lease.url, writable: writableFolders.contains(folder.id))
             try db.transaction {
                 if root.path != folder.url.path { try db.run("DELETE FROM entries WHERE folder=?", [.text(folder.id.uuidString)]) }
                 try db.run("UPDATE folders SET path=?,bookmark=? WHERE id=?", [.text(root.path), .data(renewedData), .text(folder.id.uuidString)])
