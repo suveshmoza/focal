@@ -1,5 +1,25 @@
 import AppKit
 
+@MainActor
+private final class ShareToolbar: NSObject, NSToolbarDelegate {
+    let actions: PhotoActions
+
+    init(_ actions: PhotoActions) { self.actions = actions }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace, ViewerToolbar.shareID]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        id == ViewerToolbar.shareID ? ViewerToolbar.shareItem(actions: actions) : nil
+    }
+}
+
 @main @MainActor
 struct PhotoActionChecks {
     static func main() async throws {
@@ -19,10 +39,6 @@ struct PhotoActionChecks {
         let actions = model.photoActions
         let sharingMenu = NSMenu(title: "Share")
         actions.addSharing(to: sharingMenu)
-        let toolbarItem = NSMenuToolbarItem(itemIdentifier: .init("share"))
-        toolbarItem.menu = sharingMenu
-        precondition(toolbarItem.menu.items.map(\.title) == ["Share…", "Export Edited Copy…"])
-        precondition(toolbarItem.menu.items.allSatisfy { $0.action != nil && $0.target === actions })
         sharingMenu.update()
         precondition(sharingMenu.items.count == 2 && sharingMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil)
@@ -45,6 +61,7 @@ struct PhotoActionChecks {
         precondition(actions.contextMenu(for: selected) == nil)
         precondition(actions.snapshot() == nil, "Hidden grid selection must not receive actions")
         model.openExternal(external)
+        checkShareAnchor(actions)
         let finder = actions.snapshot()!
         precondition(finder.url == external.resolvingSymlinksInPath() && model.needsFolderAccess)
         model.beginEditing()
@@ -64,6 +81,38 @@ struct PhotoActionChecks {
         } catch is CatalogError {}
         try await checkSharing(base)
         print("Photo action checks passed.")
+    }
+
+    static func checkShareAnchor(_ actions: PhotoActions) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 550),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let delegate = ShareToolbar(actions)
+        defer { withExtendedLifetime(delegate) {} }
+        let toolbar = NSToolbar(identifier: "SharePlacement")
+        toolbar.delegate = delegate
+        toolbar.displayMode = .iconOnly
+        window.toolbarStyle = .unified
+        window.toolbar = toolbar
+        guard let item = toolbar.items.last, let button = item.view as? NSPopUpButton,
+              let menu = button.menu, let overflow = item.menuFormRepresentation?.submenu else {
+            preconditionFailure("Share needs a toolbar button and an overflow menu")
+        }
+        precondition(button.image != nil && button.pullsDown)
+        for commands in [menu, overflow] {
+            let visible = commands.items.filter { !$0.isHidden }
+            precondition(visible.map(\.title) == ["Share…", "Export Edited Copy…"])
+            precondition(visible.allSatisfy { $0.action != nil && $0.target === actions })
+        }
+        for width: CGFloat in [660, 1100] {
+            window.setContentSize(NSSize(width: width, height: 550))
+            window.layoutIfNeeded()
+            let anchor = actions.shareAnchor(in: window)
+            precondition(anchor?.view === button && anchor?.rect == button.bounds && !button.bounds.isEmpty,
+                         "The picker must follow the Share button as the window resizes")
+        }
+        window.toolbar = nil
+        let fallback = actions.shareAnchor(in: window)
+        precondition(fallback?.view === window.contentView, "A detached toolbar button cannot anchor sharing")
     }
 
     static func checkMenus(_ model: Workspace, selected: URL) {

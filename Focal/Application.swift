@@ -320,18 +320,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        if id.rawValue == "share" {
-            let item = NSMenuToolbarItem(itemIdentifier: id)
-            item.label = "Share"
-            item.toolTip = "Share or Export"
-            item.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: item.label)
-            item.isBordered = true
-            item.autovalidates = false
-            item.showsIndicator = false
-            let menu = NSMenu(title: item.label)
-            model.photoActions.addSharing(to: menu)
-            item.menu = menu
-            return item
+        if id == ViewerToolbar.shareID {
+            return ViewerToolbar.shareItem(actions: model.photoActions)
         }
         if id.rawValue == "thumbnailSize" {
             return ThumbnailSizeItem(model: model, window: window)

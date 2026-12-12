@@ -98,17 +98,30 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         }
     }
 
+    func shareAnchor(in window: NSWindow) -> (view: NSView, rect: NSRect)? {
+        if let button = window.toolbar?.visibleItems?.first(where: { $0.itemIdentifier == ViewerToolbar.shareID })?.view,
+           button.window === window, !button.visibleRect.isEmpty {
+            return (button, button.bounds)
+        }
+        if model.photo == nil, let grid = window.firstResponder as? NSCollectionView,
+           let selection = grid.selectionIndexPaths.first, let tile = grid.item(at: selection)?.view,
+           !tile.visibleRect.isEmpty {
+            return (tile, tile.visibleRect)
+        }
+        // The toolbar may be hidden or the selected thumbnail scrolled offscreen.
+        guard let view = window.contentView else { return nil }
+        let bounds = window.contentLayoutRect
+        let top = NSRect(x: bounds.midX, y: bounds.maxY - 1, width: 1, height: 1)
+        return (view, view.convert(top, from: nil))
+    }
+
     private func share(_ target: PhotoActionTarget) {
-        guard let window = NSApp.mainWindow, let view = window.contentView else { return }
+        guard let window = NSApp.mainWindow, let anchor = shareAnchor(in: window) else { return }
         picker?.close()
         let picker = NSSharingServicePicker(items: [PhotoShare.provider(for: target)])
         self.picker = picker
         picker.delegate = self
-        let bounds = window.contentLayoutRect
-        var point = window.mouseLocationOutsideOfEventStream
-        if !bounds.contains(point) { point = NSPoint(x: bounds.midX, y: bounds.maxY) }
-        let anchor = NSRect(origin: view.convert(point, from: nil), size: NSSize(width: 1, height: 1))
-        picker.show(relativeTo: anchor, of: view, preferredEdge: .minY)
+        picker.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: anchor.view.isFlipped ? .maxY : .minY)
     }
 
     func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {

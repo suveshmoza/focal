@@ -3,6 +3,35 @@ import SwiftUI
 
 @MainActor
 enum ViewerToolbar {
+    static let shareID = NSToolbarItem.Identifier("share")
+
+    static func shareItem(actions: PhotoActions) -> NSToolbarItem {
+        // NSMenuToolbarItem doesn't expose its generated button as a picker anchor.
+        let item = NSToolbarItem(itemIdentifier: shareID)
+        item.label = "Share"
+        item.autovalidates = false
+        item.visibilityPriority = .high
+        let menu = NSMenu(title: item.label)
+        actions.addSharing(to: menu)
+        let overflow = NSMenuItem(title: item.label, action: nil, keyEquivalent: "")
+        overflow.submenu = menu.copy() as? NSMenu
+
+        // A pull-down button reserves the first item for its face.
+        let icon = menu.insertItem(withTitle: "", action: nil, keyEquivalent: "", at: 0)
+        icon.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: item.label)
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        button.bezelStyle = .texturedRounded
+        button.imagePosition = .imageOnly
+        button.menu = menu
+        button.setAccessibilityLabel(item.label)
+        item.view = button
+        item.toolTip = "Share or Export"
+
+        item.menuFormRepresentation = overflow
+        return item
+    }
+
     static func resize(_ items: [NSToolbarItem], windowWidth: CGFloat) {
         // Centering needs equal space on both sides. Reserve the traffic lights,
         // Back and spacing on the leading side, then share the rest with zoom.
