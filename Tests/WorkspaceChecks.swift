@@ -32,6 +32,30 @@ struct WorkspaceChecks {
         }
     }
 
+    private static func checkExportAccessory(_ preferences: UserDefaults) throws {
+        let panel = NSSavePanel()
+        let first = ExportAccessory(panel: panel, preferences: preferences)
+        let controls = first.view.arrangedSubviews.compactMap { $0 as? NSButton }
+        try require(controls.map(\.title) == ["Include camera details", "Include location information"]
+                    && controls.allSatisfy { $0.state == .on }, "Export metadata should default to included")
+        controls[0].state = .off
+        let saved = first.acceptMetadata()
+        try require(saved == ExportMetadata(includeCameraDetails: false), "Unexpected camera preference")
+
+        let cancelled = ExportAccessory(panel: panel, preferences: preferences)
+        let draft = cancelled.view.arrangedSubviews.compactMap { $0 as? NSButton }
+        draft[0].state = .on
+        draft[1].state = .off
+        let next = ExportAccessory(panel: panel, preferences: preferences)
+        try require(next.acceptMetadata() == saved, "Cancelled export changed the remembered options")
+        let buttons = next.view.arrangedSubviews.compactMap { $0 as? NSButton }
+        buttons[1].state = .off
+        let bothOff = next.acceptMetadata()
+        try require(bothOff == ExportMetadata(includeCameraDetails: false, includeLocation: false)
+                    && ExportAccessory(panel: panel, preferences: preferences).acceptMetadata() == bothOff,
+                    "Export should also remember location preferences")
+    }
+
     static func main() async throws {
         _ = NSApplication.shared
         let fm = FileManager.default
@@ -69,6 +93,7 @@ struct WorkspaceChecks {
         let work = Workspace(library: library, preferences: prefs)
         let history = TestHistory()
         work.recents = RecentPhotos(model: work, controller: history)
+        try checkExportAccessory(prefs)
 
         // AppKit copies menu items when opening the toolbar overflow.
         let zoom = PhotoZoomItem(model: work, window: nil)

@@ -35,8 +35,17 @@ struct ImageChecks {
         }
         guard let image = ctx.makeImage(), let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)
         else { throw CheckError(message: "Cannot encode fixture: " + type.identifier) }
-        let props: [CFString: Any] = [kCGImagePropertyOrientation: orientation.rawValue,
-                                      kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:08:10 12:13:14"]]
+        let props: [CFString: Any] = [
+            kCGImagePropertyOrientation: orientation.rawValue,
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Focal", kCGImagePropertyTIFFModel: "Camera"],
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifDateTimeOriginal: "2026:08:10 12:13:14", kCGImagePropertyExifLensModel: "Prime"
+            ],
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 12.5, kCGImagePropertyGPSLatitudeRef: "N",
+                kCGImagePropertyGPSLongitude: 35.25, kCGImagePropertyGPSLongitudeRef: "E"
+            ] as [CFString: Any]
+        ]
         CGImageDestinationAddImage(dest, image, props as CFDictionary)
         try check(CGImageDestinationFinalize(dest), "Encoding " + type.identifier)
     }
@@ -116,6 +125,46 @@ struct ImageChecks {
         try check(try Data(contentsOf: file) == original, "Tone edits changed the original")
     }
 
+    static func checkExportMetadata(_ original: URL, pipeline: ImagePipeline) async throws {
+        let edit = PhotoEdit(geometry: [.rotateRight])
+        let combinations = [
+            ExportMetadata(),
+            ExportMetadata(includeCameraDetails: false),
+            ExportMetadata(includeLocation: false),
+            ExportMetadata(includeCameraDetails: false, includeLocation: false)
+        ]
+        for ext in ["jpg", "png"] {
+            let copy = original.deletingLastPathComponent().appendingPathComponent("metadata." + ext)
+            for options in combinations {
+                try await pipeline.export(url: original, edit: edit, to: copy, metadata: options)
+                let output = try ImageFile(copy)
+                let tiff = output.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+                let exif = output.properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+                let gps = output.properties[kCGImagePropertyGPSDictionary] as? [CFString: Any]
+                let camera = options.includeCameraDetails
+                try check(output.uprightSize == CGSize(width: 80, height: 128), "Incorrect rotated \(ext) dimensions")
+                try check(tiff?[kCGImagePropertyTIFFMake] as? String == (camera ? "Focal" : nil)
+                          && tiff?[kCGImagePropertyTIFFModel] as? String == (camera ? "Camera" : nil)
+                          && exif?[kCGImagePropertyExifLensModel] as? String == (camera ? "Prime" : nil)
+                          && exif?[kCGImagePropertyExifDateTimeOriginal] as? String == (camera ? "2026:08:10 12:13:14" : nil),
+                          "Incorrect camera metadata for \(ext) with \(options)")
+                if options.includeLocation {
+                    try check(gps?[kCGImagePropertyGPSLatitude] as? Double == 12.5
+                              && gps?[kCGImagePropertyGPSLongitude] as? Double == 35.25, "Missing \(ext) location")
+                } else {
+                    try check(gps == nil, "Unexpected \(ext) location")
+                }
+            }
+        }
+        // The last export excluded both options. Share still uses its own policy.
+        let shared = try await pipeline.shareCopy(url: original, edit: edit, in: original.deletingLastPathComponent())
+        let properties = try ImageFile(shared).properties
+        let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let gps = properties[kCGImagePropertyGPSDictionary] as? [CFString: Any]
+        try check(exif?[kCGImagePropertyExifLensModel] as? String == "Prime"
+                  && gps?[kCGImagePropertyGPSLatitude] as? Double == 12.5, "Export preferences affected sharing")
+    }
+
     static func main() async throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("Focal-ImageChecks-" + UUID().uuidString, isDirectory: true)
@@ -127,6 +176,7 @@ struct ImageChecks {
         let original = dir.appendingPathComponent("original.jpg")
         try createPhoto(original, type: .jpeg, width: 128, height: 80)
         let originalBytes = try Data(contentsOf: original)
+        try await checkExportMetadata(original, pipeline: pipeline)
         for (type, ext) in [(UTType.jpeg, "jpg"), (.png, "png"), (.tiff, "tiff"), (.heic, "heic"), (.heic, "heif")] {
             let file = dir.appendingPathComponent("input." + ext)
             try createPhoto(file, type: type, width: 128, height: 80)

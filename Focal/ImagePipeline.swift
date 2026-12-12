@@ -77,6 +77,11 @@ extension PhotoEdit {
     }
 }
 
+struct ExportMetadata: Equatable, Sendable {
+    var includeCameraDetails = true
+    var includeLocation = true
+}
+
 struct ImageFile {
     let source: CGImageSource
     let index: Int
@@ -420,17 +425,29 @@ final class ImagePipeline: @unchecked Sendable {
         }
     }
 
-    private func encode(_ result: CGImage, source file: ImageFile, type: UTType, to destination: URL) throws {
+    private func encode(_ result: CGImage, source file: ImageFile, type: UTType, to destination: URL,
+                        export: ExportMetadata? = nil) throws {
         guard let out = CGImageDestinationCreateWithURL(destination as CFURL, type.identifier as CFString, 1, nil) else {
             throw Failure.writing
         }
         var metadata: [CFString: Any] = [kCGImagePropertyOrientation: 1, kCGImageDestinationLossyCompressionQuality: 0.94]
-        if var exif = file.properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
-            exif[kCGImagePropertyExifPixelXDimension] = result.width
-            exif[kCGImagePropertyExifPixelYDimension] = result.height
-            metadata[kCGImagePropertyExifDictionary] = exif
+        // Sharing keeps its EXIF and GPS policy independent of the export panel.
+        let options = export ?? ExportMetadata()
+        if options.includeCameraDetails {
+            if var exif = file.properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+                exif[kCGImagePropertyExifPixelXDimension] = result.width
+                exif[kCGImagePropertyExifPixelYDimension] = result.height
+                metadata[kCGImagePropertyExifDictionary] = exif
+            }
+            if export != nil, let tiff = file.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+                metadata[kCGImagePropertyTIFFDictionary] = tiff.filter {
+                    $0.key == kCGImagePropertyTIFFMake || $0.key == kCGImagePropertyTIFFModel
+                }
+            }
         }
-        if let gps = file.properties[kCGImagePropertyGPSDictionary] { metadata[kCGImagePropertyGPSDictionary] = gps }
+        if options.includeLocation {
+            metadata[kCGImagePropertyGPSDictionary] = file.properties[kCGImagePropertyGPSDictionary]
+        }
         if type == .jpeg { metadata[kCGImageDestinationBackgroundColor] = CGColor(gray: 1, alpha: 1) }
         CGImageDestinationAddImage(out, result, metadata as CFDictionary)
         guard CGImageDestinationFinalize(out) else { throw Failure.writing }
@@ -460,7 +477,8 @@ final class ImagePipeline: @unchecked Sendable {
         return alpha < 255
     }
 
-    func export(url: URL, edit: PhotoEdit, to destination: URL) async throws {
+    func export(url: URL, edit: PhotoEdit, to destination: URL,
+                metadata: ExportMetadata = ExportMetadata()) async throws {
         try await perform(priority: .high) { token in
             let fm = FileManager.default
             let sourcePath = url.standardizedFileURL.resolvingSymlinksInPath()
@@ -481,7 +499,7 @@ final class ImagePipeline: @unchecked Sendable {
                                      appropriateFor: destination, create: true)
             defer { try? fm.removeItem(at: staging) }
             let temp = staging.appendingPathComponent(destination.lastPathComponent)
-            try self.encode(result, source: file, type: type, to: temp)
+            try self.encode(result, source: file, type: type, to: temp, export: metadata)
             try token.check()
             if fm.fileExists(atPath: destination.path) {
                 _ = try fm.replaceItemAt(destination, withItemAt: temp)

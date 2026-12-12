@@ -749,22 +749,23 @@ final class Workspace: ObservableObject {
         guard !isEditing, !isExporting else { return }
         let photo = target.url
         let panel = NSSavePanel()
-        let format = ExportFormatPicker(panel: panel)
+        let accessory = ExportAccessory(panel: panel, preferences: preferences)
         panel.title = "Export Edited Copy"
         panel.prompt = "Export"
         panel.nameFieldStringValue = photo.deletingPathExtension().lastPathComponent + " – Edited.jpg"
         panel.allowedContentTypes = [.jpeg]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        panel.accessoryView = format.view
-        present(panel) { [weak self, format] in
+        panel.accessoryView = accessory.view
+        present(panel) { [weak self, accessory] in
             guard let self, let destination = panel.url else { return }
-            _ = format
+            let metadata = accessory.acceptMetadata()
             self.isExporting = true
             Task {
                 let outputAccess = ScopedAccess(destination)
-                do { try await ImagePipeline.shared.export(url: photo, edit: target.edit, to: destination) }
-                catch { self.message("Couldn’t Export Photo", error.localizedDescription) }
+                do {
+                    try await ImagePipeline.shared.export(url: photo, edit: target.edit, to: destination, metadata: metadata)
+                } catch { self.message("Couldn’t Export Photo", error.localizedDescription) }
                 withExtendedLifetime((target, outputAccess)) {}
                 self.isExporting = false
             }
@@ -789,23 +790,41 @@ final class Workspace: ObservableObject {
 }
 
 @MainActor
-private final class ExportFormatPicker: NSObject {
+final class ExportAccessory: NSObject {
     let view: NSStackView
     private weak var panel: NSSavePanel?
+    private let preferences: UserDefaults
     private let popup = NSPopUpButton()
+    private let camera = NSButton(checkboxWithTitle: "Include camera details", target: nil, action: nil)
+    private let location = NSButton(checkboxWithTitle: "Include location information", target: nil, action: nil)
 
-    init(panel: NSSavePanel) {
+    init(panel: NSSavePanel, preferences: UserDefaults) {
         self.panel = panel
-        view = NSStackView(views: [NSTextField(labelWithString: "Format"), popup])
+        self.preferences = preferences
+        let format = NSStackView(views: [NSTextField(labelWithString: "Format"), popup])
+        view = NSStackView(views: [format, camera, location])
         super.init()
-        view.spacing = 12
+        format.spacing = 12
+        view.orientation = .vertical
+        view.alignment = .leading
+        view.spacing = 8
         view.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
-        view.setFrameSize(view.fittingSize)
+        camera.toolTip = "Include the camera model, lens, exposure settings, and capture date when available."
+        location.toolTip = "Include GPS coordinates recorded with the photo."
+        camera.state = (preferences.object(forKey: "exportIncludeCameraDetails") as? Bool ?? true) ? .on : .off
+        location.state = (preferences.object(forKey: "exportIncludeLocation") as? Bool ?? true) ? .on : .off
         popup.addItems(withTitles: ["JPEG", "PNG"])
         popup.setAccessibilityLabel("Export format")
         popup.target = self
         popup.action = #selector(changeFormat)
         view.setFrameSize(view.fittingSize)
+    }
+
+    func acceptMetadata() -> ExportMetadata {
+        let options = ExportMetadata(includeCameraDetails: camera.state == .on, includeLocation: location.state == .on)
+        preferences.set(options.includeCameraDetails, forKey: "exportIncludeCameraDetails")
+        preferences.set(options.includeLocation, forKey: "exportIncludeLocation")
+        return options
     }
 
     @objc private func changeFormat() {
