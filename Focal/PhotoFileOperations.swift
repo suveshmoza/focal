@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 
 /// Pin the directory entry before asking the user. A replacement at the same
-/// path must never inherit a pending Rename command.
+/// path must never inherit a pending Rename, Move to Trash or Undo command.
 struct PhotoFileSnapshot: Sendable {
     let url: URL
     private let device: dev_t
@@ -38,7 +38,7 @@ struct PhotoFileSnapshot: Sendable {
         return url.deletingLastPathComponent().appendingPathComponent(filename, isDirectory: false)
     }
 
-    /// The file system checks for collisions atomically.
+    /// The file system checks for collisions atomically, including during Undo.
     func move(from source: URL, to destination: URL) throws {
         try validate(at: source)
         guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
@@ -51,10 +51,40 @@ struct PhotoFileSnapshot: Sendable {
     }
 }
 
+struct PhotoTrashBatch: Sendable {
+    struct Item: Sendable {
+        let file: PhotoFileSnapshot
+        let trash: ScopedAccess
+    }
+
+    let items: [Item]
+    let grants: [ScopedAccess]
+
+    var moves: [URL: URL] {
+        Dictionary(uniqueKeysWithValues: items.map { ($0.file.url, $0.trash.url) })
+    }
+
+    func restore() -> (moves: [URL: URL], failures: [String]) {
+        var restored = [URL: URL]()
+        var failures = [String]()
+        for item in items {
+            do {
+                try item.file.move(from: item.trash.url, to: item.file.url)
+                restored[item.trash.url] = item.file.url
+            } catch {
+                failures.append("\(item.file.url.path) — \(error.localizedDescription)")
+            }
+        }
+        return (restored, failures)
+    }
+}
+
 @MainActor
 final class PhotoFileOperations {
     private unowned let model: Workspace
+    private var undoStack = [PhotoTrashBatch]()
     private(set) var isBusy = false
+    var canUndo: Bool { !isBusy && !model.isEditing && !undoStack.isEmpty }
 
     init(model: Workspace) {
         self.model = model
@@ -86,8 +116,77 @@ final class PhotoFileOperations {
         }
     }
 
-    private func record(_ changes: [URL: URL]) async {
-        do { try await model.library.recordMoves(changes) }
+    func trash(_ targets: [PhotoActionTarget]) {
+        guard !model.isEditing, !isBusy, !targets.isEmpty, let window = NSApp.mainWindow else { return }
+        isBusy = true
+        Task { [model] in
+            defer {
+                withExtendedLifetime(targets) {}
+                isBusy = false
+            }
+            // Resolve one permission request per distinct parent off the main
+            // thread. A Select All command can include an entire archive.
+            let (files, parents, unavailable) = await Task.detached {
+                var files = [PhotoFileSnapshot]()
+                var parents = [PhotoActionTarget]()
+                var failures = [String]()
+                var seen = Set<URL>()
+                var directories = Set<URL>()
+                for target in targets where seen.insert(target.url).inserted {
+                    do {
+                        files.append(try PhotoFileSnapshot(target.url))
+                        if directories.insert(target.url.deletingLastPathComponent()).inserted {
+                            parents.append(target)
+                        }
+                    } catch { failures.append("\(target.url.path) — \(error.localizedDescription)") }
+                }
+                return (files, parents, failures)
+            }.value
+            var failures = unavailable
+            if !files.isEmpty {
+                guard !model.isEditing, await confirmTrash(files, in: window) else { return }
+                do {
+                    let grants = try await authorize(parents, in: window)
+                    guard !model.isEditing else { return }
+                    let (batch, errors) = await Self.recycle(files, grants: grants)
+                    failures.append(contentsOf: errors)
+                    if !batch.items.isEmpty {
+                        let moves = await Task.detached { batch.moves }.value
+                        model.retainSessionGrants(batch.grants)
+                        undoStack.append(batch)
+                        await record(moves, trashing: true)
+                        model.didTrashPhotos(Set(moves.keys))
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    failures.append(error.localizedDescription)
+                }
+            }
+            report(failures, title: "Couldn’t Move \(failures.count == 1 ? "Photo" : "Photos") to Trash")
+        }
+    }
+
+    func undo() {
+        guard canUndo, let batch = undoStack.popLast() else { return }
+        isBusy = true
+        Task { [model] in
+            defer {
+                withExtendedLifetime(batch) {}
+                isBusy = false
+            }
+            let result = await Task.detached { batch.restore() }.value
+            if !result.moves.isEmpty {
+                await record(result.moves)
+                model.didRestorePhotos(Array(result.moves.values))
+            }
+            report(result.failures, title: "Couldn’t Restore All Photos",
+                   hint: "Open Trash in Finder, select the remaining photos and choose File → Put Back.")
+        }
+    }
+
+    private func record(_ changes: [URL: URL], trashing: Bool = false) async {
+        do { try await model.library.recordMoves(changes, trashing: trashing) }
         catch { model.message("Files Moved, but Library Update Failed", error.localizedDescription) }
     }
 
@@ -113,7 +212,7 @@ final class PhotoFileOperations {
             let root = folder?.url ?? parent
             let panel = NSOpenPanel()
             panel.title = "Allow Changes to Photos"
-            panel.message = "Choose “\(root.lastPathComponent)” to allow Focal to rename photos."
+            panel.message = "Choose “\(root.lastPathComponent)” to allow Focal to rename photos or move them to Trash."
             panel.prompt = "Allow Changes"
             panel.directoryURL = root
             panel.canChooseFiles = false
@@ -138,6 +237,69 @@ final class PhotoFileOperations {
         return grants
     }
 
+    /// Use the completion-handler variant so a failed item does not discard
+    /// the returned destinations for other photos that Finder did move.
+    static func recycle(_ files: [PhotoFileSnapshot], grants: [ScopedAccess],
+                        using recycler: @MainActor ([URL]) async -> ([URL: URL], String?) = recycleURLs)
+        async -> (PhotoTrashBatch, [String]) {
+        let (valid, urls, errors) = await Task.detached {
+            var valid = [PhotoFileSnapshot]()
+            var errors = [String]()
+            for file in files {
+                do {
+                    try file.validate(at: file.url)
+                    valid.append(file)
+                } catch {
+                    errors.append("\(file.url.path) — \(error.localizedDescription)")
+                }
+            }
+            return (valid, valid.map(\.url), errors)
+        }.value
+        guard !valid.isEmpty else { return (PhotoTrashBatch(items: [], grants: grants), errors) }
+        let (moved, failure) = await recycler(urls)
+        return await Task.detached {
+            var failures = errors
+            var items = [PhotoTrashBatch.Item]()
+            // Finder can canonicalize the source (e.g. /tmp → /private/tmp).
+            // Preserve the actual, potentially scoped Trash URL unmodified.
+            var aliases: [URL: URL]?
+            var directories = [URL: URL]()
+            func canonical(_ source: URL) -> URL {
+                // The source no longer exists. Resolve its parent separately.
+                let parent = source.deletingLastPathComponent()
+                let root = directories[parent] ?? parent.resolvingSymlinksInPath().standardizedFileURL
+                directories[parent] = root
+                return root.appendingPathComponent(source.lastPathComponent, isDirectory: false)
+            }
+            func destination(for url: URL) -> URL? {
+                if let exact = moved[url] { return exact }
+                if aliases == nil {
+                    aliases = [:]
+                    for (source, destination) in moved {
+                        aliases?[canonical(source)] = destination
+                    }
+                }
+                return aliases?[canonical(url)]
+            }
+            for file in valid {
+                if let destination = destination(for: file.url) {
+                    items.append(.init(file: file, trash: ScopedAccess(destination)))
+                } else {
+                    failures.append("\(file.url.path) — \(failure ?? "Couldn’t move this photo to Trash.")")
+                }
+            }
+            return (PhotoTrashBatch(items: items, grants: grants), failures)
+        }.value
+    }
+
+    private static func recycleURLs(_ urls: [URL]) async -> ([URL: URL], String?) {
+        await withCheckedContinuation { continuation in
+            NSWorkspace.shared.recycle(urls) { moved, error in
+                continuation.resume(returning: (moved, error?.localizedDescription))
+            }
+        }
+    }
+
     private func askForName(_ url: URL, in window: NSWindow) async -> String? {
         let alert = NSAlert()
         alert.messageText = "Rename Photo"
@@ -159,5 +321,40 @@ final class PhotoFileOperations {
         alert.window.initialFirstResponder = field
         guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
         return field.stringValue
+    }
+
+    private func confirmTrash(_ files: [PhotoFileSnapshot], in window: NSWindow) async -> Bool {
+        let alert = NSAlert()
+        alert.messageText = files.count == 1
+            ? "Move “\(files[0].url.lastPathComponent)” to Trash?"
+            : "Move \(files.count.formatted()) photos to Trash?"
+        alert.informativeText = files.count == 1
+            ? "This moves the original file to Trash."
+            : "This moves the original files to Trash."
+        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+
+    private func report(_ failures: [String], title: String, hint: String? = nil) {
+        guard !failures.isEmpty else { return }
+        let details = failures.joined(separator: "\n")
+        if failures.count <= 3 {
+            model.message(title, [hint, details].compactMap { $0 }.joined(separator: "\n\n"))
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = hint ?? "\(failures.count.formatted()) photos couldn’t be moved."
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 145))
+        scroll.hasVerticalScroller = true
+        let text = NSTextView(frame: scroll.bounds)
+        text.isEditable = false
+        text.string = details
+        scroll.documentView = text
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "OK")
+        if let window = NSApp.mainWindow { alert.beginSheetModal(for: window) }
+        else { alert.runModal() }
     }
 }

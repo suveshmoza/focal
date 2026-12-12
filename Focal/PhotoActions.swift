@@ -58,7 +58,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return Group(selection: model.selectedPhotos, access: roots)
     }
 
-    enum Command: Int { case open, edit, info, copyImage, share, export, reveal, rename }
+    enum Command: Int { case open, edit, info, copyImage, share, export, reveal, rename, trash }
 
     func contextMenu(for url: URL) -> NSMenu? {
         guard !model.isEditing else { return nil }
@@ -82,6 +82,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             add(.rename, "Rename…", "pencil", "", to: menu, target: target)
         }
         add(.reveal, "Reveal in Finder", "folder", "r", to: menu, target: pinned)
+        menu.addItem(.separator())
+        add(.trash, "Move to Trash", "trash", "\u{8}", to: menu, target: pinned)
         return menu
     }
 
@@ -92,6 +94,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     func addFileManagement(to menu: NSMenu) {
         add(.rename, "Rename…", "pencil", "", to: menu, target: nil)
+        add(.trash, "Move to Trash", "trash", "\u{8}", to: menu, target: nil)
     }
 
     private func add(_ command: Command, _ title: String, _ symbol: String, _ key: String,
@@ -113,10 +116,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let single = item.representedObject is PhotoActionTarget || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
         switch command {
-        case .rename:
+        case .trash, .rename:
             guard NSApp.keyWindow?.attachedSheet == nil,
                   !((NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
-            return canModifyFiles && single
+            return canModifyFiles && (command == .trash ? any : single)
         case .share, .reveal, .open: return any && !preparing
         case .export: return single && !model.isExporting
         default: return single
@@ -150,6 +153,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         case .export: model.exportCopy(photo)
         case .reveal: revealInFinder([photo])
         case .rename: model.fileOperations.rename(photo)
+        case .trash: model.fileOperations.trash([photo])
         }
     }
 
@@ -160,7 +164,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             model.openFromGrid(primary)
             return
         }
-        guard [.share, .reveal].contains(command) else { return }
+        guard [.share, .reveal, .trash].contains(command) else { return }
         preparing = true
         Task { [model] in
             defer { preparing = false }
@@ -170,6 +174,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 switch command {
                 case .share: share(targets)
                 case .reveal: revealInFinder(targets)
+                case .trash: model.fileOperations.trash(targets)
                 default: break
                 }
             } catch { model.message("Couldn’t Prepare Photos", error.localizedDescription) }

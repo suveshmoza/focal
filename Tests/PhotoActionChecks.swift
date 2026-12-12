@@ -65,7 +65,8 @@ struct PhotoActionChecks {
         let menu = actions.contextMenu(for: second)!
         menu.update()
         precondition(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-                     == ["Open", "Share…", "Reveal in Finder"])
+                     == ["Open", "Share…", "Reveal in Finder", "Move to Trash"])
+        precondition(menu.item(withTitle: "Move to Trash")?.keyEquivalentModifierMask == .command)
         sharingMenu.update()
         precondition(sharingMenu.items[0].isEnabled && !sharingMenu.items[1].isEnabled)
         let batch = try await actions.targets(for: group, access: model.accessForAction(at: selected))
@@ -146,15 +147,15 @@ struct PhotoActionChecks {
         let grid = actions.contextMenu(for: selected)!
         grid.update()
         let commands = grid.items.filter { !$0.isSeparatorItem }
-        precondition(commands.count == 8 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
+        precondition(commands.count == 9 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
         precondition(commands.map(\.title) == ["Open", "Edit", "Show Info", "Copy Image", "Share…",
-                                               "Export Edited Copy…", "Rename…", "Reveal in Finder"])
-        precondition(grid.items.filter(\.isSeparatorItem).count == 2)
+                                               "Export Edited Copy…", "Rename…", "Reveal in Finder", "Move to Trash"])
+        precondition(grid.items.filter(\.isSeparatorItem).count == 3)
         precondition(commands.allSatisfy {
             guard let photo = $0.representedObject as? PhotoActionTarget else { return false }
             return photo.url == selected && photo.edit.exposure == 0.5
         })
-        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "c", "", "e", "", "r"])
+        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "c", "", "e", "", "r", "\u{8}"])
         precondition(grid.item(withTitle: "Copy Image")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Reveal in Finder")?.keyEquivalentModifierMask == .command)
         precondition(model.photo == nil)
@@ -163,7 +164,7 @@ struct PhotoActionChecks {
         precondition(model.photo == selected && model.isShowingInfo)
         let viewer = actions.contextMenu(for: selected)!
         precondition(viewer.item(withTitle: "Open") == nil)
-        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 7)
+        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 8)
         viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Hide Info"))
         precondition(!model.isShowingInfo && model.photo == selected)
         model.backToLibrary()

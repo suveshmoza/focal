@@ -63,6 +63,7 @@ final class Workspace: ObservableObject {
     private enum Origin { case grid(LibraryQuery), selected, finder }
     private var origin: Origin = .finder
     private var siblings = [URL]()
+    private var removedFromSet = [URL: Int]()
     private var fileGrants = [URL: ScopedAccess]()
     private var folderGrant: ScopedAccess?
     private var sessionGrants = [URL: ScopedAccess]()
@@ -117,7 +118,9 @@ final class Workspace: ObservableObject {
     var canPrevious: Bool { photo != nil && !isEditing && position > 0 && total > 0 }
     var canNext: Bool { photo != nil && !isEditing && position + 1 < total }
     var isCropping: Bool { crop != nil }
-    var canUndo: Bool { isEditing && (isCropping ? cropHistory.canUndo : history.canUndo) }
+    var canUndo: Bool {
+        isEditing ? (isCropping ? cropHistory.canUndo : history.canUndo) : fileOperations.canUndo
+    }
     var canRedo: Bool { isEditing && (isCropping ? cropHistory.canRedo : history.canRedo) }
     var pendingEdit: PhotoEdit { crop?.result ?? edit }
     var previewEdit: PhotoEdit { showingOriginal ? PhotoEdit() : (crop?.base ?? edit) }
@@ -383,6 +386,7 @@ final class Workspace: ObservableObject {
         listing?.cancel()
         prefetch?.cancel()
         siblings.removeAll()
+        removedFromSet.removeAll()
         fileGrants.removeAll()
         sessionGrants.removeAll()
         folderGrant = nil
@@ -494,6 +498,50 @@ final class Workspace: ObservableObject {
         prefetchNeighbors()
     }
 
+    func didTrashPhotos(_ urls: Set<URL>) {
+        let remaining = selectedPhotos.urls.filter { !urls.contains($0) }
+        if remaining.count != selectedPhotos.count {
+            selectedPhotos = PhotoSelection(urls: remaining, primary: selection.flatMap { urls.contains($0) ? nil : $0 })
+        }
+        guard let current = photo else { return }
+        switch origin {
+        case .grid(let query):
+            total = library.count(in: query)
+        case .finder, .selected:
+            for (i, url) in siblings.enumerated() where urls.contains(url) { removedFromSet[url] = i }
+            siblings.removeAll { urls.contains($0) }
+            total = siblings.count
+        }
+        guard urls.contains(current) else {
+            if let index = siblings.firstIndex(of: current) { position = index }
+            reconcileGridPosition()
+            return
+        }
+        position = min(position, total - 1)
+        guard let next = url(at: position) else { backToLibrary(); return }
+        if case .grid = origin { selection = next }
+        show(next)
+        prefetchNeighbors()
+    }
+
+    func didRestorePhotos(_ urls: [URL]) {
+        guard let current = photo else { return }
+        if case .grid = origin {
+            reconcileGridPosition()
+        } else {
+            let restored = urls.compactMap { url in removedFromSet.removeValue(forKey: url).map { ($0, url) } }
+            for (index, url) in restored.sorted(by: { $0.0 < $1.0 }) {
+                siblings.insert(url, at: min(index, siblings.count))
+            }
+            if case .selected = origin {
+                selectedPhotos = PhotoSelection(urls: siblings, primary: current)
+            }
+            position = siblings.firstIndex(of: current) ?? 0
+            total = siblings.count
+        }
+        prefetchNeighbors()
+    }
+
     func beginEditing() {
         guard let photo, !isEditing, !fileOperations.isBusy else { return }
         initialEdit = edit
@@ -558,6 +606,7 @@ final class Workspace: ObservableObject {
     }
 
     func undo() {
+        guard isEditing else { fileOperations.undo(); return }
         if isAdjusting { endAdjustment() }
         showingOriginal = false
         if let crop {

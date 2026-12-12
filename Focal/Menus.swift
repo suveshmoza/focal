@@ -122,6 +122,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 item.title = "Undo"
                 return text.undoManager?.canUndo == true
             }
+            item.title = model.isEditing || !model.fileOperations.canUndo ? "Undo" : "Undo Move to Trash"
             return model.canUndo
         case .redo:
             if let text = editingText { return text.undoManager?.canRedo == true }

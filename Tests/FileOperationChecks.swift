@@ -4,13 +4,19 @@ import AppKit
 func checkFileOperations(_ base: URL) async throws {
     let fm = FileManager.default
     let directory = base.appendingPathComponent("File operations", isDirectory: true)
-    try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+    let bin = directory.appendingPathComponent("Test Trash", isDirectory: true)
+    try fm.createDirectory(at: bin, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: directory) }
-    try await checkCatalogMoves(directory)
+    try await checkCatalogMoves(directory, bin: bin)
     let first = directory.appendingPathComponent("Photo 1.JPG")
+    let second = directory.appendingPathComponent("Photo 2.JPG")
+    let third = directory.appendingPathComponent("Photo 3.JPG")
+    let fourth = directory.appendingPathComponent("Photo 4.JPG")
     let original = Data([1, 2, 3, 4])
     let replacement = Data([5, 6, 7])
-    try original.write(to: first, options: .withoutOverwriting)
+    for url in [first, second, third, fourth] {
+        try original.write(to: url, options: .withoutOverwriting)
+    }
     let photo = try PhotoFileSnapshot(first)
     let renamed = try photo.destination(named: "Summit")
     precondition(renamed.lastPathComponent == "Summit.JPG")
@@ -31,10 +37,53 @@ func checkFileOperations(_ base: URL) async throws {
     let symlink = directory.appendingPathComponent("Alias.jpg")
     try fm.createSymbolicLink(at: symlink, withDestinationURL: renamed)
     precondition((try? PhotoFileSnapshot(symlink)) == nil)
+    let parentAlias = base.appendingPathComponent("Parent alias", isDirectory: true)
+    try fm.createSymbolicLink(at: parentAlias, withDestinationURL: directory)
+    defer { try? fm.removeItem(at: parentAlias) }
+    let files = try [renamed, second, third, fourth].map(PhotoFileSnapshot.init)
+    try replacement.write(to: fourth, options: .atomic)
+    var offered = [URL]()
+    let (batch, failures) = await PhotoFileOperations.recycle(files, grants: []) { urls in
+        offered = urls
+        var result = [URL: URL]()
+        for url in urls where url != third {
+            let destination = bin.appendingPathComponent("Trash " + url.lastPathComponent)
+            do {
+                try fm.moveItem(at: url, to: destination)
+                // Finder may use a different spelling of the same parent path.
+                let source = url == renamed ? parentAlias.appendingPathComponent(url.lastPathComponent) : url
+                result[source] = destination
+            } catch { preconditionFailure("Couldn’t move the temporary fixture: \(error)") }
+        }
+        return (result, "Unavailable")
+    }
+    precondition(offered == [renamed, second, third], "A replacement at the original path must be excluded")
+    precondition(failures.count == 2 && batch.moves.count == 2)
+    precondition(batch.moves[renamed]?.lastPathComponent == "Trash Summit.JPG")
+    precondition(fm.fileExists(atPath: third.path))
+    precondition((try? Data(contentsOf: fourth)) == replacement)
+    let restored = batch.restore()
+    precondition(restored.failures.isEmpty && restored.moves.count == 2)
+    precondition((try? Data(contentsOf: renamed)) == original)
+    precondition((try? Data(contentsOf: second)) == original)
+
+    // The original path and the actual Trash URL can each be reused while
+    // Undo is pending. Neither replacement should be overwritten or moved.
+    for (url, destination) in batch.moves {
+        try fm.moveItem(at: url, to: destination)
+    }
+    try replacement.write(to: second, options: .withoutOverwriting)
+    try replacement.write(to: batch.moves[renamed]!, options: .atomic)
+    let blocked = batch.restore()
+    precondition(blocked.moves.isEmpty && blocked.failures.count == 2)
+    precondition((try? Data(contentsOf: second)) == replacement)
+    precondition((try? Data(contentsOf: batch.moves[second]!)) == original)
+    precondition((try? Data(contentsOf: batch.moves[renamed]!)) == replacement)
+    precondition(!fm.fileExists(atPath: renamed.path))
 }
 
 @MainActor
-private func checkCatalogMoves(_ directory: URL) async throws {
+private func checkCatalogMoves(_ directory: URL, bin: URL) async throws {
     let parent = directory.appendingPathComponent("Library", isDirectory: true).resolvingSymlinksInPath()
     let nested = parent.appendingPathComponent("Nested", isDirectory: true)
     try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
@@ -69,5 +118,24 @@ private func checkCatalogMoves(_ directory: URL) async throws {
         precondition(library.index(of: renamed, in: folder.id) != nil)
     }
 
+    let (batch, failures) = await PhotoFileOperations.recycle([try PhotoFileSnapshot(renamed)], grants: grants) { urls in
+        let target = bin.appendingPathComponent("After 2.png")
+        do { try FileManager.default.moveItem(at: urls[0], to: target) }
+        catch { preconditionFailure("Couldn’t move temporary catalog fixture: \(error)") }
+        return ([urls[0]: target], nil)
+    }
+    precondition(failures.isEmpty)
+    try await library.recordMoves(batch.moves, trashing: true)
+    model.didTrashPhotos(Set(batch.moves.keys))
+    precondition(model.photo == second && model.total == 1)
+    precondition(library.count(in: nil) == 1 && library.savedEdit(for: renamed) == PhotoEdit())
+    precondition(library.folders.allSatisfy { library.count(in: $0.id) == 1 })
+    let undo = batch.restore()
+    precondition(undo.failures.isEmpty)
+    try await library.recordMoves(undo.moves)
+    model.didRestorePhotos(Array(undo.moves.values))
+    precondition(model.photo == second && model.total == 2)
+    precondition(library.count(in: nil) == 2 && library.savedEdit(for: renamed) == edit)
+    precondition(library.folders.allSatisfy { library.count(in: $0.id) == 2 })
     precondition((try? Data(contentsOf: renamed)) == png)
 }
