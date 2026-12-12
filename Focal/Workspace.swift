@@ -22,7 +22,7 @@ final class Workspace: ObservableObject {
     lazy var fileOperations = PhotoFileOperations(model: self)
     lazy var recents = RecentPhotos(model: self)
     private var didRecordVisit = false
-    @Published var folder: UUID?
+    @Published private(set) var folder: UUID?
     @Published var selectedPhotos = PhotoSelection()
     var selection: URL? {
         get { selectedPhotos.primary }
@@ -40,11 +40,11 @@ final class Workspace: ObservableObject {
     }
     @Published private(set) var libraryView: LibraryView = .allPhotos
     private(set) var yearToReveal: Date?
-    @Published var cellSize: Double = {
-        let stored = UserDefaults.standard.double(forKey: "thumbnailSize")
-        return stored > 0 ? min(256, max(100, stored)) : 164
-    }() {
-        didSet { UserDefaults.standard.set(cellSize, forKey: "thumbnailSize") }
+    @Published var cellSize: Double {
+        didSet { preferences.set(cellSize, forKey: "thumbnailSize") }
+    }
+    var showLibrarySidebar: Bool {
+        didSet { preferences.set(!showLibrarySidebar, forKey: "hideSidebar") }
     }
     @Published private(set) var photo: URL?
     @Published private(set) var position = 0
@@ -83,6 +83,20 @@ final class Workspace: ObservableObject {
         let order = preferences.string(forKey: "librarySort").flatMap(LibrarySort.init(rawValue:)) ?? .dateTaken
         sort = order
         ascending = preferences.object(forKey: "librarySortAscending") as? Bool ?? order.defaultAscending
+        let size = preferences.double(forKey: "thumbnailSize")
+        cellSize = size > 0 ? min(256, max(100, size)) : 164
+        showLibrarySidebar = !preferences.bool(forKey: "hideSidebar")
+
+        // A disconnected folder still has an entry in the cached catalog.
+        let savedFolder = preferences.string(forKey: "libraryFolder")
+        folder = library.folders.first { $0.id.uuidString == savedFolder }?.id
+        if library.folders.isEmpty || (savedFolder != nil && folder == nil) {
+            preferences.removeObject(forKey: "libraryFolder")
+            preferences.removeObject(forKey: "libraryView")
+        } else if let tab = preferences.object(forKey: "libraryView") as? Int {
+            libraryView = LibraryView(rawValue: tab) ?? .allPhotos
+        }
+
         libraryUpdates = library.$revision.dropFirst()
             .debounce(for: .milliseconds(120), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.reconcileGridPosition() }
@@ -168,7 +182,7 @@ final class Workspace: ObservableObject {
         pendingSearch?.cancel()
         searchInput = value
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { changeLibraryView(.allPhotos) }
+        if !text.isEmpty { changeLibraryView(.allPhotos, remember: false) }
         if text.isEmpty || immediately {
             applySearch(text)
         } else {
@@ -194,9 +208,11 @@ final class Workspace: ObservableObject {
         yearToReveal = nil
         selection = nil
         folder = id
+        preferences.set(id?.uuidString, forKey: "libraryFolder")
     }
 
-    func changeLibraryView(_ view: LibraryView) {
+    func changeLibraryView(_ view: LibraryView, remember: Bool = true) {
+        if remember { preferences.set(view.rawValue, forKey: "libraryView") }
         if view != .allPhotos { search("") }
         guard view != libraryView else { return }
         yearToReveal = nil
@@ -206,8 +222,8 @@ final class Workspace: ObservableObject {
     func openPeriod(_ period: PhotoPeriod) {
         switch libraryView {
         case .years:
+            changeLibraryView(.months)
             yearToReveal = period.start
-            libraryView = .months
         case .months:
             selection = period.cover.url
             changeLibraryView(.allPhotos)
@@ -242,9 +258,13 @@ final class Workspace: ObservableObject {
     }
 
     func removeFolder(_ id: UUID) {
-        if folder == id { chooseLibraryFolder(nil) }
         library.removeFolder(id)
-        if library.folders.isEmpty { search(""); changeLibraryView(.allPhotos) }
+        guard !library.folders.contains(where: { $0.id == id }) else { return }
+        if folder == id || library.folders.isEmpty {
+            chooseLibraryFolder(nil)
+            search("")
+            changeLibraryView(.allPhotos)
+        }
     }
 
     func choosePhoto() {

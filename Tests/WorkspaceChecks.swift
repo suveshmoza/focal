@@ -237,8 +237,12 @@ struct WorkspaceChecks {
         work.search("")
         work.chooseLibraryFolder(rootID)
         work.setSort(.fileSize, ascending: true)
+        work.cellSize = 212
+        work.showLibrarySidebar = false
         let restored = Workspace(library: library, preferences: prefs)
         try require(restored.sort == .fileSize && restored.ascending, "Keep sort direction across launches")
+        try require(restored.folder == rootID && restored.cellSize == 212 && !restored.showLibrarySidebar,
+                    "Restore the sidebar folder, visibility and thumbnail size")
         work.setSort(.dateTaken)
         let subset = PhotoSelection(urls: [nestedPhoto, two], primary: nestedPhoto)
         work.selectedPhotos = subset
@@ -249,10 +253,13 @@ struct WorkspaceChecks {
         work.backToLibrary()
         try require(work.selectedPhotos == subset, "Returning restores the whole selection")
         work.changeLibraryView(.years)
+        try require(Workspace(library: library, preferences: prefs).libraryView == .years, "Restore Years")
         let years = try await library.periods(in: rootID, by: .year)
         try require(years.count == 1 && years[0].count == 4, "Year covers respect the selected folder")
         work.openPeriod(years[0])
         try require(work.libraryView == .months && work.yearToReveal == years[0].start, "Reveal the selected year")
+        let timeline = Workspace(library: library, preferences: prefs)
+        try require(timeline.libraryView == .months && timeline.yearToReveal == nil, "Remember Months after opening a year")
         let months = try await library.periods(in: rootID, by: .month)
         work.openPeriod(months[0])
         try require(work.libraryView == .allPhotos && work.selection == months[0].cover.url &&
@@ -362,7 +369,9 @@ struct WorkspaceChecks {
                     "Done should save the active crop")
 
         let reopenedLibrary = PhotoLibrary(databaseURL: db, watchChanges: false)
-        let reopened = Workspace(library: reopenedLibrary)
+        let reopened = Workspace(library: reopenedLibrary, preferences: prefs)
+        try require(reopened.folder == nil && reopened.libraryView == .allPhotos && reopened.photo == nil,
+                    "Remember All Photos without reopening the viewer")
         reopened.openExternal(two)
         try require(reopened.edit == recipe, "Edited photo should restore across launch and equivalent /tmp paths.")
         reopened.beginEditing()
@@ -375,6 +384,39 @@ struct WorkspaceChecks {
         try require(reopened.edit == PhotoEdit() && library.savedEdit(for: alias) == PhotoEdit(), "Revert across aliases")
         try require(try Data(contentsOf: two) == pixels, "Source file changed.")
         try await eventually("Reopened library indexing timed out.") { !reopenedLibrary.isIndexing }
+        // Simulate an unavailable drive with a missing fixture directory between launches.
+        reopened.backToLibrary()
+        reopened.chooseLibraryFolder(otherID)
+        reopened.changeLibraryView(.years)
+        LibraryControls(model: reopened).beginSearch()
+        reopened.search("Other", immediately: true)
+        try require(reopened.libraryView == .allPhotos, "Search uses the grid temporarily")
+        reopened.openExternal(outside)
+        reopened.beginEditing()
+        reopened.updateEdit(replacement)
+        try fm.removeItem(at: other)
+        let offline = PhotoLibrary(databaseURL: db, watchChanges: false)
+        let resumed = Workspace(library: offline, preferences: UserDefaults(suiteName: name)!)
+        try require(resumed.folder == otherID && resumed.selectedFolder?.isAvailable == false &&
+                    resumed.libraryCount == 1 && resumed.libraryView == .years, "Restore a disconnected folder from cache")
+        try require(resumed.searchInput.isEmpty && resumed.searchText.isEmpty && resumed.photo == nil &&
+                    !resumed.isEditing && resumed.edit == PhotoEdit(), "Search, Viewer and draft edits stay transient")
+        resumed.openExternal(outside)
+        try require(resumed.photo == outside && resumed.needsFolderAccess, "Finder opens ahead of a restored timeline")
+        resumed.backToLibrary()
+        try require(resumed.libraryView == .years && resumed.folder == otherID, "Back reveals the restored folder")
+        try await eventually("Offline library indexing timed out.") { !offline.isIndexing }
+        resumed.removeFolder(otherID)
+        let remaining = Workspace(library: offline, preferences: prefs)
+        try require(remaining.folder == nil && remaining.libraryView == .allPhotos && remaining.libraryCount == 4,
+                    "Removing the selected folder falls back to All Photos across launches")
+        remaining.chooseLibraryFolder(rootID)
+        remaining.changeLibraryView(.months)
+        let missing = Workspace(library: PhotoLibrary(databaseURL: base.appendingPathComponent("Empty.sqlite"),
+                                                      watchChanges: false), preferences: prefs)
+        let cleared = Workspace(library: offline, preferences: prefs)
+        try require(missing.folder == nil && missing.libraryView == .allPhotos && cleared.folder == nil &&
+                    cleared.libraryView == .allPhotos, "Discard a stale folder preference")
         print("Workspace navigation and editing checks passed.")
     }
 }

@@ -65,7 +65,6 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     private var comparingByKey = false
     private var mode = ""
     private var pendingRefresh = false
-    private var sidebarWanted = !UserDefaults.standard.bool(forKey: "hideSidebar")
 
     init(model: Workspace) {
         self.model = model
@@ -119,6 +118,12 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         toolbar.centeredItemIdentifiers = [.init("libraryView"), .init("photoTitle"), .init("editMode")]
         window.toolbar = toolbar
         refresh()
+        // A divider drag can collapse the sidebar without using the toolbar.
+        // Hiding it for the viewer or onboarding is temporary.
+        sidebar.publisher(for: \.isCollapsed, options: .new).sink { [weak self] collapsed in
+            guard let self, self.mode == "library", self.model.showLibrarySidebar == collapsed else { return }
+            self.model.showLibrarySidebar = !collapsed
+        }.store(in: &subscriptions)
         model.$photo.dropFirst().sink { [weak self] next in
             guard let self else { return }
             self.photoTransition.change(from: self.model.photo, to: next, in: self.window, fromGrid: self.model.browsingGrid)
@@ -223,17 +228,16 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toggleSidebar() {
         guard model.photo == nil, !model.library.folders.isEmpty else { return }
-        sidebarWanted = sidebar.isCollapsed
+        model.showLibrarySidebar = sidebar.isCollapsed
         // Resign sidebar focus before AppKit moves it to the toolbar toggle.
-        if !sidebarWanted, let focused = window?.firstResponder as? NSView,
+        if !model.showLibrarySidebar, let focused = window?.firstResponder as? NSView,
            focused.isDescendant(of: sidebar.viewController.view) {
             window?.makeFirstResponder(nil)
         }
-        UserDefaults.standard.set(!sidebarWanted, forKey: "hideSidebar")
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || NSApp.currentEvent?.type == .keyDown {
-            sidebar.isCollapsed = !sidebarWanted
+            sidebar.isCollapsed = !model.showLibrarySidebar
         } else {
-            sidebar.animator().isCollapsed = !sidebarWanted
+            sidebar.animator().isCollapsed = !model.showLibrarySidebar
         }
     }
 
@@ -263,7 +267,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         if mode != current {
             mode = current
             window.titleVisibility = current == "welcome" || current == "viewer" ? .hidden : .visible
-            sidebar.isCollapsed = current != "library" || !sidebarWanted
+            sidebar.isCollapsed = current != "library" || !model.showLibrarySidebar
             let ids: [String]
             switch current {
             case "library":

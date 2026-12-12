@@ -97,7 +97,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
 
     func beginSearch() {
         guard available else { return }
-        model.changeLibraryView(.allPhotos)
+        model.changeLibraryView(.allPhotos, remember: false)
         searchItem?.beginSearchInteraction()
     }
 
