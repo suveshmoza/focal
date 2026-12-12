@@ -60,6 +60,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
         let view = menu("View")
         add(.sidebar, "Toggle Sidebar", to: view, key: "s", modifiers: [.control,.command])
+        let sort = view.addItem(withTitle: "Sort By", action: nil, keyEquivalent: "")
+        sort.submenu = window.libraryControls.sortMenu()
         add(.info, "Show Info", to: view, key: "i")
         add(.library, "Back to Library", to: view, key: "[")
         view.addItem(.separator())

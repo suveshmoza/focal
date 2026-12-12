@@ -89,7 +89,7 @@ private final class PhotoCollectionView: NSCollectionView {
 
 struct PhotoGrid: NSViewRepresentable {
     @ObservedObject var library: PhotoLibrary
-    let folder: UUID?
+    let query: LibraryQuery
     let cellSize: CGFloat
     let overlap: EdgeInsets
     @Binding var selection: URL?
@@ -173,12 +173,12 @@ struct PhotoGrid: NSViewRepresentable {
             if leaving, libraryViewport == nil {
                 libraryViewport = collection?.enclosingScrollView?.gridViewport
             }
-            let changedFolder = parent.folder != next.folder || parent.library !== next.library
+            let changedQuery = parent.query != next.query || parent.library !== next.library
             let changedSize = layout.preferredSide != next.cellSize
             let changedSelection = next.selection != selectedURL
             parent = next
             layout.preferredSide = next.cellSize
-            if changedFolder || appliedRevision == nil {
+            if changedQuery || appliedRevision == nil {
                 refresh(resetPosition: true)
             } else if appliedRevision != next.library.revision {
                 if !next.library.isIndexing {
@@ -252,7 +252,7 @@ struct PhotoGrid: NSViewRepresentable {
             let anchorURL = anchor?.url
             let offset = y - (anchor?.view.frame.minY ?? y)
             let previousCount = count
-            count = parent.library.count(in: parent.folder)
+            count = parent.library.count(in: parent.query)
             appliedRevision = parent.library.revision
             pages.removeAll(keepingCapacity: true)
             recentPages.removeAll(keepingCapacity: true)
@@ -265,7 +265,7 @@ struct PhotoGrid: NSViewRepresentable {
             }
             if resetPosition {
                 scroll?.scrollGrid(to: 0)
-            } else if let anchorURL, let index = parent.library.index(of: anchorURL, in: parent.folder),
+            } else if let anchorURL, let index = parent.library.index(of: anchorURL, in: parent.query),
                       let frame = layout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))?.frame,
                       abs(frame.minY + offset - y) >= 1 {
                 scroll?.scrollGrid(to: frame.minY + offset)
@@ -277,7 +277,7 @@ struct PhotoGrid: NSViewRepresentable {
             guard let collection else { return }
             selectedURL = parent.selection
             var paths: Set<IndexPath> = []
-            if let selectedURL, let index = parent.library.index(of: selectedURL, in: parent.folder), index < count {
+            if let selectedURL, let index = parent.library.index(of: selectedURL, in: parent.query), index < count {
                 paths.insert(IndexPath(item: index, section: 0))
             }
             if collection.selectionIndexPaths != paths { collection.selectionIndexPaths = paths }
@@ -288,7 +288,7 @@ struct PhotoGrid: NSViewRepresentable {
             guard index >= 0, index < count else { return nil }
             let start = index / pageSize * pageSize
             if pages[start] == nil {
-                pages[start] = parent.library.page(in: parent.folder, offset: start, limit: pageSize)
+                pages[start] = parent.library.page(in: parent.query, offset: start, limit: pageSize)
                 if recentPages.count == 8 { pages.removeValue(forKey: recentPages.removeFirst()) }
                 recentPages.append(start)
             }

@@ -178,7 +178,7 @@ struct FocalContent: View {
 
     private func grid(overlap: EdgeInsets) -> some View {
         PhotoGrid(
-            library: library, folder: model.folder, cellSize: model.cellSize,
+            library: library, query: model.query, cellSize: model.cellSize,
             overlap: overlap, selection: $model.selection, isPresented: model.photo == nil,
             isBrowsingDates: model.libraryView != .allPhotos,
             onRestoredTile: photoTransition.restored,

@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
     private let model: Workspace
+    lazy var libraryControls = LibraryControls(model: model)
     private let split = NSSplitViewController()
     private let sidebar: NSSplitViewItem
     private let timelineLayout = TimelineLayout()
@@ -260,7 +261,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             switch current {
             case "library":
                 // Keep the toggle against the sidebar divider as it moves.
-                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize"]
+                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize", "gap", "sort"]
             case "viewer":
                 ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "edit", "share", "info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
@@ -271,6 +272,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 let identifier: NSToolbarItem.Identifier
                 switch id {
                 case "space": identifier = .flexibleSpace
+                case "gap": identifier = .space
                 case "separator": identifier = .sidebarTrackingSeparator
                 default: identifier = NSToolbarItem.Identifier(id)
                 }
@@ -303,6 +305,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     private func enabled(_ id: String) -> Bool {
         switch id {
+        case "sort": return model.libraryView == .allPhotos
         case "previous": return model.canPrevious
         case "next": return model.canNext
         case "undo": return model.canUndo
@@ -314,8 +317,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","editMode","back","zoom","photoTitle","previous","next","edit","share","info","cancel","done","undo","redo"]
-            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
+        ["sidebar","libraryView","thumbnailSize","sort","editMode","back","zoom","photoTitle","previous","next","edit","share","info","cancel","done","undo","redo"]
+            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .space, .sidebarTrackingSeparator]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
@@ -323,6 +326,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         if id == ViewerToolbar.shareID {
             return ViewerToolbar.shareItem(actions: model.photoActions)
         }
+        if id.rawValue == "sort" { return libraryControls.sortItem(id) }
         if id.rawValue == "thumbnailSize" {
             return ThumbnailSizeItem(model: model, window: window)
         }

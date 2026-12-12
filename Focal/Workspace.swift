@@ -21,6 +21,12 @@ final class Workspace: ObservableObject {
     lazy var photoActions = PhotoActions(model: self)
     @Published var folder: UUID?
     @Published var selection: URL?
+    @Published private(set) var sort: LibrarySort
+    @Published private(set) var ascending: Bool
+    private let preferences: UserDefaults
+    var query: LibraryQuery {
+        LibraryQuery(folder: folder, sort: sort, ascending: ascending)
+    }
     @Published private(set) var libraryView: LibraryView = .allPhotos
     private(set) var yearToReveal: Date?
     @Published var cellSize: Double = {
@@ -45,7 +51,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var isShowingInfo = false
     @Published private(set) var isExporting = false
 
-    private enum Origin { case grid(UUID?), finder }
+    private enum Origin { case grid(LibraryQuery), finder }
     private var origin: Origin = .finder
     private var siblings = [URL]()
     private var fileGrant: ScopedAccess?
@@ -53,13 +59,17 @@ final class Workspace: ObservableObject {
     private var listing: Task<Void, Never>?
     private var prefetch: Task<Void, Never>?
     private var libraryUpdates: AnyCancellable?
-    private var cachedCount: (folder: UUID?, revision: Int, count: Int)?
+    private var cachedCount: (query: LibraryQuery, revision: Int, count: Int)?
     private var initialEdit = PhotoEdit()
     private var history = EditHistory<PhotoEdit>()
     private var cropHistory = EditHistory<CropDraft>()
 
-    init(library: PhotoLibrary) {
+    init(library: PhotoLibrary, preferences: UserDefaults = .standard) {
         self.library = library
+        self.preferences = preferences
+        let order = preferences.string(forKey: "librarySort").flatMap(LibrarySort.init(rawValue:)) ?? .dateTaken
+        sort = order
+        ascending = preferences.object(forKey: "librarySortAscending") as? Bool ?? order.defaultAscending
         libraryUpdates = library.$revision.dropFirst()
             .debounce(for: .milliseconds(120), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.reconcileGridPosition() }
@@ -71,11 +81,11 @@ final class Workspace: ObservableObject {
     // The grid and toolbar update continuously as the thumbnail slider moves.
     // Only recount when the user changes folders or the catalog changes.
     var libraryCount: Int {
-        if let cachedCount, cachedCount.folder == folder, cachedCount.revision == library.revision {
+        if let cachedCount, cachedCount.query == query, cachedCount.revision == library.revision {
             return cachedCount.count
         }
-        let count = library.count(in: folder)
-        cachedCount = (folder, library.revision, count)
+        let count = library.count(in: query)
+        cachedCount = (query, library.revision, count)
         return count
     }
 
@@ -86,8 +96,10 @@ final class Workspace: ObservableObject {
     }
 
     var browsingGrid: Bool {
-        if case .grid = origin { return true }
-        return false
+        switch origin {
+        case .grid: return true
+        case .finder: return false
+        }
     }
     var canPrevious: Bool { photo != nil && !isEditing && position > 0 && total > 0 }
     var canNext: Bool { photo != nil && !isEditing && position + 1 < total }
@@ -124,6 +136,15 @@ final class Workspace: ObservableObject {
         zoom = zoom.stepped(increasing: increasing, fit: fitScale)
     }
 
+    func setSort(_ field: LibrarySort, ascending direction: Bool? = nil) {
+        let increasing = direction ?? field.defaultAscending
+        guard field != sort || increasing != ascending else { return }
+        sort = field
+        ascending = increasing
+        preferences.set(field.rawValue, forKey: "librarySort")
+        preferences.set(increasing, forKey: "librarySortAscending")
+    }
+
     func chooseLibraryFolder(_ id: UUID?) {
         yearToReveal = nil
         selection = nil
@@ -131,6 +152,7 @@ final class Workspace: ObservableObject {
     }
 
     func changeLibraryView(_ view: LibraryView) {
+        guard view != libraryView else { return }
         yearToReveal = nil
         libraryView = view
     }
@@ -243,10 +265,10 @@ final class Workspace: ObservableObject {
     func openFromGrid(_ url: URL) {
         guard finishEditingBeforeLeaving() else { return }
         clearNavigation()
-        origin = .grid(folder)
+        origin = .grid(query)
         selection = url
-        position = library.index(of: url, in: folder) ?? 0
-        total = library.count(in: folder)
+        position = library.index(of: url, in: query) ?? 0
+        total = libraryCount
         show(url)
         prefetchNeighbors()
     }
@@ -332,7 +354,7 @@ final class Workspace: ObservableObject {
         guard index >= 0, index < total else { return nil }
         switch origin {
         case .finder: return siblings.indices.contains(index) ? siblings[index] : nil
-        case .grid(let folder): return library.page(in: folder, offset: index, limit: 1).first?.url
+        case .grid(let query): return library.page(in: query, offset: index, limit: 1).first?.url
         }
     }
 

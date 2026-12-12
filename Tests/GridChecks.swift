@@ -16,7 +16,7 @@ private struct GridHarness: View {
     @ObservedObject var interaction: Interaction
     let pipeline: ImagePipeline
     var body: some View {
-        PhotoGrid(library: library, folder: interaction.folder, cellSize: 140,
+        PhotoGrid(library: library, query: LibraryQuery(folder: interaction.folder), cellSize: 140,
                   overlap: interaction.overlap, selection: $interaction.selection,
                   isPresented: interaction.gridVisible, isBrowsingDates: interaction.browsingDates,
                   imagePipeline: pipeline, onRestoredTile: { tile in

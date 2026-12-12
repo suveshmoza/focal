@@ -36,7 +36,7 @@ struct WorkspaceChecks {
             let file = folder.appendingPathComponent(filename)
             try pixels.write(to: file)
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: file.path)
-            return file
+            return file.resolvingSymlinksInPath().standardizedFileURL
         }
         let two = try image(root, "Photo 2.png", 100)
         let ten = try image(root, "Photo 10.png", 300)
@@ -46,10 +46,12 @@ struct WorkspaceChecks {
         let outside = try image(base, "Outside.png", 500)
         let otherPhoto = try image(other, "Other.png", 350)
         try Data().write(to: root.appendingPathComponent("notes.txt"))
-        let alias = URL(fileURLWithPath: "/tmp/" + name + "/Photos/Photo 2.png")
+        let alias = URL(fileURLWithPath: "/private/tmp/" + name + "/Photos/Photo 2.png")
 
         let library = PhotoLibrary(databaseURL: db, watchChanges: false)
-        let work = Workspace(library: library)
+        let prefs = UserDefaults(suiteName: name)!
+        defer { prefs.removePersistentDomain(forName: name) }
+        let work = Workspace(library: library, preferences: prefs)
 
         // AppKit copies menu items when opening the toolbar overflow.
         let zoom = PhotoZoomItem(model: work, window: nil)
@@ -167,6 +169,18 @@ struct WorkspaceChecks {
         work.chooseLibraryFolder(rootID)
         try require(work.librarySubtitle == "4 photos", "Folder subtitle must include nested photos")
         try require(work.libraryView == .allPhotos, "Library opens with the full grid")
+        work.backToLibrary()
+        try require(work.sort == .dateTaken && !work.ascending, "Default to newest capture first")
+        work.setSort(.filename)
+        try require(work.ascending, "Filename sort starts at A")
+        let controls = LibraryControls(model: work)
+        let sort = controls.sortMenu()
+        try require(sort.item(withTitle: "Filename")?.state == .on &&
+                    sort.item(withTitle: "A to Z")?.state == .on, "Sort menu checkmarks")
+        work.setSort(.fileSize, ascending: true)
+        let restored = Workspace(library: library, preferences: prefs)
+        try require(restored.sort == .fileSize && restored.ascending, "Keep sort direction across launches")
+        work.setSort(.dateTaken)
         work.changeLibraryView(.years)
         let years = try await library.periods(in: rootID, by: .year)
         try require(years.count == 1 && years[0].count == 4, "Year covers respect the selected folder")
