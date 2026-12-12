@@ -205,6 +205,7 @@ struct PhotoGrid: NSViewRepresentable {
         init(_ parent: PhotoGrid) { self.parent = parent }
 
         fileprivate func update(_ next: PhotoGrid) {
+            let initial = appliedRevision == nil
             let fromDates = parent.isBrowsingDates && !next.isBrowsingDates
             let leaving = parent.isPresented && !next.isPresented
             let returning = !parent.isPresented && next.isPresented
@@ -216,7 +217,7 @@ struct PhotoGrid: NSViewRepresentable {
             let changedSelection = next.selection != selected
             parent = next
             layout.preferredSide = next.cellSize
-            if changedQuery || appliedRevision == nil {
+            if changedQuery || initial {
                 refresh(resetPosition: true)
             } else if appliedRevision != next.library.revision {
                 if !next.library.isIndexing {
@@ -241,7 +242,7 @@ struct PhotoGrid: NSViewRepresentable {
                 reconcileSelection(reveal: returning ? nil : (fromDates ? .atTop : .fully))
             }
             if returning { scheduleRestore() }
-            if returning || fromDates {
+            if initial || returning || fromDates {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.parent.isPresented, !self.parent.isBrowsingDates,
                           let collection = self.collection,

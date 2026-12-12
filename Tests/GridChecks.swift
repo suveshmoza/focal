@@ -83,6 +83,7 @@ private struct GridHarness: View {
               let layout = collection.collectionViewLayout as? PhotoGridLayout,
               let scroll = collection.enclosingScrollView else { fatalError("Grid was not mounted") }
         precondition(collection.numberOfItems(inSection: 0) == total)
+        precondition(window.firstResponder === collection, "Grid shortcuts must work before the first click")
         let viewport = scroll.contentSize
         precondition(viewport.width > 900 && viewport.height > 600)
         let first = IndexPath(item: 0, section: 0)
