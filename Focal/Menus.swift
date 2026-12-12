@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class FocalCommands: NSObject, NSMenuItemValidation {
+final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let model: Workspace
     private let window: FocalWindow
 
@@ -45,6 +45,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = menu("Edit")
+        edit.delegate = self
         add(.undo, "Undo", to: edit, key: "z")
         add(.redo, "Redo", to: edit, key: "z", modifiers: [.command,.shift])
         edit.addItem(.separator())
@@ -78,6 +79,14 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         windows.addItem(.separator())
         windows.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let copy = #selector(NSText.copy(_:))
+        if let item = menu.items.first(where: { $0.action == copy }) {
+            let image = NSApp.target(forAction: copy) is FocalWindow && model.photoActions.activeURL != nil
+            item.title = image ? "Copy Image" : "Copy"
+        }
     }
 
     private func add(_ action: Action, _ title: String, to menu: NSMenu, key: String = "", modifiers: NSEvent.ModifierFlags = [.command]) {

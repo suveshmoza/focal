@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @MainActor
-final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
     private let model: Workspace
     private let split = NSSplitViewController()
     private let sidebar: NSSplitViewItem
@@ -194,6 +194,16 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         if mode == "viewer", let window, let toolbar = window.toolbar {
             ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width)
         }
+    }
+
+    // The normal copy: responder chain gives selected text and field editors first refusal.
+    @objc func copy(_ sender: Any?) {
+        if let target = model.photoActions.snapshot() { model.photoActions.copyImage(target) }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(NSText.copy(_:)) { return model.photoActions.activeURL != nil }
+        return true
     }
 
     func toggleSidebar() {

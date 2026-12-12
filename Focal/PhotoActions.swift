@@ -16,6 +16,7 @@ struct PhotoActionTarget: Sendable {
 @MainActor
 final class PhotoActions {
     private unowned let model: Workspace
+    private var copyTask: Task<Void, Error>?
 
     init(model: Workspace) {
         self.model = model
@@ -33,6 +34,33 @@ final class PhotoActions {
         guard let url = activeURL else { return nil }
         let edit = model.photo == nil ? model.library.savedEdit(for: url) : model.edit
         return PhotoActionTarget(url: url, edit: edit, access: model.accessForAction(at: url))
+    }
+
+    func copyImage(_ target: PhotoActionTarget) {
+        let operation = startCopy(target, to: .general)
+        Task { [model] in
+            do { try await operation.value }
+            catch is CancellationError { return }
+            catch { model.message("Couldn’t Copy Image", error.localizedDescription) }
+        }
+    }
+
+    // Another copy, even one made in another app, takes precedence over a slow render.
+    func startCopy(_ target: PhotoActionTarget, to pasteboard: NSPasteboard) -> Task<Void, Error> {
+        copyTask?.cancel()
+        let revision = pasteboard.changeCount
+        let operation = Task {
+            defer { withExtendedLifetime(target) {} }
+            let png = try await ImagePipeline.shared.clipboardPNG(url: target.url, edit: target.edit)
+            try Task.checkCancellation()
+            guard pasteboard.changeCount == revision else { return }
+            pasteboard.clearContents()
+            guard pasteboard.setData(png, forType: .png) else {
+                throw CatalogError(message: "The clipboard could not accept this image.")
+            }
+        }
+        copyTask = operation
+        return operation
     }
 
     func revealInFinder() {

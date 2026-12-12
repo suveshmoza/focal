@@ -401,6 +401,25 @@ final class ImagePipeline: @unchecked Sendable {
         return cg
     }
 
+    private func fullResolution(_ file: ImageFile, edit: PhotoEdit) throws -> CGImage {
+        guard let raw = CGImageSourceCreateImageAtIndex(file.source, file.index, nil) else { throw Failure.unreadable }
+        let upright = CIImage(cgImage: raw).oriented(file.orientation)
+        return try render(edit, image: upright, space: raw.colorSpace)
+    }
+
+    func clipboardPNG(url: URL, edit: PhotoEdit) async throws -> Data {
+        try await perform(priority: .high) { token in
+            let image = try self.fullResolution(ImageFile(url), edit: edit)
+            try token.check()
+            let data = NSMutableData()
+            guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+            else { throw Failure.writing }
+            CGImageDestinationAddImage(output, image, nil)
+            guard CGImageDestinationFinalize(output) else { throw Failure.writing }
+            return data as Data
+        }
+    }
+
     func export(url: URL, edit: PhotoEdit, to destination: URL) async throws {
         try await perform(priority: .high) { token in
             let fm = FileManager.default
@@ -414,9 +433,7 @@ final class ImagePipeline: @unchecked Sendable {
             guard let type = UTType(filenameExtension: destination.pathExtension),
                   [UTType.jpeg, .png].contains(type) else { throw Failure.unsupportedExport }
             let file = try ImageFile(url)
-            guard let raw = CGImageSourceCreateImageAtIndex(file.source, file.index, nil) else { throw Failure.unreadable }
-            let upright = CIImage(cgImage: raw).oriented(file.orientation)
-            let result = try self.render(edit, image: upright, space: raw.colorSpace)
+            let result = try self.fullResolution(file, edit: edit)
             try token.check()
 
             // Stage the encode on the destination volume so a failed export leaves an existing file intact.

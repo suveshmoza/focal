@@ -163,6 +163,12 @@ struct ImageChecks {
         let actual = try await pipeline.preview(url: exported, edit: PhotoEdit(), pixels: 256)
         try check(actual.width == 40 && actual.height == 128, "Rotated crop dimensions")
         try check(try quadrantNames(actual) == "GGRR", "Rotated crop coordinates or flip")
+        let clipboard = try await pipeline.clipboardPNG(url: original, edit: edit)
+        guard let clipboardSource = CGImageSourceCreateWithData(clipboard as CFData, nil),
+              let copied = CGImageSourceCreateImageAtIndex(clipboardSource, 0, nil)
+        else { throw CheckError(message: "Clipboard PNG is unreadable") }
+        try check(copied.width == 40 && copied.height == 128 && (try quadrantNames(copied)) == "GGRR",
+                  "Clipboard must match the full-resolution rotated, cropped and flipped image")
         let props = CGImageSourceCopyPropertiesAtIndex(try source(exported), 0, nil) as? [CFString: Any]
         let exif = props?[kCGImagePropertyExifDictionary] as? [CFString: Any]
         try check(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:08:10 12:13:14", "Metadata lost")

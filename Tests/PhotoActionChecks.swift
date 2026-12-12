@@ -42,10 +42,37 @@ struct PhotoActionChecks {
         try await PhotoActions.reveal(finder) { precondition($0 == finder.url) }
         try await PhotoActions.reveal(grid) { precondition($0 == selected) }
         try fm.removeItem(at: external)
+        try await checkClipboard(actions, grid: grid, missing: finder)
         do {
             try await PhotoActions.reveal(finder) { _ in preconditionFailure("Revealed a missing file") }
             preconditionFailure("Missing file should report an error")
         } catch is CatalogError {}
         print("Photo action checks passed.")
+    }
+
+    static func checkClipboard(_ actions: PhotoActions, grid: PhotoActionTarget, missing: PhotoActionTarget) async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("keep this", forType: .string)
+        do {
+            try await actions.startCopy(missing, to: board).value
+            preconditionFailure("Copied a missing image")
+        } catch ImagePipeline.Failure.unreadable {}
+        precondition(board.string(forType: .string) == "keep this")
+
+        let superseded = actions.startCopy(grid, to: board)
+        let latest = actions.startCopy(grid, to: board)
+        do {
+            try await superseded.value
+            preconditionFailure("Obsolete copy succeeded")
+        } catch is CancellationError {}
+        try await latest.value
+        precondition(board.data(forType: .png).flatMap(NSImage.init(data:)) != nil)
+
+        let slow = actions.startCopy(grid, to: board)
+        board.clearContents()
+        board.setString("newer content", forType: .string)
+        try await slow.value
+        precondition(board.string(forType: .string) == "newer content")
     }
 }
