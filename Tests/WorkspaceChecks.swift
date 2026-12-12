@@ -59,6 +59,9 @@ struct WorkspaceChecks {
         }
         try require(copy.target === sizeItem && sizeItem.responds(to: action), "Overflow lost its slider action")
 
+        work.toggleInfo()
+        try require(!work.isShowingInfo, "Info requires a photo")
+
         work.openExternal(outside)
         try require(work.photo?.lastPathComponent == "Outside.png" && work.needsFolderAccess &&
                     work.total == 1 && library.folders.isEmpty, "External open should precede onboarding.")
@@ -136,9 +139,12 @@ struct WorkspaceChecks {
                     work.folder == rootID && work.yearToReveal == nil, "Month jump keeps the active folder")
         work.openFromGrid(nestedPhoto)
         try require(work.total == 4 && work.position == 0, "Filtered grid includes its subdirectories.")
+        work.toggleInfo()
         work.step(1)
+        try require(work.isShowingInfo, "Navigation should retain Info")
         try require(work.photo?.lastPathComponent == ten.lastPathComponent && work.selection == work.photo, "Folder grid order and selection")
         work.backToLibrary()
+        try require(!work.isShowingInfo, "Closing the viewer should dismiss Info")
         try require(work.photo == nil && work.folder == rootID && work.selection?.lastPathComponent == ten.lastPathComponent, "Return to library selection")
 
         work.chooseLibraryFolder(nil)
@@ -149,6 +155,8 @@ struct WorkspaceChecks {
         work.openExternal(alias)
         try await eventually("Alias siblings did not load before editing.") { work.total == 3 }
         work.beginEditing()
+        work.toggleInfo()
+        try require(!work.isShowingInfo, "Info should not cover the editing inspector")
         var recipe = work.edit
         recipe.exposure = 0.25
         work.updateEdit(recipe, continuous: true)

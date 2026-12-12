@@ -7,6 +7,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
 
     private enum Action: Int {
         case open, add, remove, export, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
+        case info
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -57,6 +58,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
 
         let view = menu("View")
         add(.sidebar, "Toggle Sidebar", to: view, key: "s", modifiers: [.control,.command])
+        add(.info, "Show Info", to: view, key: "i")
         add(.library, "Back to Library", to: view, key: "[")
         view.addItem(.separator())
         add(.previous, "Previous Photo", to: view, key: String(UnicodeScalar(NSLeftArrowFunctionKey)!), modifiers: [])
@@ -96,6 +98,9 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         case .revert: return model.photo != nil && model.pendingEdit != PhotoEdit()
         case .previous: return model.canPrevious
         case .next: return model.canNext
+        case .info:
+            item.title = model.isShowingInfo && !model.isEditing ? "Hide Info" : "Show Info"
+            return model.photo != nil && !model.isEditing
         case .fit, .actual: return model.photo != nil && !model.isCropping
         case .library: return model.photo != nil
         case .sidebar: return model.photo == nil && !model.library.folders.isEmpty
@@ -117,6 +122,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         case .revert: model.revert()
         case .previous: model.step(-1)
         case .next: model.step(1)
+        case .info: model.toggleInfo()
         case .fit: model.zoom = .fit
         case .actual: model.zoom = .actual
         case .sidebar: window.toggleSidebar()

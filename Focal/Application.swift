@@ -146,6 +146,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 if self.model.showingOriginal { self.model.compare(false) }
                 else if self.model.isCropping { self.model.finishCrop(apply: false) }
                 else if self.model.isEditing { self.model.cancelEditing() }
+                else if self.model.isShowingInfo { self.model.toggleInfo() }
                 else { self.model.backToLibrary() }
             case 36, 76:
                 guard self.model.isEditing else { return event }
@@ -240,7 +241,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             case "library":
                 // Keep the toggle against the sidebar divider as it moves.
                 ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize"]
-            case "viewer": ids = ["back","space","previous","next","zoom","edit","export"]
+            case "viewer": ids = ["back","space","previous","next","zoom","edit","export","info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
             }
@@ -258,6 +259,15 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         }
         for item in toolbar.items {
             item.isEnabled = enabled(item.itemIdentifier.rawValue)
+            if item.itemIdentifier.rawValue == "info" {
+                let title = model.isShowingInfo ? "Hide Info" : "Show Info"
+                if item.label != title {
+                    item.label = title
+                    item.toolTip = title
+                    item.image = NSImage(systemSymbolName: model.isShowingInfo ? "info.circle.fill" : "info.circle",
+                                         accessibilityDescription: title)
+                }
+            }
             if let button = item.view as? NSButton { button.isEnabled = item.isEnabled }
             if let tabs = item.view as? NSSegmentedControl {
                 tabs.selectedSegment = item.itemIdentifier.rawValue == "editMode"
@@ -279,7 +289,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","editMode","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
+        ["sidebar","libraryView","thumbnailSize","editMode","back","previous","next","zoom","edit","export","info","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
     }
 
@@ -309,6 +319,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "back": spec = ("Back to Library","chevron.backward")
         case "previous": spec = ("Previous Photo","chevron.left")
         case "next": spec = ("Next Photo","chevron.right")
+        case "info": spec = ("Show Info","info.circle")
         case "zoom": spec = ("Toggle Actual Size and Fit","arrow.up.left.and.down.right.magnifyingglass")
         case "edit": spec = ("Edit","slider.horizontal.3")
         case "export": spec = ("Export Edited Copy…","square.and.arrow.up")
@@ -327,7 +338,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         item.action = #selector(useToolbar(_:))
         item.isBordered = true
         item.isNavigational = id.rawValue == "back"
-        if item.isNavigational || id.rawValue == "sidebar" { item.visibilityPriority = .high }
+        if item.isNavigational || id.rawValue == "sidebar" || id.rawValue == "info" { item.visibilityPriority = .high }
         item.image = NSImage(systemSymbolName: spec.1, accessibilityDescription: spec.0)
         if ["edit", "cancel", "done"].contains(id.rawValue) {
             let button = NSButton(title: spec.0, target: self, action: #selector(useToolbar(_:)))
@@ -359,6 +370,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "back": model.backToLibrary()
         case "previous": model.step(-1)
         case "next": model.step(1)
+        case "info": model.toggleInfo()
         case "zoom": model.zoom = model.zoom == .actual ? .fit : .actual
         case "edit": model.beginEditing()
         case "export": model.exportCopy()

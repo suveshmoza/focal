@@ -230,9 +230,15 @@ struct FocalContent: View {
                         .frame(width: 272)
                         .overlay(alignment: .leading) { Divider() }
                         .transition(.move(edge: .trailing))
+                } else if model.isShowingInfo {
+                    PhotoInfo(url: url, onClose: model.toggleInfo)
+                        .frame(width: 280)
+                        .overlay(alignment: .leading) { Divider() }
+                        .transition(.move(edge: .trailing))
                 }
             }
             .animation(reduceMotion ? nil : .timingCurve(0.32, 0.72, 0, 1, duration: 0.24), value: model.isEditing)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.isShowingInfo)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }

@@ -77,7 +77,7 @@ extension PhotoEdit {
     }
 }
 
-private struct ImageFile {
+struct ImageFile {
     let source: CGImageSource
     let index: Int
     let properties: [CFString: Any]

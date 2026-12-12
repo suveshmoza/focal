@@ -16,8 +16,9 @@ app:
 	ditto $(BUILD)/DerivedData/Build/Products/Release/Focal.app dist/Focal.app
 	codesign --verify --deep --strict dist/Focal.app
 
-check: $(CHECKS)/images $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/grid $(CHECKS)/viewer
+check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/grid $(CHECKS)/viewer
 	$(CHECKS)/images
+	$(CHECKS)/info
 	$(CHECKS)/library --events
 	$(CHECKS)/workspace
 	$(CHECKS)/grid
@@ -34,6 +35,9 @@ $(CHECKS):
 	mkdir -p $@
 
 $(CHECKS)/images: $(IMAGE) Tests/ImageChecks.swift | $(CHECKS)
+	$(SWIFTC) $^ -o $@
+
+$(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift | $(CHECKS)

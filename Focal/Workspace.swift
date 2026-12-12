@@ -54,6 +54,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var showingOriginal = false
     @Published private(set) var isAdjusting = false
     @Published var zoom: PhotoZoom = .fit
+    @Published private(set) var isShowingInfo = false
     @Published private(set) var isExporting = false
 
     private enum Origin { case grid(UUID?), finder }
@@ -108,6 +109,11 @@ final class Workspace: ObservableObject {
     var pendingEdit: PhotoEdit { crop?.result ?? edit }
     var previewEdit: PhotoEdit { showingOriginal ? PhotoEdit() : (crop?.base ?? edit) }
     var canCompare: Bool { isEditing && pendingEdit != PhotoEdit() }
+
+    func toggleInfo() {
+        guard photo != nil, !isEditing else { return }
+        isShowingInfo.toggle()
+    }
 
     func chooseLibraryFolder(_ id: UUID?) {
         yearToReveal = nil
@@ -356,6 +362,7 @@ final class Workspace: ObservableObject {
     func backToLibrary() {
         guard finishEditingBeforeLeaving() else { return }
         clearNavigation()
+        isShowingInfo = false
         photo = nil
     }
 
