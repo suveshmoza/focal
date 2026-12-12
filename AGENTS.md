@@ -35,10 +35,13 @@ Add regression cases to the relevant `Tests/*Checks.swift` executable. Use tempo
 
 ## Commits and Pull Requests
 
+Keep each commit focused on one logical change. Review `git diff --cached` before committing. If the subject needs “and,” check whether the changes can be reviewed or reverted independently. If so, split them into separate commits, even within one file. Use `git add -p` to stage individual hunks.
+
 Use Conventional Commits for all new commits. Write `type(scope): description` with an optional scope and a short, imperative description. Use `feat` for features, `fix` for bug fixes, and `docs`, `test`, `refactor`, or `perf` where appropriate. Mark breaking changes with `!` before the colon.
 
-- `feat(library): add year and month navigation`
+- `feat(library): add date navigation`
 - `fix(grid): restore focus after closing the viewer`
-- `docs: update contributor guidelines`
+- `docs(readme): refresh benchmark results`
+- `docs(readme): clarify how Focal saves edits`
 
 In pull requests, describe the user-visible change, link related issues, and list the checks you ran. Include screenshots for UI changes and before-and-after measurements for performance work.
