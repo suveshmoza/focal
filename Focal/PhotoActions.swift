@@ -4,7 +4,7 @@ import AppKit
 struct PhotoActionTarget: Sendable {
     let url: URL
     let edit: PhotoEdit
-    private let access: [ScopedAccess]
+    let access: [ScopedAccess]
 
     init(url: URL, edit: PhotoEdit, access: [ScopedAccess] = []) {
         self.url = url
@@ -49,6 +49,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     var hasSelection: Bool { hasGroup || activeURL != nil }
+    var canModifyFiles: Bool { !model.fileOperations.isBusy && !preparing && !model.isEditing }
 
     private func group() -> Group? {
         guard hasGroup else { return nil }
@@ -57,7 +58,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return Group(selection: model.selectedPhotos, access: roots)
     }
 
-    enum Command: Int { case open, edit, info, copyImage, share, export, reveal }
+    enum Command: Int { case open, edit, info, copyImage, share, export, reveal, rename }
 
     func contextMenu(for url: URL) -> NSMenu? {
         guard !model.isEditing else { return nil }
@@ -78,6 +79,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
             addSharing(to: menu, target: target)
             menu.addItem(.separator())
+            add(.rename, "Rename…", "pencil", "", to: menu, target: target)
         }
         add(.reveal, "Reveal in Finder", "folder", "r", to: menu, target: pinned)
         return menu
@@ -88,6 +90,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         add(.export, "Export Edited Copy…", "square.and.arrow.down", "e", to: menu, target: target)
     }
 
+    func addFileManagement(to menu: NSMenu) {
+        add(.rename, "Rename…", "pencil", "", to: menu, target: nil)
+    }
+
     private func add(_ command: Command, _ title: String, _ symbol: String, _ key: String,
                      to menu: NSMenu, target: Any?) {
         let item = menu.addItem(withTitle: title, action: #selector(runCommand(_:)), keyEquivalent: key)
@@ -95,7 +101,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         item.tag = command.rawValue
         item.representedObject = target
         switch command {
-        case .open, .share: item.keyEquivalentModifierMask = []
+        case .open, .share, .rename: item.keyEquivalentModifierMask = []
         case .export: item.keyEquivalentModifierMask = [.command, .shift]
         default: item.keyEquivalentModifierMask = .command
         }
@@ -107,6 +113,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let single = item.representedObject is PhotoActionTarget || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
         switch command {
+        case .rename:
+            guard NSApp.keyWindow?.attachedSheet == nil,
+                  !((NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
+            return canModifyFiles && single
         case .share, .reveal, .open: return any && !preparing
         case .export: return single && !model.isExporting
         default: return single
@@ -139,6 +149,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         case .share: share([photo])
         case .export: model.exportCopy(photo)
         case .reveal: revealInFinder([photo])
+        case .rename: model.fileOperations.rename(photo)
         }
     }
 

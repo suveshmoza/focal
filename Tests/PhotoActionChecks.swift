@@ -105,6 +105,7 @@ struct PhotoActionChecks {
             preconditionFailure("Missing file should report an error")
         } catch is CatalogError {}
         try await checkSharing(base)
+        try await checkFileOperations(base)
         print("Photo action checks passed.")
     }
 
@@ -145,15 +146,15 @@ struct PhotoActionChecks {
         let grid = actions.contextMenu(for: selected)!
         grid.update()
         let commands = grid.items.filter { !$0.isSeparatorItem }
-        precondition(commands.count == 7 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
+        precondition(commands.count == 8 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
         precondition(commands.map(\.title) == ["Open", "Edit", "Show Info", "Copy Image", "Share…",
-                                               "Export Edited Copy…", "Reveal in Finder"])
+                                               "Export Edited Copy…", "Rename…", "Reveal in Finder"])
         precondition(grid.items.filter(\.isSeparatorItem).count == 2)
         precondition(commands.allSatisfy {
             guard let photo = $0.representedObject as? PhotoActionTarget else { return false }
             return photo.url == selected && photo.edit.exposure == 0.5
         })
-        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "c", "", "e", "r"])
+        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "c", "", "e", "", "r"])
         precondition(grid.item(withTitle: "Copy Image")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Reveal in Finder")?.keyEquivalentModifierMask == .command)
         precondition(model.photo == nil)
@@ -162,7 +163,7 @@ struct PhotoActionChecks {
         precondition(model.photo == selected && model.isShowingInfo)
         let viewer = actions.contextMenu(for: selected)!
         precondition(viewer.item(withTitle: "Open") == nil)
-        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 6)
+        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 7)
         viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Hide Info"))
         precondition(!model.isShowingInfo && model.photo == selected)
         model.backToLibrary()

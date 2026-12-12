@@ -42,6 +42,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.reveal, "Reveal in Finder", to: file, key: "r")
         model.photoActions.addSharing(to: file)
         file.addItem(.separator())
+        model.photoActions.addFileManagement(to: file)
+        file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = menu("Edit")
@@ -113,7 +115,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
         case .reveal: return model.photoActions.hasSelection
-        case .edit: return model.photoActions.activeURL != nil
+        case .edit: return model.photoActions.activeURL != nil && !model.fileOperations.isBusy
         case .crop: return model.photo != nil && !model.isCropping
         case .undo:
             if let text = editingText {

@@ -19,6 +19,7 @@ enum LibraryView: Int, CaseIterable {
 final class Workspace: ObservableObject {
     let library: PhotoLibrary
     lazy var photoActions = PhotoActions(model: self)
+    lazy var fileOperations = PhotoFileOperations(model: self)
     @Published var folder: UUID?
     @Published var selectedPhotos = PhotoSelection()
     var selection: URL? {
@@ -62,8 +63,9 @@ final class Workspace: ObservableObject {
     private enum Origin { case grid(LibraryQuery), selected, finder }
     private var origin: Origin = .finder
     private var siblings = [URL]()
-    private var fileGrant: ScopedAccess?
+    private var fileGrants = [URL: ScopedAccess]()
     private var folderGrant: ScopedAccess?
+    private var sessionGrants = [URL: ScopedAccess]()
     private var listing: Task<Void, Never>?
     private var prefetch: Task<Void, Never>?
     private var libraryUpdates: AnyCancellable?
@@ -123,7 +125,7 @@ final class Workspace: ObservableObject {
 
     // Actions can outlive the current viewer or even a folder's library membership.
     func accessForAction(at url: URL) -> [ScopedAccess] {
-        [fileGrant, folderGrant, library.accessCovering(url)].compactMap { $0 }
+        [fileGrants[url], folderGrant, sessionGrants[url.deletingLastPathComponent()], library.accessCovering(url)].compactMap { $0 }
     }
 
     func toggleInfo() {
@@ -288,7 +290,7 @@ final class Workspace: ObservableObject {
             grant.url.resolvingSymlinksInPath().standardizedFileURL.path == parent.path ? grant : nil
         }
         clearNavigation()
-        fileGrant = grant
+        fileGrants[target] = grant
         folderGrant = reusableFolder
         origin = .finder
         show(target)
@@ -299,6 +301,11 @@ final class Workspace: ObservableObject {
         } else {
             needsFolderAccess = true
         }
+    }
+
+    nonisolated private static func filenameOrder(_ left: URL, _ right: URL) -> Bool {
+        let result = left.lastPathComponent.localizedStandardCompare(right.lastPathComponent)
+        return result == .orderedSame ? left.path < right.path : result == .orderedAscending
     }
 
     func openFromGrid(_ url: URL) {
@@ -351,10 +358,7 @@ final class Workspace: ObservableObject {
                 try Task.checkCancellation()
                 return SupportedPhotoFiles.contains(url) &&
                     (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-            }.sorted { left, right in
-                let result = left.lastPathComponent.localizedStandardCompare(right.lastPathComponent)
-                return result == .orderedSame ? left.path < right.path : result == .orderedAscending
-            }
+            }.sorted(by: Self.filenameOrder)
         }
         listing = Task { [weak self] in
             do {
@@ -379,7 +383,8 @@ final class Workspace: ObservableObject {
         listing?.cancel()
         prefetch?.cancel()
         siblings.removeAll()
-        fileGrant = nil
+        fileGrants.removeAll()
+        sessionGrants.removeAll()
         folderGrant = nil
         needsFolderAccess = false
         total = 0
@@ -449,8 +454,48 @@ final class Workspace: ObservableObject {
         photo = nil
     }
 
+    func retainSessionGrants(_ grants: [ScopedAccess]) {
+        guard photo != nil, !browsingGrid else { return }
+        for grant in grants {
+            let parent = grant.url.resolvingSymlinksInPath().standardizedFileURL
+            sessionGrants[parent] = grant
+        }
+    }
+
+    func didRenamePhoto(from old: URL, to new: URL, access: ScopedAccess?) {
+        if selectedPhotos.urls.contains(old) {
+            let updated = selectedPhotos.urls.map { $0 == old ? new : $0 }
+            selectedPhotos = PhotoSelection(urls: updated, primary: selection == old ? new : selection,
+                                            anchor: selectedPhotos.anchor == old ? new : selectedPhotos.anchor)
+        }
+        guard let current = photo else { return }
+        let active = current == old ? new : current
+        if let index = siblings.firstIndex(of: old) {
+            siblings[index] = new
+            fileGrants[old] = nil
+            if let access {
+                fileGrants[new] = access
+                retainSessionGrants([access])
+            }
+            switch origin {
+            case .finder: siblings.sort(by: Self.filenameOrder)
+            case .grid, .selected: break
+            }
+            position = siblings.firstIndex(of: active) ?? 0
+        }
+        if current == old {
+            show(new)
+            if case .finder = origin, let access {
+                folderGrant = access
+                listSiblings(of: new)
+            }
+        }
+        reconcileGridPosition()
+        prefetchNeighbors()
+    }
+
     func beginEditing() {
-        guard let photo, !isEditing else { return }
+        guard let photo, !isEditing, !fileOperations.isBusy else { return }
         initialEdit = edit
         resetHistory()
         isEditing = true
