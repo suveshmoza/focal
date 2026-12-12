@@ -55,18 +55,13 @@ struct PhotoEditor: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollView {
-            Group {
-                if let draft = model.crop {
-                    CropControls(model: model, draft: draft)
-                } else {
-                    adjustments
-                }
+        VStack(spacing: 0) {
+            if #available(macOS 26, *) {
+                controls.scrollEdgeEffectHidden(true, for: .vertical)
+            } else {
+                controls
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(18)
-        }
-        .scrollControls {
+            Divider()
             HStack {
                 if model.isCropping {
                     Button("Discard Crop") { model.finishCrop(apply: false) }
@@ -87,6 +82,21 @@ struct PhotoEditor: View {
             .frame(height: 42)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: model.isCropping)
+    }
+
+    private var controls: some View {
+        ScrollView {
+            Group {
+                if let draft = model.crop {
+                    CropControls(model: model, draft: draft)
+                } else {
+                    adjustments
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+        }
+        .clipped()
     }
 
     private var adjustments: some View {
