@@ -33,6 +33,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Zoom and pan | Pinch or use the zoom slider. Drag to pan while zoomed in. | <kbd>⌘+</kbd> <kbd>⌘−</kbd> |
 | Photo details | Click **Info** to see dimensions, file details, and camera settings. | <kbd>⌘I</kbd> |
 | Light and color | Click **Edit** to adjust exposure, contrast, and color. **Done** saves edits separately from the original. | <kbd>⌘E</kbd> |
+| Quick Rotate | Select one photo in the grid or viewer. Choose **Edit → Rotate Left** or **Rotate Right**. Use **Undo** to turn it back. | <kbd>⌘L</kbd> left · <kbd>⇧⌘L</kbd> right |
 | Crop and rotate | Choose **Edit → Crop** to reframe, rotate, or flip the photo. | <kbd>⌘K</kbd> |
 | Copy Image | Select a photo and choose **Edit → Copy Image** to copy it at full resolution with saved edits. | <kbd>⌘C</kbd> |
 | Share | Choose **File → Share…** or use the viewer’s **Share** menu. Each photo is shared as its original file or a copy with your saved edits. | — |

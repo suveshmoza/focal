@@ -21,11 +21,14 @@ struct PhotoFileSnapshot: Sendable {
     }
 
     func validate(at location: URL) throws {
-        let current = try Self(location)
-        guard device == current.device, inode == current.inode,
-              created.tv_sec == current.created.tv_sec, created.tv_nsec == current.created.tv_nsec else {
+        guard try matches(Self(location)) else {
             throw CatalogError(message: "The file at this location has changed.")
         }
+    }
+
+    func matches(_ current: Self) -> Bool {
+        device == current.device && inode == current.inode &&
+            created.tv_sec == current.created.tv_sec && created.tv_nsec == current.created.tv_nsec
     }
 
     func destination(named name: String) throws -> URL {
@@ -81,13 +84,62 @@ struct PhotoTrashBatch: Sendable {
 
 @MainActor
 final class PhotoFileOperations {
+    private struct Rotation {
+        let file: PhotoFileSnapshot
+        var target: PhotoActionTarget
+        let direction: PhotoEdit.QuarterTurn
+    }
+
+    private enum UndoStep {
+        case rotation(Rotation)
+        case trash(PhotoTrashBatch)
+    }
+
     private unowned let model: Workspace
-    private var undoStack = [PhotoTrashBatch]()
+    private var undoStack = [UndoStep]()
     private(set) var isBusy = false
     var canUndo: Bool { !isBusy && !model.isEditing && !undoStack.isEmpty }
+    var undoTitle: String {
+        guard canUndo, let step = undoStack.last else { return "Undo" }
+        switch step {
+        case .trash: return "Undo Move to Trash"
+        case .rotation(let rotation): return rotation.direction == .left ? "Undo Rotate Left" : "Undo Rotate Right"
+        }
+    }
 
     init(model: Workspace) {
         self.model = model
+    }
+
+    func rotate(_ target: PhotoActionTarget, _ direction: PhotoEdit.QuarterTurn) {
+        guard !model.isEditing, !isBusy else { return }
+        do {
+            let file = try PhotoFileSnapshot(target.url)
+            guard try model.library.loadEdit(for: target.url) == target.edit else {
+                throw CatalogError(message: "The adjustments have changed. Reopen the photo and try again.")
+            }
+            try model.saveRotation(target.edit.rotated(direction), for: target.url)
+            undoStack.append(.rotation(Rotation(file: file, target: target, direction: direction)))
+        } catch { model.message("Couldn’t Rotate Photo", error.localizedDescription) }
+    }
+
+    func retargetRotations(from old: URL, to new: URL, access: ScopedAccess?) {
+        guard !undoStack.isEmpty, let renamed = try? PhotoFileSnapshot(new) else { return }
+        for index in undoStack.indices {
+            guard case .rotation(var rotation) = undoStack[index], rotation.target.url == old,
+                  rotation.file.matches(renamed) else { continue }
+            rotation.target = PhotoActionTarget(url: new, edit: rotation.target.edit,
+                                                access: access.map { [$0] } ?? rotation.target.access)
+            undoStack[index] = .rotation(rotation)
+        }
+    }
+
+    func discardRotations(for url: URL) {
+        guard !undoStack.isEmpty, let current = try? PhotoFileSnapshot(url) else { return }
+        undoStack.removeAll {
+            guard case .rotation(let rotation) = $0 else { return false }
+            return rotation.target.url == url && rotation.file.matches(current)
+        }
     }
 
     func rename(_ target: PhotoActionTarget) {
@@ -150,13 +202,7 @@ final class PhotoFileOperations {
                     guard !model.isEditing else { return }
                     let (batch, errors) = await Self.recycle(files, grants: grants)
                     failures.append(contentsOf: errors)
-                    if !batch.items.isEmpty {
-                        let moves = await Task.detached { batch.moves }.value
-                        model.retainSessionGrants(batch.grants)
-                        undoStack.append(batch)
-                        await record(moves, trashing: true)
-                        model.didTrashPhotos(Set(moves.keys))
-                    }
+                    await didRecycle(batch)
                 } catch is CancellationError {
                     return
                 } catch {
@@ -167,8 +213,43 @@ final class PhotoFileOperations {
         }
     }
 
+    func didRecycle(_ batch: PhotoTrashBatch) async {
+        guard !batch.items.isEmpty else { return }
+        let moves = await Task.detached { batch.moves }.value
+        model.retainSessionGrants(batch.grants)
+        undoStack.append(.trash(batch))
+        await record(moves, trashing: true)
+        model.didTrashPhotos(Set(moves.keys))
+    }
+
     func undo() {
-        guard canUndo, let batch = undoStack.popLast() else { return }
+        do { try undoLastStep() }
+        catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t Undo Rotation"
+            alert.informativeText = error.localizedDescription + "\n\nKeep this step to try again later, or skip it to undo earlier actions."
+            alert.addButton(withTitle: "Keep")
+            alert.addButton(withTitle: "Skip Rotation")
+            if alert.runModal() == .alertSecondButtonReturn { undoStack.removeLast() }
+        }
+    }
+
+    func undoLastStep() throws {
+        guard canUndo, let step = undoStack.last else { return }
+        switch step {
+        case .rotation(let rotation):
+            let target = rotation.target
+            try rotation.file.validate(at: target.url)
+            guard try model.library.loadEdit(for: target.url) == target.edit.rotated(rotation.direction) else {
+                throw CatalogError(message: "The photo’s adjustments have changed since the rotation.")
+            }
+            try model.saveRotation(target.edit, for: target.url)
+        case .trash(let batch): restore(batch)
+        }
+        undoStack.removeLast()
+    }
+
+    private func restore(_ batch: PhotoTrashBatch) {
         isBusy = true
         Task { [model] in
             defer {

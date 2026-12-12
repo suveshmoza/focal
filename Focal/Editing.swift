@@ -1,5 +1,27 @@
 import Foundation
 
+extension PhotoEdit {
+    enum QuarterTurn: Int { case left = -1, right = 1 }
+
+    /// Rotate the exact cropped pixels. Only combine adjacent turns, since
+    /// moving a turn across a crop can change which edges round up.
+    func rotated(_ direction: QuarterTurn) -> PhotoEdit {
+        var result = self
+        var turns = direction.rawValue
+        while let step = result.geometry.last, step == .rotateRight || step == .rotateLeft {
+            turns += step == .rotateRight ? 1 : -1
+            result.geometry.removeLast()
+        }
+        switch turns % 4 {
+        case 1, -3: result.geometry.append(.rotateRight)
+        case -1, 3: result.geometry.append(.rotateLeft)
+        case 2, -2: result.geometry += [.rotateRight, .rotateRight]
+        default: break
+        }
+        return result
+    }
+}
+
 /// Group updates by the lifetime of a drag, including pauses in the gesture.
 struct EditHistory<Value: Equatable> {
     private var previous: [Value] = []
@@ -69,19 +91,29 @@ struct CropDraft: Equatable {
 
     static let full = CGRect(x: 0, y: 0, width: 1, height: 1)
     private(set) var base: PhotoEdit
-    var rect = full
+    private var reopenedEdit: PhotoEdit?
+    var rect = full {
+        didSet { if rect != oldValue { reopenedEdit = nil } }
+    }
     private(set) var aspect = Aspect.free
     private(set) var portrait = false
 
     init(_ edit: PhotoEdit) {
         base = edit
-        if case let .crop(x, y, w, h) = base.geometry.last {
-            base.geometry.removeLast()
-            rect = CGRect(x: x, y: y, width: w, height: h)
-        }
+        guard let index = edit.geometry.lastIndex(where: { step in
+            if case .crop = step { return true }
+            return false
+        }), case let .crop(x, y, w, h) = edit.geometry[index] else { return }
+        base.geometry.removeSubrange(index...)
+        rect = CGRect(x: x, y: y, width: w, height: h)
+        // Reopen the frame in the current orientation, keeping the original
+        // pixel bounds if the user applies it without changing anything.
+        for step in edit.geometry.dropFirst(index + 1) { transform(step) }
+        reopenedEdit = edit
     }
 
     var result: PhotoEdit {
+        if let reopenedEdit { return reopenedEdit }
         var output = base
         output.crop(to: rect)
         return output
@@ -109,6 +141,7 @@ struct CropDraft: Equatable {
 
     mutating func transform(_ step: PhotoEdit.Geometry) {
         let r = rect
+        let prior = reopenedEdit
         switch step {
         case .rotateLeft:
             rect = CGRect(x: r.minY, y: 1 - r.maxX, width: r.height, height: r.width)
@@ -121,6 +154,12 @@ struct CropDraft: Equatable {
         case .crop: return
         }
         base.geometry.append(step)
+        // Turning or flipping a saved frame does not trim any more pixels.
+        // Preserve its exact geometry until the user moves an edge.
+        if var prior {
+            prior.geometry.append(step)
+            reopenedEdit = prior
+        }
     }
 
     mutating func resetFrame() {

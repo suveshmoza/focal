@@ -62,6 +62,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         edit.addItem(.separator())
         add(.edit, "Edit Photo", to: edit, key: "e")
         add(.crop, "Crop", to: edit, key: "k")
+        model.photoActions.addRotation(to: edit)
         add(.revert, "Revert to Original", to: edit)
 
         let view = menu("View")
@@ -124,7 +125,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 item.title = "Undo"
                 return text.undoManager?.canUndo == true
             }
-            item.title = model.isEditing || !model.fileOperations.canUndo ? "Undo" : "Undo Move to Trash"
+            item.title = model.fileOperations.undoTitle
             return model.canUndo
         case .redo:
             if let text = editingText { return text.undoManager?.canRedo == true }

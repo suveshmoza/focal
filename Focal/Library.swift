@@ -131,12 +131,15 @@ final class PhotoLibrary: ObservableObject {
     }
 
     func savedEdit(for url: URL) -> PhotoEdit {
-        record(PhotoEdit()) {
-            let target = canonical(url)
-            let q = try database().query("SELECT recipe,identity FROM edits WHERE path=?", [.text(target.path)])
-            guard try q.step(), q.isNull(1) || CatalogFile(target)?.identity == q.string(1) else { return PhotoEdit() }
-            return try JSONDecoder().decode(PhotoEdit.self, from: q.data(0))
-        }
+        record(PhotoEdit()) { try loadEdit(for: url) }
+    }
+
+    // A quick edit must not replace a recipe that couldn't be read.
+    func loadEdit(for url: URL) throws -> PhotoEdit {
+        let target = canonical(url)
+        let q = try database().query("SELECT recipe,identity FROM edits WHERE path=?", [.text(target.path)])
+        guard try q.step(), q.isNull(1) || CatalogFile(target)?.identity == q.string(1) else { return PhotoEdit() }
+        return try JSONDecoder().decode(PhotoEdit.self, from: q.data(0))
     }
 
     // Unedited photos are absent from this sparse result. Read only matching

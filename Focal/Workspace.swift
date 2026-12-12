@@ -495,6 +495,7 @@ final class Workspace: ObservableObject {
     }
 
     func didRenamePhoto(from old: URL, to new: URL, access: ScopedAccess?) {
+        fileOperations.retargetRotations(from: old, to: new, access: access)
         if selectedPhotos.urls.contains(old) {
             let updated = selectedPhotos.urls.map { $0 == old ? new : $0 }
             selectedPhotos = PhotoSelection(urls: updated, primary: selection == old ? new : selection,
@@ -568,6 +569,14 @@ final class Workspace: ObservableObject {
             total = siblings.count
         }
         prefetchNeighbors()
+    }
+
+    func saveRotation(_ next: PhotoEdit, for url: URL) throws {
+        try library.saveEdit(next, for: url)
+        guard photo == url else { return }
+        edit = next
+        initialEdit = next
+        zoom = .fit
     }
 
     func beginEditing() {
@@ -668,6 +677,7 @@ final class Workspace: ObservableObject {
         finishCrop(apply: true)
         do {
             try library.saveEdit(edit, for: photo)
+            if edit != initialEdit { fileOperations.discardRotations(for: photo) }
             initialEdit = edit
             isEditing = false
             resetHistory()
@@ -692,6 +702,7 @@ final class Workspace: ObservableObject {
         } else {
             do {
                 try library.saveEdit(PhotoEdit(), for: photo)
+                fileOperations.discardRotations(for: photo)
                 edit = PhotoEdit()
                 initialEdit = edit
             } catch { message("Couldn’t Revert Photo", error.localizedDescription) }

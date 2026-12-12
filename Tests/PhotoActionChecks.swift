@@ -37,6 +37,10 @@ struct PhotoActionChecks {
         let library = PhotoLibrary(databaseURL: base.appendingPathComponent("db.sqlite"), watchChanges: false)
         let model = Workspace(library: library)
         let actions = model.photoActions
+        let rotateMenu = NSMenu(title: "Edit")
+        actions.addRotation(to: rotateMenu)
+        rotateMenu.update()
+        precondition(rotateMenu.items.count == 2 && rotateMenu.items.allSatisfy { !$0.isEnabled })
         let sharingMenu = NSMenu(title: "Share")
         actions.addSharing(to: sharingMenu)
         sharingMenu.update()
@@ -61,6 +65,8 @@ struct PhotoActionChecks {
         try png.write(to: second)
         let group = PhotoSelection(urls: [selected, second], primary: second)
         model.selectedPhotos = group
+        rotateMenu.update()
+        precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil && actions.hasSelection)
         let menu = actions.contextMenu(for: second)!
         menu.update()
@@ -84,13 +90,19 @@ struct PhotoActionChecks {
         precondition(model.selectedPhotos == group)
         model.selection = selected
         model.changeLibraryView(.months)
+        rotateMenu.update()
+        precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.contextMenu(for: selected) == nil)
         precondition(actions.snapshot() == nil, "Hidden grid selection must not receive actions")
         model.openExternal(external)
+        rotateMenu.update()
+        precondition(rotateMenu.items.allSatisfy(\.isEnabled))
         checkShareAnchor(actions)
         let finder = actions.snapshot()!
         precondition(finder.url == external.resolvingSymlinksInPath() && model.needsFolderAccess)
         model.beginEditing()
+        rotateMenu.update()
+        precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil)
         sharingMenu.update()
         precondition(sharingMenu.items.allSatisfy { !$0.isEnabled }, "Editing must disable file actions")
@@ -107,6 +119,7 @@ struct PhotoActionChecks {
         } catch is CatalogError {}
         try await checkSharing(base)
         try await checkFileOperations(base)
+        try await checkRotation(base)
         print("Photo action checks passed.")
     }
 
@@ -147,24 +160,33 @@ struct PhotoActionChecks {
         let grid = actions.contextMenu(for: selected)!
         grid.update()
         let commands = grid.items.filter { !$0.isSeparatorItem }
-        precondition(commands.count == 9 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
-        precondition(commands.map(\.title) == ["Open", "Edit", "Show Info", "Copy Image", "Share…",
+        precondition(commands.count == 11 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
+        precondition(commands.map(\.title) == ["Open", "Edit", "Show Info", "Rotate Left", "Rotate Right", "Copy Image", "Share…",
                                                "Export Edited Copy…", "Rename…", "Reveal in Finder", "Move to Trash"])
-        precondition(grid.items.filter(\.isSeparatorItem).count == 3)
+        precondition(grid.items.filter(\.isSeparatorItem).count == 4)
         precondition(commands.allSatisfy {
             guard let photo = $0.representedObject as? PhotoActionTarget else { return false }
             return photo.url == selected && photo.edit.exposure == 0.5
         })
-        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "c", "", "e", "", "r", "\u{8}"])
+        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "l", "l", "c", "", "e", "", "r", "\u{8}"])
+        precondition(grid.item(withTitle: "Rotate Left")?.keyEquivalentModifierMask == .command)
+        precondition(grid.item(withTitle: "Rotate Right")?.keyEquivalentModifierMask == [.command, .shift])
         precondition(grid.item(withTitle: "Copy Image")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Reveal in Finder")?.keyEquivalentModifierMask == .command)
         precondition(model.photo == nil)
         model.selection = nil
+        grid.performActionForItem(at: grid.indexOfItem(withTitle: "Rotate Left"))
+        precondition(model.photo == nil && model.library.savedEdit(for: selected).geometry == [.rotateLeft])
+        model.undo()
         grid.performActionForItem(at: grid.indexOfItem(withTitle: "Show Info"))
         precondition(model.photo == selected && model.isShowingInfo)
         let viewer = actions.contextMenu(for: selected)!
         precondition(viewer.item(withTitle: "Open") == nil)
-        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 8)
+        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 10)
+        viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Rotate Right"))
+        precondition(model.edit.geometry == [.rotateRight] && model.isShowingInfo)
+        model.undo()
+        precondition(model.edit == PhotoEdit(exposure: 0.5) && !model.canUndo)
         viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Hide Info"))
         precondition(!model.isShowingInfo && model.photo == selected)
         model.backToLibrary()
@@ -172,6 +194,64 @@ struct PhotoActionChecks {
         precondition(model.photo == selected && model.isEditing && actions.contextMenu(for: selected) == nil)
         model.cancelEditing()
         model.backToLibrary()
+    }
+
+    static func checkRotation(_ base: URL) async throws {
+        let url = base.appendingPathComponent("Odd dimensions.png").resolvingSymlinksInPath()
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 13, pixelsHigh: 9, bitsPerSample: 8,
+                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                      bytesPerRow: 0, bitsPerPixel: 0)!
+        let original = bitmap.representation(using: .png, properties: [:])!
+        try original.write(to: url)
+        let db = base.appendingPathComponent("rotation.sqlite")
+        let library = PhotoLibrary(databaseURL: db, watchChanges: false)
+        let model = Workspace(library: library)
+        var saved = PhotoEdit(geometry: [.flipHorizontal], exposure: 0.5, saturation: 0.7)
+        saved.crop(to: CGRect(x: 0.5, y: 0, width: 0.5, height: 1))
+        try library.saveEdit(saved, for: url)
+        model.openExternal(url)
+        let revision = library.revision
+        let pipeline = ImagePipeline()
+        let stamp = Date()
+        let before = try await pipeline.thumbnail(url: url, modified: stamp, edit: saved, pixels: 100)
+        precondition(before.width == 6 && before.height == 9)
+        model.photoActions.perform(.rotateLeft)
+        var expected = saved
+        expected.geometry.append(.rotateLeft)
+        precondition(model.edit == expected && library.revision > revision && !model.isEditing)
+        let after = try await pipeline.thumbnail(url: url, modified: stamp, edit: model.edit, pixels: 100)
+        precondition(after.width == 9 && after.height == 6, "Retain the rounded crop edges after rotation")
+        let reopened = PhotoLibrary(databaseURL: db, watchChanges: false)
+        precondition(reopened.savedEdit(for: url) == expected)
+        model.beginEditing()
+        model.beginCrop()
+        precondition(model.crop?.rect == CGRect(x: 0, y: 0, width: 1, height: 0.5))
+        precondition(model.pendingEdit == expected && !model.canUndo)
+        var flipped = model.crop!
+        flipped.transform(.flipHorizontal)
+        let size = CGSize(width: 13, height: 9)
+        precondition(flipped.result.outputSize(for: size) == CGSize(width: 9, height: 6))
+        let reopenedCrop = CropDraft(flipped.result)
+        precondition(reopenedCrop.rect == flipped.rect && reopenedCrop.result == flipped.result)
+        precondition(reopenedCrop.base.outputSize(for: size) == CGSize(width: 9, height: 13))
+        model.moveCrop(to: CropDraft.full)
+        precondition(model.pendingEdit.geometry == [.flipHorizontal, .rotateLeft])
+        model.cancelEditing()
+        precondition(model.edit == expected && model.canUndo)
+        for _ in 0..<3 { model.photoActions.perform(.rotateLeft) }
+        precondition(model.edit == saved, "A full turn must restore the original recipe")
+        for _ in 0..<4 { model.undo() }
+        precondition(!model.canUndo && model.edit == saved)
+        model.photoActions.perform(.rotateRight)
+        model.beginEditing()
+        var adjusted = model.edit
+        adjusted.contrast = 1.2
+        model.updateEdit(adjusted)
+        precondition(model.commit() && !model.canUndo, "Undo must not roll back newer saved edits")
+        model.photoActions.perform(.rotateLeft)
+        model.revert()
+        precondition(!model.canUndo && model.edit == PhotoEdit())
+        precondition((try? Data(contentsOf: url)) == original)
     }
 
     static func checkClipboard(_ actions: PhotoActions, grid: PhotoActionTarget, missing: PhotoActionTarget) async throws {

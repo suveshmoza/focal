@@ -58,7 +58,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return Group(selection: model.selectedPhotos, access: roots)
     }
 
-    enum Command: Int { case open, edit, info, copyImage, share, export, reveal, rename, trash }
+    enum Command: Int { case open, edit, info, rotateLeft, rotateRight, copyImage, share, export, reveal, rename, trash }
 
     func contextMenu(for url: URL) -> NSMenu? {
         guard !model.isEditing else { return nil }
@@ -76,6 +76,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
             add(.info, model.isShowingInfo ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
             menu.addItem(.separator())
+            addRotation(to: menu, target: target)
+            menu.addItem(.separator())
             add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
             addSharing(to: menu, target: target)
             menu.addItem(.separator())
@@ -85,6 +87,11 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         menu.addItem(.separator())
         add(.trash, "Move to Trash", "trash", "\u{8}", to: menu, target: pinned)
         return menu
+    }
+
+    func addRotation(to menu: NSMenu, target: PhotoActionTarget? = nil) {
+        add(.rotateLeft, "Rotate Left", "rotate.left", "l", to: menu, target: target)
+        add(.rotateRight, "Rotate Right", "rotate.right", "l", to: menu, target: target)
     }
 
     func addSharing(to menu: NSMenu, target: PhotoActionTarget? = nil) {
@@ -105,7 +112,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         item.representedObject = target
         switch command {
         case .open, .share, .rename: item.keyEquivalentModifierMask = []
-        case .export: item.keyEquivalentModifierMask = [.command, .shift]
+        case .export, .rotateRight: item.keyEquivalentModifierMask = [.command, .shift]
         default: item.keyEquivalentModifierMask = .command
         }
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -116,7 +123,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let single = item.representedObject is PhotoActionTarget || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
         switch command {
-        case .trash, .rename:
+        case .trash, .rename, .rotateLeft, .rotateRight:
             guard NSApp.keyWindow?.attachedSheet == nil,
                   !((NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
             return canModifyFiles && (command == .trash ? any : single)
@@ -148,6 +155,9 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             guard model.photo == photo.url else { return }
             if command == .edit { model.beginEditing() }
             if command == .info { model.toggleInfo() }
+        case .rotateLeft, .rotateRight:
+            guard canModifyFiles else { return }
+            model.fileOperations.rotate(photo, command == .rotateLeft ? .left : .right)
         case .copyImage: copyImage(photo)
         case .share: share([photo])
         case .export: model.exportCopy(photo)
