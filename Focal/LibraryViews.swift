@@ -145,7 +145,15 @@ struct FocalContent: View {
                     }
                 } else {
                     VStack(spacing: 10) {
-                        if library.isIndexing {
+                        if !model.searchText.isEmpty {
+                            ContentUnavailableView {
+                                Label("No Results", systemImage: "magnifyingglass")
+                            } description: {
+                                Text("No filenames match “\(model.searchText)”.")
+                            } actions: {
+                                Button("Clear Search") { model.search("") }
+                            }
+                        } else if library.isIndexing {
                             ProgressView().controlSize(.small)
                             Text("Finding photos…").foregroundStyle(.secondary)
                         } else {

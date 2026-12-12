@@ -52,7 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
     private let model: Workspace
-    lazy var libraryControls = LibraryControls(model: model)
+    lazy var libraryControls = LibraryControls(model: model) { [weak self] in
+        guard let self, self.model.photo == nil, self.model.libraryView == .allPhotos,
+              let grid = self.window?.contentView?.descendant(NSCollectionView.self) else { return }
+        self.window?.makeFirstResponder(grid)
+    }
     private let split = NSSplitViewController()
     private let sidebar: NSSplitViewItem
     private let timelineLayout = TimelineLayout()
@@ -138,9 +142,14 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 return nil
             }
             guard self.menuTrackingDepth == 0, !self.model.photoActions.isSharing,
-                  self.window?.attachedSheet == nil, NSApp.modalWindow == nil, self.model.photo != nil,
-                  !(self.window?.firstResponder is NSTextView),
+                  self.window?.attachedSheet == nil, NSApp.modalWindow == nil,
                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
+            if self.model.photo == nil, event.keyCode == 53, !self.model.searchInput.isEmpty,
+               !(self.window?.firstResponder is NSTextView) {
+                self.model.search("")
+                return nil
+            }
+            guard self.model.photo != nil, !(self.window?.firstResponder is NSTextView) else { return event }
             if self.model.isEditing, event.charactersIgnoringModifiers == "m", self.model.canCompare {
                 if !event.isARepeat, !self.model.showingOriginal {
                     self.comparingByKey = true
@@ -261,7 +270,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             switch current {
             case "library":
                 // Keep the toggle against the sidebar divider as it moves.
-                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize", "gap", "sort"]
+                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize", "gap", "sort", "search"]
             case "viewer":
                 ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "edit", "share", "info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
@@ -281,6 +290,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             if current == "viewer" { ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width) }
             if current != "library" { window.makeFirstResponder(nil) }
         }
+        if current == "library" { libraryControls.refresh() }
         for item in toolbar.items {
             item.isEnabled = enabled(item.itemIdentifier.rawValue)
             if let title = item as? PhotoTitleItem {
@@ -317,7 +327,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","sort","editMode","back","zoom","photoTitle","previous","next","edit","share","info","cancel","done","undo","redo"]
+        ["sidebar","libraryView","thumbnailSize","sort","search","editMode","back","zoom","photoTitle","previous","next","edit","share","info","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .space, .sidebarTrackingSeparator]
     }
 
@@ -327,6 +337,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             return ViewerToolbar.shareItem(actions: model.photoActions)
         }
         if id.rawValue == "sort" { return libraryControls.sortItem(id) }
+        if id.rawValue == "search" { return libraryControls.searchItem(id) }
         if id.rawValue == "thumbnailSize" {
             return ThumbnailSizeItem(model: model, window: window)
         }

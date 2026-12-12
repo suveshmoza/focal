@@ -2,10 +2,14 @@ import AppKit
 
 /// Both the toolbar and the View menu reflect the same ordering.
 @MainActor
-final class LibraryControls: NSObject, NSMenuDelegate, NSMenuItemValidation {
+final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NSMenuItemValidation {
     private unowned let model: Workspace
-    init(model: Workspace) {
+    private weak var searchItem: NSSearchToolbarItem?
+    private let focusGrid: () -> Void
+
+    init(model: Workspace, focusGrid: @escaping () -> Void = {}) {
         self.model = model
+        self.focusGrid = focusGrid
     }
 
     var available: Bool { model.photo == nil && !model.library.folders.isEmpty }
@@ -68,5 +72,60 @@ final class LibraryControls: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     @objc private func changeDirection(_ sender: NSMenuItem) {
         model.setSort(model.sort, ascending: sender.tag == 0)
+    }
+
+    func searchItem(_ id: NSToolbarItem.Identifier) -> NSSearchToolbarItem {
+        let item = NSSearchToolbarItem(itemIdentifier: id)
+        item.label = "Search"
+        item.toolTip = "Search Photos (⌘F)"
+        item.preferredWidthForSearchField = 190
+        item.visibilityPriority = .user
+        item.autovalidates = false
+        let field = NSSearchField()
+        field.placeholderString = "Search filenames"
+        field.setAccessibilityLabel("Search photos by filename")
+        field.stringValue = model.searchInput
+        field.delegate = self
+        field.sendsSearchStringImmediately = true
+        item.searchField = field
+        let maximum = field.widthAnchor.constraint(lessThanOrEqualToConstant: 190)
+        maximum.priority = .init(999)
+        maximum.isActive = true
+        searchItem = item
+        return item
+    }
+
+    func beginSearch() {
+        guard available else { return }
+        model.changeLibraryView(.allPhotos)
+        searchItem?.beginSearchInteraction()
+    }
+
+    func refresh() {
+        guard let field = searchItem?.searchField, field.stringValue != model.searchInput else { return }
+        field.stringValue = model.searchInput
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard let field = notification.object as? NSSearchField else { return }
+        model.search(field.stringValue)
+    }
+
+    func searchFieldDidEndSearching(_ sender: NSSearchField) {
+        if sender.stringValue.isEmpty { model.search("") }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.cancelOperation(_:)):
+            model.search("")
+            refresh()
+        case #selector(NSResponder.insertNewline(_:)):
+            model.search(control.stringValue, immediately: true)
+        default: return false
+        }
+        searchItem?.endSearchInteraction()
+        DispatchQueue.main.async { [weak self] in self?.focusGrid() }
+        return true
     }
 }

@@ -103,7 +103,7 @@ final class PhotoTransition {
     }
 }
 
-private extension NSView {
+extension NSView {
     func descendant<T: NSView>(_ type: T.Type) -> T? {
         if let match = self as? T { return match }
         for view in subviews {

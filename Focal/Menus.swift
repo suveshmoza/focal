@@ -7,7 +7,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     private enum Action: Int {
         case open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
-        case zoomIn, zoomOut, info, reveal
+        case zoomIn, zoomOut, info, reveal, find
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -54,6 +54,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
+        add(.find, "Find…", to: edit, key: "f")
+        edit.addItem(.separator())
         add(.edit, "Edit Photo", to: edit, key: "e")
         add(.crop, "Crop", to: edit, key: "k")
         add(.revert, "Revert to Original", to: edit)
@@ -98,16 +100,29 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         item.keyEquivalentModifierMask = modifiers
     }
 
+    private var editingText: NSTextView? {
+        guard let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.isEditable else { return nil }
+        return text
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = Action(rawValue: item.tag) else { return true }
         switch action {
         case .open, .add: return true
+        case .find: return window.libraryControls.available
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
         case .reveal, .edit: return model.photoActions.activeURL != nil
         case .crop: return model.photo != nil && !model.isCropping
-        case .undo: return model.canUndo
-        case .redo: return model.canRedo
+        case .undo:
+            if let text = editingText {
+                item.title = "Undo"
+                return text.undoManager?.canUndo == true
+            }
+            return model.canUndo
+        case .redo:
+            if let text = editingText { return text.undoManager?.canRedo == true }
+            return model.canRedo
         case .revert: return model.photo != nil && model.pendingEdit != PhotoEdit()
         case .previous: return model.canPrevious
         case .next: return model.canNext
@@ -126,6 +141,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func performCommand(_ item: NSMenuItem) {
         guard let action = Action(rawValue: item.tag) else { return }
         switch action {
+        case .find: window.libraryControls.beginSearch()
         case .open: window.present(); model.choosePhoto()
         case .add: window.present(); model.chooseFolders()
         case .remove: if let id = model.folder { model.removeFolder(id) }
@@ -133,8 +149,12 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .reveal: model.photoActions.perform(.reveal)
         case .edit: model.photoActions.perform(.edit)
         case .crop: model.beginEditing(); model.beginCrop()
-        case .undo: model.undo()
-        case .redo: model.redo()
+        case .undo:
+            if let text = editingText { text.undoManager?.undo() }
+            else { model.undo() }
+        case .redo:
+            if let text = editingText { text.undoManager?.redo() }
+            else { model.redo() }
         case .revert: model.revert()
         case .previous: model.step(-1)
         case .next: model.step(1)

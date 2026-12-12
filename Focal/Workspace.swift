@@ -23,9 +23,12 @@ final class Workspace: ObservableObject {
     @Published var selection: URL?
     @Published private(set) var sort: LibrarySort
     @Published private(set) var ascending: Bool
+    @Published private(set) var searchInput = ""
+    @Published private(set) var searchText = ""
+    private var pendingSearch: Task<Void, Never>?
     private let preferences: UserDefaults
     var query: LibraryQuery {
-        LibraryQuery(folder: folder, sort: sort, ascending: ascending)
+        LibraryQuery(folder: folder, search: searchText, sort: sort, ascending: ascending)
     }
     @Published private(set) var libraryView: LibraryView = .allPhotos
     private(set) var yearToReveal: Date?
@@ -145,6 +148,33 @@ final class Workspace: ObservableObject {
         preferences.set(increasing, forKey: "librarySortAscending")
     }
 
+    // Keep the field responsive during a scan and discard superseded queries.
+    func search(_ value: String, immediately: Bool = false) {
+        pendingSearch?.cancel()
+        searchInput = value
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty { changeLibraryView(.allPhotos) }
+        if text.isEmpty || immediately {
+            applySearch(text)
+        } else {
+            pendingSearch = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(140))
+                guard !Task.isCancelled, let self, self.photo == nil else { return }
+                var requested = self.query
+                requested.search = text
+                await self.library.prepare(requested)
+                guard !Task.isCancelled, self.photo == nil else { return }
+                self.applySearch(text)
+            }
+        }
+    }
+
+    private func applySearch(_ text: String) {
+        guard searchText != text else { return }
+        selection = nil
+        searchText = text
+    }
+
     func chooseLibraryFolder(_ id: UUID?) {
         yearToReveal = nil
         selection = nil
@@ -152,6 +182,7 @@ final class Workspace: ObservableObject {
     }
 
     func changeLibraryView(_ view: LibraryView) {
+        if view != .allPhotos { search("") }
         guard view != libraryView else { return }
         yearToReveal = nil
         libraryView = view
@@ -198,7 +229,7 @@ final class Workspace: ObservableObject {
     func removeFolder(_ id: UUID) {
         if folder == id { chooseLibraryFolder(nil) }
         library.removeFolder(id)
-        if library.folders.isEmpty { changeLibraryView(.allPhotos) }
+        if library.folders.isEmpty { search(""); changeLibraryView(.allPhotos) }
     }
 
     func choosePhoto() {
@@ -328,6 +359,8 @@ final class Workspace: ObservableObject {
     }
 
     private func clearNavigation() {
+        pendingSearch?.cancel()
+        if searchInput != searchText { searchInput = searchText }
         listing?.cancel()
         prefetch?.cancel()
         siblings.removeAll()
