@@ -12,26 +12,34 @@
 
 Open `dist/Focal.app`. On the welcome screen, click **Choose Folders…** or drag one or more folders into the window. Focal remembers these folders and includes their subfolders. Your originals stay in place.
 
-To view a single photo without adding its folder to the library, drag the photo into the window, click **Open a Photo…**, or use **Open With → Focal** in Finder.
+To view photos without adding their folders to the library, drag them into the window, click **Open Photos…**, or use **Open With → Focal** in Finder.
 
 ## Using Focal
 
-Right-click or Control-click a thumbnail or an open photo for quick actions. While editing, choose **Done** or **Cancel** to return to these actions.
+Right-click a photo for quick actions. While editing, choose **Done** or **Cancel** to return to these actions.
 
 | Feature | How to use it | Shortcut |
 | --- | --- | --- |
 | Photo library | Click **Add Folder…** in the sidebar to include photos from a folder and its subfolders. | <kbd>⇧⌘O</kbd> |
-| Browse by date | Switch between **Years**, **Months**, and **All Photos** in the toolbar. | — |
-| Browse photos | Double-click a thumbnail, then use the arrows to follow the grid order. | <kbd>←</kbd> <kbd>→</kbd> |
-| Browse from Finder | If prompted, choose **Browse This Folder…** → **Browse Folder**. The arrows now work without adding the folder to your library. | <kbd>←</kbd> <kbd>→</kbd> |
+| Browse by date | Choose **Years** or **Months** to jump to a date. Focal uses the capture date when available and the modification date otherwise. | — |
+| Sort photos | In **All Photos**, choose **View → Sort By** to order by date taken, date modified, filename, or file size. Focal remembers the order. | — |
+| Search filenames | Search within the selected folder and its subfolders. Select **All Photos** in the sidebar to search the entire library. | <kbd>⌘F</kbd> |
+| Select photos | Command-click individual photos or Shift-click a range. Open, share, reveal, or move the selection to Trash. | <kbd>⌘A</kbd> selects all results |
+| Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
+| Open photos | Open several files to browse just those photos in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |
+| Open Recent | Choose **File → Open Recent** to revisit a photo, including one you reached with the arrow keys. | — |
+| Rename | Choose **File → Rename…** and enter a new name. Focal keeps the extension and your edits. | — |
+| Move to Trash | Confirm the selected originals, or cancel to leave them in place. Use Undo to restore them during the same session. | <kbd>⌘⌫</kbd> · <kbd>⌘Z</kbd> |
 | Zoom and pan | Pinch or use the zoom slider. Drag to pan while zoomed in. | <kbd>⌘+</kbd> <kbd>⌘−</kbd> |
 | Photo details | Click **Info** to see dimensions, file details, and camera settings. | <kbd>⌘I</kbd> |
 | Light and color | Click **Edit** to adjust exposure, contrast, and color. **Done** saves edits separately from the original. | <kbd>⌘E</kbd> |
 | Crop and rotate | Choose **Edit → Crop** to reframe, rotate, or flip the photo. | <kbd>⌘K</kbd> |
 | Copy Image | Select a photo and choose **Edit → Copy Image** to copy it at full resolution with saved edits. | <kbd>⌘C</kbd> |
-| Share | Choose **File → Share…** or use the viewer’s **Share** menu. Focal shares the original file or a copy with your saved edits. | — |
+| Share | Choose **File → Share…** or use the viewer’s **Share** menu. Each photo is shared as its original file or a copy with your saved edits. | — |
 | Export a copy | Choose **File → Export Edited Copy…** to save a JPEG or PNG. | <kbd>⇧⌘E</kbd> |
-| Reveal in Finder | Choose **File → Reveal in Finder** to select the original file in its folder. | <kbd>⌘R</kbd> |
+| Reveal in Finder | Choose **File → Reveal in Finder** to locate the selected originals. | <kbd>⌘R</kbd> |
+
+Focal may ask for folder access before renaming or moving files. Removing a folder from the library leaves its files in place. If Undo can’t restore a photo, open Trash in Finder and choose **File → Put Back**.
 
 Shared photos can include camera details and GPS location. Focal shares edited photos as JPEG and uses PNG to preserve transparency.
 
@@ -42,7 +50,7 @@ Open `Focal.xcodeproj` and run the **Focal** scheme, or run these commands from 
 | Command | Result |
 | --- | --- |
 | `make app` | Build and verify the sandboxed Release bundle at `dist/Focal.app`. |
-| `make check` | Test imaging, indexing, filesystem changes, navigation, editing, grid selection, photo menus, clipboard output, and sharing. |
+| `make check` | Test imaging, indexing, search, navigation, editing, selection, file operations, recent photos, and sharing. |
 | `make benchmark` | Create an isolated 100,000-file archive, time indexing and reopening, and measure grid scrolling and memory. |
 | `make launch-check` | With the built app closed, time its next launch against your current library. |
 | `make volume-check` | Disconnect and reconnect a temporary disk image and verify the offline index survives. |
