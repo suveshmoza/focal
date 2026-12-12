@@ -6,6 +6,7 @@ SWIFTC := xcrun swiftc -O -swift-version 5 -module-cache-path $(CHECKS)/modules
 LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift
 IMAGE := Focal/ImagePipeline.swift
 VIEWER := Focal/CropSelection.swift Focal/ImageViewer.swift
+WORKSPACE := $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Focal/PhotoActions.swift
 GRID := Focal/Grid.swift Focal/GridLayout.swift Focal/GridTile.swift
 
 .PHONY: app check benchmark volume-check
@@ -16,11 +17,12 @@ app:
 	ditto $(BUILD)/DerivedData/Build/Products/Release/Focal.app dist/Focal.app
 	codesign --verify --deep --strict dist/Focal.app
 
-check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/grid $(CHECKS)/viewer
+check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/actions $(CHECKS)/grid $(CHECKS)/viewer
 	$(CHECKS)/images
 	$(CHECKS)/info
 	$(CHECKS)/library --events
 	$(CHECKS)/workspace
+	$(CHECKS)/actions
 	$(CHECKS)/grid
 	$(CHECKS)/viewer
 
@@ -43,7 +45,10 @@ $(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift | $(C
 $(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/workspace: $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Tests/WorkspaceChecks.swift | $(CHECKS)
+$(CHECKS)/workspace: $(WORKSPACE) Tests/WorkspaceChecks.swift | $(CHECKS)
+	$(SWIFTC) $^ -o $@
+
+$(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift | $(CHECKS)

@@ -12,7 +12,7 @@ final class PhotoLibrary: ObservableObject {
     private let watchChanges: Bool
     private let worker = DispatchQueue(label: "Focal.Library.Index", qos: .utility)
     private var db: LibraryDatabase?
-    private var access: [UUID: FolderAccess] = [:]
+    private var access: [UUID: ScopedAccess] = [:]
     private var bookmarks: [UUID: Data] = [:]
     private var pending: [UUID: Set<String>] = [:]
     private var active: [UUID: ScanToken] = [:]
@@ -112,14 +112,21 @@ final class PhotoLibrary: ObservableObject {
     }
 
     func containsAuthorized(_ url: URL) -> Bool {
-        let path = canonical(url).path
-        return folders.contains { $0.isAvailable && pathIsWithin(path, directory: $0.url.path) }
+        accessCovering(canonical(url)) != nil
+    }
+
+    func accessCovering(_ url: URL) -> ScopedAccess? {
+        let path = url.path
+        guard let folder = folders.first(where: { $0.isAvailable && pathIsWithin(path, directory: $0.url.path) }) else {
+            return nil
+        }
+        return access[folder.id]
     }
 
     func addFolders(_ urls: [URL]) {
         for url in urls {
             do {
-                let lease = FolderAccess(url)
+                let lease = ScopedAccess(url)
                 let root = canonical(url)
                 if folders.contains(where: { $0.url == root }) { continue }
                 guard readableDirectory(root) else { throw CatalogError(message: "Focal couldn’t read “" + root.lastPathComponent + "”.") }
@@ -151,7 +158,7 @@ final class PhotoLibrary: ObservableObject {
 
     func reconnect(_ id: UUID, to url: URL) {
         guard let index = folders.firstIndex(where: { $0.id == id }) else { return }
-        let lease = FolderAccess(url)
+        let lease = ScopedAccess(url)
         let root = canonical(url)
         do {
             guard readableDirectory(root) else { throw CatalogError(message: "Choose a folder Focal can read.") }
@@ -209,7 +216,7 @@ final class PhotoLibrary: ObservableObject {
         var stale = false
         let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI, .withoutMounting],
                            relativeTo: nil, bookmarkDataIsStale: &stale)
-        let lease = url.map(FolderAccess.init)
+        let lease = url.map(ScopedAccess.init)
         guard let lease, readableDirectory(lease.url) else {
             cancel(folder.id)
             access.removeValue(forKey: folder.id)

@@ -15,24 +15,10 @@ enum LibraryView: Int, CaseIterable {
     }
 }
 
-/// Retains a file or folder grant for exactly as long as its viewer session needs it.
-private final class FileGrant {
-    let url: URL
-    private let started: Bool
-
-    init(_ url: URL) {
-        self.url = url
-        started = url.startAccessingSecurityScopedResource()
-    }
-
-    deinit {
-        if started { url.stopAccessingSecurityScopedResource() }
-    }
-}
-
 @MainActor
 final class Workspace: ObservableObject {
     let library: PhotoLibrary
+    lazy var photoActions = PhotoActions(model: self)
     @Published var folder: UUID?
     @Published var selection: URL?
     @Published private(set) var libraryView: LibraryView = .allPhotos
@@ -62,8 +48,8 @@ final class Workspace: ObservableObject {
     private enum Origin { case grid(UUID?), finder }
     private var origin: Origin = .finder
     private var siblings = [URL]()
-    private var fileGrant: FileGrant?
-    private var folderGrant: FileGrant?
+    private var fileGrant: ScopedAccess?
+    private var folderGrant: ScopedAccess?
     private var listing: Task<Void, Never>?
     private var prefetch: Task<Void, Never>?
     private var libraryUpdates: AnyCancellable?
@@ -111,6 +97,11 @@ final class Workspace: ObservableObject {
     var pendingEdit: PhotoEdit { crop?.result ?? edit }
     var previewEdit: PhotoEdit { showingOriginal ? PhotoEdit() : (crop?.base ?? edit) }
     var canCompare: Bool { isEditing && pendingEdit != PhotoEdit() }
+
+    // Actions can outlive the current viewer or even a folder's library membership.
+    func accessForAction(at url: URL) -> [ScopedAccess] {
+        [fileGrant, folderGrant, library.accessCovering(url)].compactMap { $0 }
+    }
 
     func toggleInfo() {
         guard photo != nil, !isEditing else { return }
@@ -205,7 +196,7 @@ final class Workspace: ObservableObject {
         let items = welcome ? urls[...] : urls.prefix(1)
         // Validate the entire welcome drop before saving any folder bookmarks.
         for url in items {
-            let values = url.isFileURL ? withExtendedLifetime(FileGrant(url)) {
+            let values = url.isFileURL ? withExtendedLifetime(ScopedAccess(url)) {
                 try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isPackageKey])
             } : nil
             if items.count == 1, values?.isRegularFile == true, SupportedPhotoFiles.contains(url) {
@@ -229,7 +220,7 @@ final class Workspace: ObservableObject {
             return
         }
         guard finishEditingBeforeLeaving() else { return }
-        let grant = FileGrant(url)
+        let grant = ScopedAccess(url)
         let target = url.resolvingSymlinksInPath().standardizedFileURL
         let parent = target.deletingLastPathComponent()
         let reusableFolder = folderGrant.flatMap { grant in
@@ -278,7 +269,7 @@ final class Workspace: ObservableObject {
                 self.message("Choose the Containing Folder", "Select “\(parent.lastPathComponent)” to browse the photos next to this one.")
                 return
             }
-            self.folderGrant = FileGrant(url)
+            self.folderGrant = ScopedAccess(url)
             self.listSiblings(of: photo)
         }
     }
@@ -549,7 +540,7 @@ final class Workspace: ObservableObject {
             _ = format
             self.isExporting = true
             Task {
-                let outputAccess = FileGrant(destination)
+                let outputAccess = ScopedAccess(destination)
                 do { try await ImagePipeline.shared.export(url: photo, edit: recipe, to: destination) }
                 catch { self.message("Couldn’t Export Photo", error.localizedDescription) }
                 withExtendedLifetime((sourceAccess, outputAccess)) {}

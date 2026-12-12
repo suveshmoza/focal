@@ -8,7 +8,7 @@ final class ScanToken: @unchecked Sendable {
     func cancel() { lock.withLock { cancelled = true } }
 }
 
-final class FolderAccess: Sendable {
+final class ScopedAccess: Sendable {
     let url: URL
     private let scoped: Bool
 
