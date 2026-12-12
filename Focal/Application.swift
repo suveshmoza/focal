@@ -241,7 +241,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             case "library":
                 // Keep the toggle against the sidebar divider as it moves.
                 ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize"]
-            case "viewer": ids = ["back","space","previous","next","zoom","edit","export","info"]
+            case "viewer":
+                ids = ["back", "zoom", "space", "previous", "next", "edit", "export", "info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
             }
@@ -289,7 +290,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","editMode","back","previous","next","zoom","edit","export","info","cancel","done","undo","redo"]
+        ["sidebar","libraryView","thumbnailSize","editMode","back","zoom","previous","next","edit","export","info","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
     }
 
@@ -297,6 +298,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         if id.rawValue == "thumbnailSize" {
             return ThumbnailSizeItem(model: model, window: window)
+        }
+        if id.rawValue == "zoom" {
+            return PhotoZoomItem(model: model, window: window)
         }
         if id.rawValue == "libraryView" || id.rawValue == "editMode" {
             let editing = id.rawValue == "editMode"
@@ -320,7 +324,6 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "previous": spec = ("Previous Photo","chevron.left")
         case "next": spec = ("Next Photo","chevron.right")
         case "info": spec = ("Show Info","info.circle")
-        case "zoom": spec = ("Toggle Actual Size and Fit","arrow.up.left.and.down.right.magnifyingglass")
         case "edit": spec = ("Edit","slider.horizontal.3")
         case "export": spec = ("Export Edited Copy…","square.and.arrow.up")
         case "cancel": spec = ("Cancel","xmark")
@@ -371,7 +374,6 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "previous": model.step(-1)
         case "next": model.step(1)
         case "info": model.toggleInfo()
-        case "zoom": model.zoom = model.zoom == .actual ? .fit : .actual
         case "edit": model.beginEditing()
         case "export": model.exportCopy()
         case "undo": model.undo()
@@ -382,4 +384,3 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         }
     }
 }
-

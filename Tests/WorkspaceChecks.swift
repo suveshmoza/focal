@@ -52,13 +52,36 @@ struct WorkspaceChecks {
         let work = Workspace(library: library)
 
         // AppKit copies menu items when opening the toolbar overflow.
-        let sizeItem = ThumbnailSizeItem(model: work, window: nil)
-        guard let overflow = sizeItem.menuFormRepresentation, overflow.view == nil,
-              let copy = overflow.copy() as? NSMenuItem, let action = copy.action else {
-            throw CatalogError(message: "Thumbnail size needs a copyable overflow command.")
+        let zoom = PhotoZoomItem(model: work, window: nil)
+        for item in [ThumbnailSizeItem(model: work, window: nil), zoom] {
+            guard let overflow = item.menuFormRepresentation, overflow.view == nil,
+                  let copy = overflow.copy() as? NSMenuItem, let action = copy.action else {
+                throw CatalogError(message: "Toolbar sliders need copyable overflow commands.")
+            }
+            try require(copy.target === item && item.responds(to: action), "Overflow lost its slider action")
         }
-        try require(copy.target === sizeItem && sizeItem.responds(to: action), "Overflow lost its slider action")
-
+        let screen = NSRect(x: -1440, y: 0, width: 1440, height: 900)
+        let slider = NSRect(x: -1200, y: 650, width: 90, height: 24)
+        let tipSize = NSSize(width: 50, height: 24)
+        let tip = ZoomTip.placement(size: tipSize, slider: slider, screen: screen)
+        try require(tip.midX == slider.midX && tip.minY > slider.maxY, "Zoom feedback belongs above the slider")
+        let atTop = slider.offsetBy(dx: 0, dy: screen.maxY - slider.maxY)
+        let below = ZoomTip.placement(size: tipSize, slider: atTop, screen: screen)
+        try require(screen.contains(below) && below.maxY < atTop.minY, "Keep zoom feedback visible at the screen edge")
+        let nearLeft = slider.offsetBy(dx: screen.minX - slider.midX, dy: 0)
+        try require(screen.contains(ZoomTip.placement(size: tipSize, slider: nearLeft, screen: screen)),
+                    "Zoom feedback must stay on the current display")
+        try require(ZoomSliderPosition(zoom: .fit, fit: nil, holding: nil) == nil,
+                    "Opening must wait for a real fit before drawing the thumb")
+        let manual = ZoomSliderPosition(zoom: .scale(2), fit: 0.025, holding: nil)
+        let pending = ZoomSliderPosition(zoom: .fit, fit: nil, holding: manual)
+        try require(pending?.scale == 2 && pending?.limits.lowerBound == 0.025,
+                    "Switching photos must preserve the previous thumb and range during loading")
+        let next = ZoomSliderPosition(zoom: .fit, fit: 12, holding: pending)
+        try require(next?.scale == 12 && next?.limits.upperBound == 12,
+                    "The next image should supply its own fit and zoom range")
+        try require(ZoomSliderPosition(zoom: .fit, fit: nil, holding: next) == next,
+                    "Closing the viewer must not reset the thumb")
         work.toggleInfo()
         try require(!work.isShowingInfo, "Info requires a photo")
 
@@ -140,8 +163,22 @@ struct WorkspaceChecks {
         work.openFromGrid(nestedPhoto)
         try require(work.total == 4 && work.position == 0, "Filtered grid includes its subdirectories.")
         work.toggleInfo()
+        work.updateFitScale(for: nestedPhoto, scale: 0.4)
+        try require(work.zoomLabel == "Fit", "Fit mode should identify itself on the zoom slider")
+        work.stepZoom(increasing: true)
+        try require(work.zoom == .scale(0.5), "Zoom In should start at the displayed fit scale")
+        try require(work.zoomLabel == 0.5.formatted(.percent), "Manual zoom should display its percentage")
+        work.stepZoom(increasing: false)
+        try require(work.zoom == .fit && work.zoomLabel == "Fit", "Zoom Out should stop at fit")
+        work.updateFitScale(for: nestedPhoto, scale: 1)
+        try require(work.zoomLabel == "Fit", "Resizing to 100% should preserve the Fit label")
+        work.zoom = .actual
+        try require(work.zoomLabel == 1.0.formatted(.percent), "Actual Size should still display 100%")
         work.step(1)
-        try require(work.isShowingInfo, "Navigation should retain Info")
+        try require(work.zoomLabel == nil, "Hide the tooltip until the next photo is ready")
+        work.updateFitScale(for: nestedPhoto, scale: 0.6)
+        try require(work.isShowingInfo && work.zoom == .fit && work.fitScale == nil,
+                    "Navigation should retain Info and discard the previous photo's zoom")
         try require(work.photo?.lastPathComponent == ten.lastPathComponent && work.selection == work.photo, "Folder grid order and selection")
         work.backToLibrary()
         try require(!work.isShowingInfo, "Closing the viewer should dismiss Info")

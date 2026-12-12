@@ -7,7 +7,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
 
     private enum Action: Int {
         case open, add, remove, export, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
-        case info
+        case zoomIn, zoomOut, info
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -64,6 +64,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         add(.previous, "Previous Photo", to: view, key: String(UnicodeScalar(NSLeftArrowFunctionKey)!), modifiers: [])
         add(.next, "Next Photo", to: view, key: String(UnicodeScalar(NSRightArrowFunctionKey)!), modifiers: [])
         view.addItem(.separator())
+        add(.zoomIn, "Zoom In", to: view, key: "+")
+        add(.zoomOut, "Zoom Out", to: view, key: "-")
         add(.fit, "Zoom to Fit", to: view, key: "0")
         add(.actual, "Actual Size", to: view, key: "1")
         view.addItem(.separator())
@@ -101,6 +103,9 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         case .info:
             item.title = model.isShowingInfo && !model.isEditing ? "Hide Info" : "Show Info"
             return model.photo != nil && !model.isEditing
+        case .zoomIn, .zoomOut:
+            guard let fit = model.fitScale, !model.isCropping else { return false }
+            return model.zoom.stepped(increasing: action == .zoomIn, fit: fit) != model.zoom
         case .fit, .actual: return model.photo != nil && !model.isCropping
         case .library: return model.photo != nil
         case .sidebar: return model.photo == nil && !model.library.folders.isEmpty
@@ -123,6 +128,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation {
         case .previous: model.step(-1)
         case .next: model.step(1)
         case .info: model.toggleInfo()
+        case .zoomIn: model.stepZoom(increasing: true)
+        case .zoomOut: model.stepZoom(increasing: false)
         case .fit: model.zoom = .fit
         case .actual: model.zoom = .actual
         case .sidebar: window.toggleSidebar()

@@ -2,15 +2,15 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class ThumbnailSizeItem: NSToolbarItem {
+class SliderToolbarItem: NSToolbarItem {
     private weak var window: NSWindow?
-    private let control: ThumbnailSizeControl
+    private let control: AnyView
 
-    init(model: Workspace, window: NSWindow?) {
+    init(id: String, title: String, window: NSWindow?, control: some View) {
         self.window = window
-        control = ThumbnailSizeControl(model: model)
-        super.init(itemIdentifier: .init("thumbnailSize"))
-        label = "Thumbnail Size"
+        self.control = AnyView(control)
+        super.init(itemIdentifier: .init(id))
+        label = title
         visibilityPriority = .high
         autovalidates = false
 
@@ -21,7 +21,7 @@ final class ThumbnailSizeItem: NSToolbarItem {
 
         // AppKit archives the view when copying an overflow item. A hosting
         // view can't be decoded, so present the slider only on demand.
-        let overflow = NSMenuItem(title: "Thumbnail Size…", action: #selector(showSlider), keyEquivalent: "")
+        let overflow = NSMenuItem(title: title + "…", action: #selector(showSlider), keyEquivalent: "")
         overflow.target = self
         menuFormRepresentation = overflow
     }
@@ -36,6 +36,13 @@ final class ThumbnailSizeItem: NSToolbarItem {
         let layout = window.contentLayoutRect
         let anchor = NSRect(x: layout.maxX - 28, y: layout.maxY, width: 1, height: 1)
         popover.show(relativeTo: content.convert(anchor, from: nil), of: content, preferredEdge: .minY)
+    }
+}
+
+final class ThumbnailSizeItem: SliderToolbarItem {
+    init(model: Workspace, window: NSWindow?) {
+        super.init(id: "thumbnailSize", title: "Thumbnail Size", window: window,
+                   control: ThumbnailSizeControl(model: model))
     }
 }
 

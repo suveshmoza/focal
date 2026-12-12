@@ -3,6 +3,32 @@ import SwiftUI
 
 enum PhotoZoom: Equatable, Hashable {
     case fit, actual, scale(CGFloat)
+
+    static func fitScale(image: CGSize, viewport: CGSize, backing: CGFloat) -> CGFloat {
+        guard image.width > 0, image.height > 0 else { return 1 }
+        return max(0, min(viewport.width / image.width, viewport.height / image.height)) * backing
+    }
+
+    static func limits(fit: CGFloat) -> ClosedRange<CGFloat> {
+        min(fit, 0.1)...max(fit, 8)
+    }
+
+    func scale(fit: CGFloat) -> CGFloat {
+        switch self {
+        case .fit: return fit
+        case .actual: return 1
+        case .scale(let value): return value
+        }
+    }
+
+    func stepped(increasing: Bool, fit: CGFloat) -> PhotoZoom {
+        let current = scale(fit: fit)
+        let stops: [CGFloat] = [0.1, 0.125, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, fit]
+        let next = increasing ? stops.filter { $0 > current }.min() : stops.filter { $0 < current }.max()
+        guard let next else { return self }
+        if next == fit { return .fit }
+        return next == 1 ? .actual : .scale(next)
+    }
 }
 
 private struct PreviewRequest: Hashable {
@@ -25,6 +51,8 @@ struct PhotoCanvas: View {
     let edit: PhotoEdit
     @Binding var zoom: PhotoZoom
     let isCropping: Bool
+    var isZooming = false
+    var onFitScale: ((URL, CGFloat?) -> Void)?
     var isAdjusting = false
     var cropRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     var cropAspect: CGFloat? = nil
@@ -45,13 +73,17 @@ struct PhotoCanvas: View {
             let pixels = ImagePipeline.fitPixelBudget(longestSide)
             let request = PreviewRequest(url: url, edit: edit, viewportPixels: pixels, retry: retry,
                                          zoom: isCropping ? .fit : zoom, adjusting: isAdjusting)
+            let fitScale = photo.flatMap { photo -> CGFloat? in
+                guard photo.request.url == url, geometry.size.width > 0, geometry.size.height > 0 else { return nil }
+                return PhotoZoom.fitScale(image: photo.fullSize, viewport: geometry.size, backing: backing)
+            }
             ZStack {
                 if let photo {
                     // Leave the last frame mounted until its replacement is ready.
                     // Never apply gestures or edits to a pending photo's placeholder.
                     let current = photo.request.url == url
                     let ready = !isCropping || photo.request.edit.geometry == edit.geometry
-                    ImageSurface(photo: photo, url: url, zoom: $zoom,
+                    ImageSurface(photo: photo, url: url, zoom: $zoom, isZooming: isZooming,
                                  cropping: isCropping && ready, cropRect: cropRect, cropAspect: cropAspect,
                                  onCropEnded: onCropEnded, onCrop: onCrop)
                         .allowsHitTesting(current && ready)
@@ -80,6 +112,7 @@ struct PhotoCanvas: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: fitScale, initial: true) { _, value in onFitScale?(url, value) }
             .task(id: request) {
                 await load(request)
             }
@@ -133,6 +166,7 @@ private struct ImageSurface: NSViewRepresentable {
     let photo: DisplayPhoto
     let url: URL
     @Binding var zoom: PhotoZoom
+    let isZooming: Bool
     let cropping: Bool
     let cropRect: CGRect
     let cropAspect: CGFloat?
@@ -148,7 +182,7 @@ private struct ImageSurface: NSViewRepresentable {
         view.onCropEnded = current ? onCropEnded : nil
         view.update(photo: photo, url: url, zoom: cropping ? .fit : zoom,
                     cropping: cropping, cropRect: cropRect, cropAspect: cropAspect,
-                    reduceMotion: context.environment.accessibilityReduceMotion)
+                    reduceMotion: isZooming || context.environment.accessibilityReduceMotion)
     }
 }
 
@@ -250,21 +284,13 @@ final class ImageSurfaceView: NSView {
     private var backing: CGFloat { max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1) }
 
     private var fitScale: CGFloat {
-        guard fullSize.width > 0, fullSize.height > 0 else { return 1 }
         let padding: CGFloat = cropping ? 24 : 0
-        return max(0, min((bounds.width - padding) / fullSize.width, (bounds.height - padding) / fullSize.height)) * backing
-    }
-
-    private var currentScale: CGFloat {
-        switch zoom {
-        case .fit: return fitScale
-        case .actual: return 1
-        case let .scale(value): return value
-        }
+        let viewport = CGSize(width: bounds.width - padding, height: bounds.height - padding)
+        return PhotoZoom.fitScale(image: fullSize, viewport: viewport, backing: backing)
     }
 
     private var imageRect: CGRect {
-        let scale = currentScale / backing
+        let scale = zoom.scale(fit: fitScale) / backing
         let w = fullSize.width * scale
         let h = fullSize.height * scale
         return CGRect(x: bounds.midX - w / 2 + pan.x, y: bounds.midY - h / 2 + pan.y, width: w, height: h)
@@ -395,9 +421,9 @@ final class ImageSurfaceView: NSView {
 
     override func magnify(with event: NSEvent) {
         guard !cropping, fullSize.width > 0 else { return }
-        let lowerLimit = min(fitScale, 0.1)
+        let limits = PhotoZoom.limits(fit: fitScale)
         let start = presentedRect.width * backing / fullSize.width
-        let scale = min(max(8, fitScale), max(lowerLimit, start * (1 + event.magnification)))
+        let scale = min(limits.upperBound, max(limits.lowerBound, start * (1 + event.magnification)))
         changeZoom(to: .scale(scale), around: convert(event.locationInWindow, from: nil))
     }
 

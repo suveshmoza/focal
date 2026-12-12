@@ -54,6 +54,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var showingOriginal = false
     @Published private(set) var isAdjusting = false
     @Published var zoom: PhotoZoom = .fit
+    @Published private(set) var fitScale: CGFloat?
+    @Published var isZooming = false
     @Published private(set) var isShowingInfo = false
     @Published private(set) var isExporting = false
 
@@ -113,6 +115,22 @@ final class Workspace: ObservableObject {
     func toggleInfo() {
         guard photo != nil, !isEditing else { return }
         isShowingInfo.toggle()
+    }
+
+    func updateFitScale(for url: URL, scale: CGFloat?) {
+        guard photo == url, scale != fitScale else { return }
+        fitScale = scale
+    }
+
+    var zoomLabel: String? {
+        guard let fitScale else { return nil }
+        if zoom == .fit { return "Fit" }
+        return Double(zoom.scale(fit: fitScale)).formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    func stepZoom(increasing: Bool) {
+        guard let fitScale, !isCropping else { return }
+        zoom = zoom.stepped(increasing: increasing, fit: fitScale)
     }
 
     func chooseLibraryFolder(_ id: UUID?) {
@@ -308,6 +326,8 @@ final class Workspace: ObservableObject {
     }
 
     private func show(_ url: URL) {
+        if photo != url { fitScale = nil }
+        isZooming = false
         photo = url
         edit = library.savedEdit(for: url)
         initialEdit = edit
@@ -363,6 +383,8 @@ final class Workspace: ObservableObject {
         guard finishEditingBeforeLeaving() else { return }
         clearNavigation()
         isShowingInfo = false
+        fitScale = nil
+        isZooming = false
         photo = nil
     }
 

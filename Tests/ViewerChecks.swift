@@ -6,6 +6,8 @@ import SwiftUI
     @Published var zoom: PhotoZoom = .fit
     @Published var cropping = false
     @Published var adjusting = false
+    @Published var zooming = false
+    var fitScale: CGFloat?
     @Published var edit = PhotoEdit()
     @Published var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     @Published var aspect: CGFloat?
@@ -18,6 +20,7 @@ private struct ViewerHarness: View {
 
     var body: some View {
         PhotoCanvas(url: state.url, edit: state.edit, zoom: $state.zoom, isCropping: state.cropping,
+                    isZooming: state.zooming, onFitScale: { _, scale in state.fitScale = scale },
                     isAdjusting: state.adjusting,
                     cropRect: state.cropRect, cropAspect: state.aspect,
                     onCropEnded: { state.cropGestures += 1 }) { state.cropRect = $0 }
@@ -53,6 +56,19 @@ private struct ViewerHarness: View {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         precondition(original.rect == CGRect(x: 0, y: 20, width: 480, height: 320))
         precondition(view.layer?.animation(forKey: "transition") == nil, "Initial load should not crossfade")
+        eventually("Toolbar and canvas disagree about fit") {
+            state.fitScale == 480 * window.backingScaleFactor / 3600
+        }
+        precondition(PhotoZoom.fit.stepped(increasing: true, fit: 0.025) == .scale(0.1))
+        precondition(PhotoZoom.fit.stepped(increasing: false, fit: 0.025) == .fit)
+        precondition(PhotoZoom.fit.stepped(increasing: true, fit: 12) == .fit)
+        precondition(PhotoZoom.scale(0.9).stepped(increasing: true, fit: 0.4) == .actual)
+        state.zooming = true
+        state.zoom = .scale(0.75)
+        hosting.layoutSubtreeIfNeeded()
+        precondition(imageLayer.animation(forKey: "zoom") == nil, "Dragging zoom should track the slider directly")
+        precondition(abs(view.transitionPhoto!.rect.width * window.backingScaleFactor - 2700) < 0.01)
+        state.zooming = false
 
         state.zoom = .actual
         hosting.layoutSubtreeIfNeeded()
@@ -89,6 +105,9 @@ private struct ViewerHarness: View {
         hosting.layoutSubtreeIfNeeded()
         precondition(surface(in: hosting) === view && view.transitionPhoto == nil && imageLayer.contents != nil)
         eventually("The portrait did not replace the landscape") { view.transitionPhoto?.url == tall }
+        eventually("The toolbar did not follow the portrait's fit scale") {
+            state.fitScale == window.backingScaleFactor
+        }
         precondition(view.transitionPhoto?.rect == CGRect(x: 120, y: 0, width: 240, height: 360))
         precondition(view.layer?.animation(forKey: "transition") == nil && imageLayer.animation(forKey: "zoom") == nil,
                      "A single navigation step should replace the photo without animation")
