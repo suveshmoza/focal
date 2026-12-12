@@ -28,10 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let url = urls.first {
-            model.openExternal(url)
-            main.present()
-        }
+        main.present()
+        model.openExternal(urls)
     }
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {

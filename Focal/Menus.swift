@@ -34,7 +34,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         app.addItem(withTitle: "Quit Focal", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = menu("File")
-        add(.open, "Open Photo…", to: file, key: "o")
+        add(.open, "Open Photos…", to: file, key: "o")
         add(.add, "Add Folder…", to: file, key: "o", modifiers: [.command,.shift])
         add(.browse, "Browse This Folder…", to: file)
         add(.remove, "Remove Folder from Library", to: file)

@@ -60,7 +60,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var isShowingInfo = false
     @Published private(set) var isExporting = false
 
-    private enum Origin { case grid(LibraryQuery), selected, finder }
+    private enum Origin { case grid(LibraryQuery), selected, finder, externalSet }
     private var origin: Origin = .finder
     private var siblings = [URL]()
     private var removedFromSet = [URL: Int]()
@@ -112,7 +112,7 @@ final class Workspace: ObservableObject {
     var browsingGrid: Bool {
         switch origin {
         case .grid, .selected: return true
-        case .finder: return false
+        case .finder, .externalSet: return false
         }
     }
     var canPrevious: Bool { photo != nil && !isEditing && position > 0 && total > 0 }
@@ -247,11 +247,12 @@ final class Workspace: ObservableObject {
 
     func choosePhoto() {
         let panel = NSOpenPanel()
-        panel.title = "Open Photo"
+        panel.title = "Open Photos"
+        panel.allowsMultipleSelection = true
         panel.prompt = "Open"
         panel.allowedContentTypes = [.jpeg, .png, .heic, .heif, .tiff, .webP]
         present(panel) { [weak self] in
-            if let url = panel.url { self?.openExternal(url) }
+            self?.openExternal(panel.urls)
         }
     }
 
@@ -259,51 +260,67 @@ final class Workspace: ObservableObject {
     func handleDrop(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty else { return false }
         let welcome = library.folders.isEmpty && photo == nil
-        let items = welcome ? urls[...] : urls.prefix(1)
-        // Validate the entire welcome drop before saving any folder bookmarks.
-        for url in items {
-            let values = url.isFileURL ? withExtendedLifetime(ScopedAccess(url)) {
-                try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isPackageKey])
-            } : nil
-            if items.count == 1, values?.isRegularFile == true, SupportedPhotoFiles.contains(url) {
-                openExternal(url)
-                return true
+        if urls.allSatisfy({ $0.isFileURL && SupportedPhotoFiles.contains($0) }) {
+            return openExternal(urls)
+        }
+        // Never enroll part of a mixed file/folder drop.
+        guard welcome, urls.allSatisfy({ url in
+            guard url.isFileURL else { return false }
+            return withExtendedLifetime(ScopedAccess(url)) {
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+                return values?.isDirectory == true && values?.isPackage != true
             }
-            guard welcome, values?.isDirectory == true, values?.isPackage == false else {
-                library.statusMessage = welcome
-                    ? "Drop one or more folders together, or drop a single photo to open it."
-                    : "Drop a JPEG, HEIC, HEIF, PNG, TIFF, or WebP photo."
-                return false
-            }
+        }) else {
+            library.statusMessage = welcome ? "Drop folders together, or drop photos to open them."
+                : "Drop JPEG, HEIC, HEIF, PNG, TIFF, or WebP photos."
+            return false
         }
         library.addFolders(urls)
         return !library.folders.isEmpty
     }
 
     func openExternal(_ url: URL) {
-        guard url.isFileURL, SupportedPhotoFiles.contains(url) else {
-            message("Unsupported Image", "Choose a JPEG, HEIC, HEIF, PNG, TIFF, or WebP photo.")
-            return
+        openExternal([url])
+    }
+
+    @discardableResult
+    func openExternal(_ urls: [URL]) -> Bool {
+        guard !urls.isEmpty else { return false }
+        var grants = [URL: ScopedAccess]()
+        for url in urls {
+            let grant = ScopedAccess(url)
+            guard url.isFileURL, SupportedPhotoFiles.contains(url),
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true,
+                  FileManager.default.isReadableFile(atPath: url.path) else {
+                library.statusMessage = "Couldn’t open “\(url.lastPathComponent)”. Check the file and its location."
+                return false
+            }
+            let target = url.resolvingSymlinksInPath().standardizedFileURL
+            if grants[target] == nil { grants[target] = grant }
         }
-        guard finishEditingBeforeLeaving() else { return }
-        let grant = ScopedAccess(url)
-        let target = url.resolvingSymlinksInPath().standardizedFileURL
+        guard finishEditingBeforeLeaving() else { return false }
+        let items = grants.keys.sorted(by: Self.filenameOrder)
+        let target = items[0]
         let parent = target.deletingLastPathComponent()
         let reusableFolder = folderGrant.flatMap { grant in
             grant.url.resolvingSymlinksInPath().standardizedFileURL.path == parent.path ? grant : nil
         }
         clearNavigation()
-        fileGrants[target] = grant
-        folderGrant = reusableFolder
-        origin = .finder
+        fileGrants = grants
+        siblings = items
+        total = items.count
+        origin = items.count > 1 ? .externalSet : .finder
         show(target)
-        siblings = [target]
-        total = 1
-        if reusableFolder != nil || library.containsAuthorized(target) {
+        if items.count > 1 {
+            prefetchNeighbors()
+        } else if reusableFolder != nil || library.containsAuthorized(target) {
+            folderGrant = reusableFolder
             listSiblings(of: target)
         } else {
             needsFolderAccess = true
         }
+        return true
     }
 
     nonisolated private static func filenameOrder(_ left: URL, _ right: URL) -> Bool {
@@ -410,7 +427,7 @@ final class Workspace: ObservableObject {
     private func url(at index: Int) -> URL? {
         guard index >= 0, index < total else { return nil }
         switch origin {
-        case .finder, .selected: return siblings.indices.contains(index) ? siblings[index] : nil
+        case .finder, .externalSet, .selected: return siblings.indices.contains(index) ? siblings[index] : nil
         case .grid(let query): return library.page(in: query, offset: index, limit: 1).first?.url
         }
     }
@@ -482,7 +499,7 @@ final class Workspace: ObservableObject {
                 retainSessionGrants([access])
             }
             switch origin {
-            case .finder: siblings.sort(by: Self.filenameOrder)
+            case .finder, .externalSet: siblings.sort(by: Self.filenameOrder)
             case .grid, .selected: break
             }
             position = siblings.firstIndex(of: active) ?? 0
@@ -507,7 +524,7 @@ final class Workspace: ObservableObject {
         switch origin {
         case .grid(let query):
             total = library.count(in: query)
-        case .finder, .selected:
+        case .finder, .externalSet, .selected:
             for (i, url) in siblings.enumerated() where urls.contains(url) { removedFromSet[url] = i }
             siblings.removeAll { urls.contains($0) }
             total = siblings.count

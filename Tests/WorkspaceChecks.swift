@@ -113,11 +113,19 @@ struct WorkspaceChecks {
         let package = base.appendingPathComponent("Sample.app")
         try fm.createDirectory(at: package, withIntermediateDirectories: false)
         for invalid in [[root, outside], [root, package], [root, base.appendingPathComponent("Missing")],
-                        [two, ten], [root.appendingPathComponent("notes.txt")]] {
+                        [two, root.appendingPathComponent("notes.txt")], [root.appendingPathComponent("notes.txt")]] {
             try require(!work.handleDrop(invalid) && library.statusMessage != nil &&
                         library.folders.isEmpty && work.photo == nil, "Invalid drops must leave onboarding intact")
             library.statusMessage = nil
         }
+        try require(work.handleDrop([ten, two, alias, otherPhoto]) && work.total == 3 &&
+                    work.photo == otherPhoto && !work.needsFolderAccess && library.folders.isEmpty,
+                    "Multi-file onboarding must stay outside the library and deduplicate aliases")
+        work.step(1)
+        try require(work.photo == two, "Finder selections use natural filename order")
+        work.step(1)
+        try require(work.photo == ten && !work.canNext, "Finder selections stop at the last supplied photo")
+        work.backToLibrary()
         let target = outside.resolvingSymlinksInPath().standardizedFileURL
         try require(work.handleDrop([outside]) && work.photo == target && work.needsFolderAccess &&
                     library.folders.isEmpty, "Dropping a photo must not enroll its folder")
@@ -134,8 +142,8 @@ struct WorkspaceChecks {
         try require(work.librarySubtitle == "5 photos", "The library subtitle must update after indexing")
         try require(!work.handleDrop([nested]) && library.folders.count == 2, "Only onboarding accepts folders")
         library.statusMessage = nil
-        try require(work.handleDrop([two, ten]) && work.photo?.lastPathComponent == two.lastPathComponent,
-                    "Library drops still open the first photo")
+        try require(work.handleDrop([two, ten]) && work.photo == two && work.total == 2,
+                    "Multi-file drops should exclude authorized siblings")
         guard let rootID = library.folders.first(where: { $0.url.lastPathComponent == "Photos" })?.id else {
             throw CatalogError(message: "Missing root.")
         }

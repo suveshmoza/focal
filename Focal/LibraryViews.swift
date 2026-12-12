@@ -51,7 +51,7 @@ struct LibrarySidebar: View {
         .scrollControls {
             VStack(alignment: .leading, spacing: 0) {
                 sidebarAction("Add Folder…", systemImage: "folder.badge.plus", action: model.chooseFolders)
-                sidebarAction("Open Photo…", systemImage: "photo.badge.plus", action: model.choosePhoto)
+                sidebarAction("Open Photos…", systemImage: "photo.badge.plus", action: model.choosePhoto)
             }
             .buttonStyle(.borderless)
             .padding(.vertical, 7)
