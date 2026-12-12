@@ -112,7 +112,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
-        toolbar.centeredItemIdentifiers = [.init("libraryView"), .init("editMode")]
+        toolbar.centeredItemIdentifiers = [.init("libraryView"), .init("photoTitle"), .init("editMode")]
         window.toolbar = toolbar
         refresh()
         model.$photo.dropFirst().sink { [weak self] next in
@@ -191,6 +191,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func windowDidResize(_ notification: Notification) {
         if let window { timelineLayout.windowWidth = window.contentLayoutRect.width }
+        if mode == "viewer", let window, let toolbar = window.toolbar {
+            ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width)
+        }
     }
 
     func toggleSidebar() {
@@ -234,7 +237,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         }
         if mode != current {
             mode = current
-            window.titleVisibility = current == "welcome" ? .hidden : .visible
+            window.titleVisibility = current == "welcome" || current == "viewer" ? .hidden : .visible
             sidebar.isCollapsed = current != "library" || !sidebarWanted
             let ids: [String]
             switch current {
@@ -242,7 +245,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 // Keep the toggle against the sidebar divider as it moves.
                 ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize"]
             case "viewer":
-                ids = ["back", "zoom", "space", "previous", "next", "edit", "export", "info"]
+                ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "edit", "export", "info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
             }
@@ -256,10 +259,14 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 }
                 toolbar.insertItem(withItemIdentifier: identifier, at: i)
             }
+            if current == "viewer" { ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width) }
             if current != "library" { window.makeFirstResponder(nil) }
         }
         for item in toolbar.items {
             item.isEnabled = enabled(item.itemIdentifier.rawValue)
+            if let title = item as? PhotoTitleItem {
+                title.update(filename: window.title, count: window.subtitle)
+            }
             if item.itemIdentifier.rawValue == "info" {
                 let title = model.isShowingInfo ? "Hide Info" : "Show Info"
                 if item.label != title {
@@ -290,7 +297,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","editMode","back","zoom","previous","next","edit","export","info","cancel","done","undo","redo"]
+        ["sidebar","libraryView","thumbnailSize","editMode","back","zoom","photoTitle","previous","next","edit","export","info","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
     }
 
@@ -301,6 +308,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         }
         if id.rawValue == "zoom" {
             return PhotoZoomItem(model: model, window: window)
+        }
+        if id.rawValue == "photoTitle" {
+            return PhotoTitleItem(itemIdentifier: id)
         }
         if id.rawValue == "libraryView" || id.rawValue == "editMode" {
             let editing = id.rawValue == "editMode"

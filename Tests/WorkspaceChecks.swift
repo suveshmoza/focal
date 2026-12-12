@@ -60,6 +60,22 @@ struct WorkspaceChecks {
             }
             try require(copy.target === item && item.responds(to: action), "Overflow lost its slider action")
         }
+        let title = PhotoTitleItem(itemIdentifier: .init("photoTitle"))
+        let longName = String(repeating: "Long filename ", count: 10) + ".jpg"
+        title.update(filename: longName, count: "50,001 of 100,000")
+        guard let stack = title.view as? NSStackView, let count = stack.arrangedSubviews.last as? NSTextField else {
+            throw CatalogError(message: "Missing photo title or count")
+        }
+        ViewerToolbar.resize([zoom, title], windowWidth: 660)
+        let compactWidth = stack.fittingSize.width
+        try require(compactWidth <= 112 && title.toolTip == longName, "Compact titles must preserve the full name on hover")
+        try require(count.alignment == .center && count.stringValue == "50,001 of 100,000", "Centered photo count")
+        ViewerToolbar.resize([zoom, title], windowWidth: 1200)
+        try require(stack.fittingSize.width > compactWidth, "A long title should expand when space allows")
+        title.update(filename: "Outside.png", count: "")
+        try require(count.isHidden && title.toolTip == "Outside.png", "Single photos should clear the previous count")
+        title.update(filename: "Photo 10.png", count: "2 of 3")
+        try require(!count.isHidden && count.stringValue == "2 of 3", "Browsing should restore the count")
         let screen = NSRect(x: -1440, y: 0, width: 1440, height: 900)
         let slider = NSRect(x: -1200, y: 650, width: 90, height: 24)
         let tipSize = NSSize(width: 50, height: 24)

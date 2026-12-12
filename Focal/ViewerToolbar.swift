@@ -1,10 +1,72 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+enum ViewerToolbar {
+    static func resize(_ items: [NSToolbarItem], windowWidth: CGFloat) {
+        // Centering needs equal space on both sides. Reserve the traffic lights,
+        // Back and spacing on the leading side, then share the rest with zoom.
+        let leading: CGFloat = 150
+        let preferredTitleWidth: CGFloat = 152
+        let available = floor((windowWidth - preferredTitleWidth) / 2) - leading
+        let zoomWidth = min(PhotoZoomItem.maximumWidth, max(124, available))
+        let titleWidth = windowWidth - 2 * (leading + zoomWidth)
+        for item in items {
+            if let zoom = item as? PhotoZoomItem { zoom.widthLimit?.constant = zoomWidth }
+            if let title = item as? PhotoTitleItem { title.widthLimit.constant = min(360, max(100, titleWidth)) }
+        }
+    }
+}
+
+@MainActor
+final class PhotoTitleItem: NSToolbarItem {
+    private let filename = NSTextField(labelWithString: "")
+    private let count = NSTextField(labelWithString: "")
+    private let stack = NSStackView()
+    fileprivate lazy var widthLimit = stack.widthAnchor.constraint(lessThanOrEqualToConstant: 360)
+
+    override init(itemIdentifier: NSToolbarItem.Identifier) {
+        super.init(itemIdentifier: itemIdentifier)
+        label = "Photo Title"
+        visibilityPriority = .high
+        autovalidates = false
+        filename.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        count.textColor = .secondaryLabelColor
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 0
+        for field in [filename, count] {
+            stack.addArrangedSubview(field)
+            field.alignment = .center
+            field.lineBreakMode = .byTruncatingMiddle
+        }
+        filename.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        stack.widthAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
+        widthLimit.isActive = true
+        view = stack
+        isBordered = false
+    }
+
+    func update(filename name: String, count position: String) {
+        if filename.stringValue != name {
+            filename.stringValue = name
+            toolTip = name
+        }
+        if count.stringValue != position || count.isHidden != position.isEmpty {
+            count.stringValue = position
+            count.isHidden = position.isEmpty
+        }
+    }
+}
+
 final class PhotoZoomItem: SliderToolbarItem {
+    fileprivate static let maximumWidth: CGFloat = 146
+    fileprivate lazy var widthLimit = view?.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maximumWidth)
 
     init(model: Workspace, window: NSWindow?) {
         super.init(id: "zoom", title: "Zoom", window: window, control: PhotoZoomControl(model: model))
+        widthLimit?.isActive = true
     }
 }
 
