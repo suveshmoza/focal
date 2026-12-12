@@ -58,6 +58,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     private let photoTransition = PhotoTransition()
     private var subscriptions = Set<AnyCancellable>()
     private var monitor: Any?
+    private var menuTrackingDepth = 0
     private var comparingByKey = false
     private var mode = ""
     private var pendingRefresh = false
@@ -123,6 +124,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         model.$zoom.filter { $0 != .fit }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
         model.library.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
+        // Leave Escape, Return and arrow keys to the menu or share picker while it is open.
+        NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
+            .sink { [weak self] _ in self?.menuTrackingDepth += 1 }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)
+            .sink { [weak self] _ in self?.menuTrackingDepth -= 1 }.store(in: &subscriptions)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
             if event.type == .keyUp {
@@ -130,7 +136,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 self.stopComparing()
                 return nil
             }
-            guard self.window?.attachedSheet == nil, NSApp.modalWindow == nil, self.model.photo != nil,
+            guard self.menuTrackingDepth == 0, !self.model.photoActions.isSharing,
+                  self.window?.attachedSheet == nil, NSApp.modalWindow == nil, self.model.photo != nil,
                   !(self.window?.firstResponder is NSTextView),
                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
             if self.model.isEditing, event.charactersIgnoringModifiers == "m", self.model.canCompare {
@@ -198,7 +205,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     // The normal copy: responder chain gives selected text and field editors first refusal.
     @objc func copy(_ sender: Any?) {
-        if let target = model.photoActions.snapshot() { model.photoActions.copyImage(target) }
+        model.photoActions.perform(.copyImage)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

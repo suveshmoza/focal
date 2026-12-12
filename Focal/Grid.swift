@@ -20,6 +20,7 @@ private extension NSScrollView {
 private final class PhotoCollectionView: NSCollectionView {
     var openAt: ((IndexPath) -> Void)?
     var choseAt: ((IndexPath) -> Void)?
+    var menuAt: ((IndexPath) -> NSMenu?)?
     var didReflow: (() -> Void)?
     private var laidOutWidth: CGFloat = 0
     override var acceptsFirstResponder: Bool { true }
@@ -35,6 +36,12 @@ private final class PhotoCollectionView: NSCollectionView {
 
     @objc func doubleClick(_ recognizer: NSClickGestureRecognizer) {
         if let path = indexPathForItem(at: recognizer.location(in: self)) { openAt?(path) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        guard visibleRect.contains(point), let path = indexPathForItem(at: point) else { return nil }
+        return menuAt?(path)
     }
 
     enum Reveal { case atTop, fully, ifHidden }
@@ -91,6 +98,7 @@ struct PhotoGrid: NSViewRepresentable {
     var imagePipeline: ImagePipeline = .shared
     var onRestoredTile: ((GridPhotoTile) -> Void)?
     let onOpen: (URL) -> Void
+    var photoMenu: ((URL) -> NSMenu?)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -119,6 +127,7 @@ struct PhotoGrid: NSViewRepresentable {
         collection.addGestureRecognizer(doubleClick)
         collection.openAt = { [weak coordinator] in coordinator?.open($0) }
         collection.choseAt = { [weak coordinator] in coordinator?.select($0) }
+        collection.menuAt = { [weak coordinator] in coordinator?.menu(at: $0) }
         collection.didReflow = { [weak coordinator] in coordinator?.scheduleRestore() }
         scroll.documentView = collection
         coordinator.collection = collection
@@ -301,6 +310,17 @@ struct PhotoGrid: NSViewRepresentable {
             parent.onOpen(url)
         }
 
+        fileprivate func menu(at path: IndexPath) -> NSMenu? {
+            guard parent.isPresented, !parent.isBrowsingDates, let photoMenu = parent.photoMenu,
+                  let collection, let tile = collection.item(at: path) as? GridPhotoTile,
+                  let url = tile.url, url == photo(at: path.item)?.url else { return nil }
+            collection.window?.makeFirstResponder(collection)
+            collection.selectionIndexPaths = [path]
+            select(path)
+            // A scan can reorder the grid while the menu is open. Keep the photo's identity.
+            return photoMenu(url)
+        }
+
         private func configureVisible() {
             guard let collection else { return }
             for case let tile as GridPhotoTile in collection.visibleItems() {
@@ -312,7 +332,8 @@ struct PhotoGrid: NSViewRepresentable {
             guard let item = photo(at: path.item) else { tile.clear(); return }
             let scale = collection?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             let pixels = max(128, Int(ceil(layout.thumbnailSide * scale / 64)) * 64)
-            tile.display(item, edit: parent.library.savedEdit(for: item.url), pixels: pixels, pipeline: parent.imagePipeline) { [weak self] in
+            tile.display(item, edit: parent.library.savedEdit(for: item.url), pixels: pixels, pipeline: parent.imagePipeline,
+                         menu: { [weak self] in self?.menu(at: path) }) { [weak self] in
                 self?.open(path)
             }
         }

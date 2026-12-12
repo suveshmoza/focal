@@ -182,8 +182,13 @@ struct FocalContent: View {
             overlap: overlap, selection: $model.selection, isPresented: model.photo == nil,
             isBrowsingDates: model.libraryView != .allPhotos,
             onRestoredTile: photoTransition.restored,
-            onOpen: model.openFromGrid
+            onOpen: model.openFromGrid, photoMenu: model.photoActions.contextMenu(for:)
         )
+    }
+
+    private var viewerMenu: ((URL) -> NSMenu?)? {
+        guard !model.isEditing else { return nil }
+        return model.photoActions.contextMenu(for:)
     }
 
     private func viewer(_ url: URL) -> some View {
@@ -212,7 +217,8 @@ struct FocalContent: View {
                                 onCropEnded: model.endCropDrag, onPreview: { url, image in
                                     previewImage = image
                                     photoTransition.previewReady(url, image: image)
-                                }, onCrop: model.moveCrop)
+                                }, onCrop: model.moveCrop,
+                                photoMenu: viewerMenu)
                         .padding(model.isEditing ? 16 : 0)
                         .overlay(alignment: .top) {
                             if model.showingOriginal {

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Capture the photo and its sandbox access before AppKit starts tracking a menu.
+/// Keep the selected file and its sandbox grant alive across navigation.
 struct PhotoActionTarget: Sendable {
     let url: URL
     let edit: PhotoEdit
@@ -14,8 +14,10 @@ struct PhotoActionTarget: Sendable {
 }
 
 @MainActor
-final class PhotoActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
+final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, NSMenuItemValidation {
     private unowned let model: Workspace
+    private var picker: NSSharingServicePicker?
+    var isSharing: Bool { picker != nil }
     private var copyTask: Task<Void, Error>?
 
     init(model: Workspace) {
@@ -36,69 +38,84 @@ final class PhotoActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
         return PhotoActionTarget(url: url, edit: edit, access: model.accessForAction(at: url))
     }
 
-    private static let shareID = NSUserInterfaceItemIdentifier("photo.share")
+    enum Command: Int { case open, edit, info, copyImage, share, export, reveal }
 
-    func addSharing(to menu: NSMenu) {
-        menu.delegate = self
-        menu.addItem(shareItem(for: nil))
-        menu.addItem(exportItem())
+    func contextMenu(for url: URL) -> NSMenu? {
+        guard let target = snapshot(), target.url == url else { return nil }
+        let menu = NSMenu(title: url.lastPathComponent)
+        if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
+        add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
+        add(.info, model.isShowingInfo ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
+        menu.addItem(.separator())
+        add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
+        addSharing(to: menu, target: target)
+        menu.addItem(.separator())
+        add(.reveal, "Reveal in Finder", "folder", "r", to: menu, target: target)
+        return menu
     }
 
-    private func shareItem(for target: PhotoActionTarget?) -> NSMenuItem {
-        let item: NSMenuItem
-        if let target {
-            let picker = NSSharingServicePicker(items: [PhotoShare.provider(for: target)])
-            item = picker.standardShareMenuItem
-        } else {
-            item = NSMenuItem(title: "Share…", action: nil, keyEquivalent: "")
-            item.isEnabled = false
-        }
-        item.identifier = Self.shareID
-        item.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
-        return item
+    func addSharing(to menu: NSMenu, target: PhotoActionTarget? = nil) {
+        add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: target)
+        add(.export, "Export Edited Copy…", "square.and.arrow.down", "e", to: menu, target: target)
     }
 
-    private func exportItem(for target: PhotoActionTarget? = nil) -> NSMenuItem {
-        let item = NSMenuItem(title: "Export Edited Copy…", action: #selector(exportPhoto(_:)), keyEquivalent: "e")
-        item.keyEquivalentModifierMask = [.command, .shift]
-        item.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
+    private func add(_ command: Command, _ title: String, _ symbol: String, _ key: String,
+                     to menu: NSMenu, target: PhotoActionTarget?) {
+        let item = menu.addItem(withTitle: title, action: #selector(runCommand(_:)), keyEquivalent: key)
         item.target = self
+        item.tag = command.rawValue
         item.representedObject = target
-        return item
-    }
-
-    // File and toolbar menus persist across navigation. Bind Share only for the
-    // current menu presentation, and release the file grant after tracking ends.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu.propertiesToUpdate != [.propertyItemKeyEquivalent] else { return }
-        updateSharing(in: menu, target: snapshot())
-    }
-
-    func updateSharing(in menu: NSMenu, target: PhotoActionTarget?) {
-        guard let index = menu.items.firstIndex(where: { $0.identifier == Self.shareID }) else { return }
-        menu.removeItem(at: index)
-        menu.insertItem(shareItem(for: target), at: index)
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        guard let old = menu.items.first(where: { $0.identifier == Self.shareID }) else { return }
-        DispatchQueue.main.async { [weak self, weak menu, weak old] in
-            guard let menu, let old, old.menu === menu else { return }
-            self?.updateSharing(in: menu, target: nil)
+        switch command {
+        case .open, .share: item.keyEquivalentModifierMask = []
+        case .export: item.keyEquivalentModifierMask = [.command, .shift]
+        default: item.keyEquivalentModifierMask = .command
         }
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        activeURL != nil && !model.isExporting
+        activeURL != nil && (item.tag != Command.export.rawValue || !model.isExporting)
     }
 
-    @objc private func exportPhoto(_ item: NSMenuItem) {
-        if let target = item.representedObject as? PhotoActionTarget ?? snapshot() {
-            model.exportCopy(target)
+    @objc private func runCommand(_ item: NSMenuItem) {
+        guard let command = Command(rawValue: item.tag) else { return }
+        // Context menus pin the clicked photo. File and toolbar menus persist across selections.
+        perform(command, target: item.representedObject as? PhotoActionTarget)
+    }
+
+    func perform(_ command: Command, target: PhotoActionTarget? = nil) {
+        guard !model.isEditing, let photo = target ?? snapshot() else { return }
+        switch command {
+        case .open, .edit, .info:
+            if model.photo == nil { model.openFromGrid(photo.url) }
+            guard model.photo == photo.url else { return }
+            if command == .edit { model.beginEditing() }
+            if command == .info { model.toggleInfo() }
+        case .copyImage: copyImage(photo)
+        case .share: share(photo)
+        case .export: model.exportCopy(photo)
+        case .reveal: revealInFinder(photo)
         }
     }
 
-    func copyImage(_ target: PhotoActionTarget) {
+    private func share(_ target: PhotoActionTarget) {
+        guard let window = NSApp.mainWindow, let view = window.contentView else { return }
+        picker?.close()
+        let picker = NSSharingServicePicker(items: [PhotoShare.provider(for: target)])
+        self.picker = picker
+        picker.delegate = self
+        let bounds = window.contentLayoutRect
+        var point = window.mouseLocationOutsideOfEventStream
+        if !bounds.contains(point) { point = NSPoint(x: bounds.midX, y: bounds.maxY) }
+        let anchor = NSRect(origin: view.convert(point, from: nil), size: NSSize(width: 1, height: 1))
+        picker.show(relativeTo: anchor, of: view, preferredEdge: .minY)
+    }
+
+    func sharingServicePicker(_ sharingServicePicker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+        if picker === sharingServicePicker { picker = nil }
+    }
+
+    private func copyImage(_ target: PhotoActionTarget) {
         let operation = startCopy(target, to: .general)
         Task { [model] in
             do { try await operation.value }
@@ -125,8 +142,7 @@ final class PhotoActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
         return operation
     }
 
-    func revealInFinder() {
-        guard let target = snapshot() else { return }
+    private func revealInFinder(_ target: PhotoActionTarget) {
         Task { [model] in
             do {
                 try await Self.reveal(target) { NSWorkspace.shared.activateFileViewerSelecting([$0]) }

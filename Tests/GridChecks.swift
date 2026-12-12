@@ -22,9 +22,10 @@ private struct GridHarness: View {
                   imagePipeline: pipeline, onRestoredTile: { tile in
             guard let url = tile.url, let root = tile.view.window?.contentView else { return }
             interaction.restored = (url, tile.thumbnailFrame(in: root))
-        }) {
-            interaction.opened = $0
-        }
+        }, onOpen: { interaction.opened = $0 }, photoMenu: { url in
+            precondition(interaction.selection == url, "The grid must select the photo before preparing its menu")
+            return NSMenu(title: url.lastPathComponent)
+        })
     }
 }
 
@@ -136,6 +137,27 @@ private struct GridHarness: View {
         let thumbnailSide = layout.thumbnailSide
         let anchor = IndexPath(item: openedIndex, section: 0)
         let start = layout.layoutAttributesForItem(at: anchor)!.frame
+        func menu(at point: CGPoint, controlClick: Bool = false) -> NSMenu? {
+            let event = NSEvent.mouseEvent(with: controlClick ? .leftMouseDown : .rightMouseDown,
+                                          location: collection.convert(point, to: nil),
+                                          modifierFlags: controlClick ? .control : [],
+                                          timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                          eventNumber: 0, clickCount: 1, pressure: 1)!
+            return collection.menu(for: event)
+        }
+        let adjacent = IndexPath(item: openedIndex + 1, section: 0)
+        let frame = layout.layoutAttributesForItem(at: adjacent)!.frame
+        let point = CGPoint(x: start.midX, y: start.midY)
+        interaction.opened = nil
+        let previousMenu = menu(at: CGPoint(x: frame.midX, y: frame.midY))
+        precondition(collection.item(at: adjacent)?.view.isAccessibilitySelectorAllowed(
+            #selector(NSView.accessibilityPerformShowMenu)) == true)
+        precondition(previousMenu?.title == url(adjacent.item, imageFolder).lastPathComponent)
+        precondition(collection.selectionIndexPaths == [adjacent] && window.firstResponder === collection)
+        precondition(menu(at: CGPoint(x: 2, y: frame.midY)) == nil, "Blank space must not target the last selection")
+        precondition(collection.selectionIndexPaths == [adjacent])
+        precondition(menu(at: point, controlClick: true)?.title == url(openedIndex, imageFolder).lastPathComponent)
+        precondition(collection.selectionIndexPaths == [anchor] && interaction.opened == nil)
         for width: CGFloat in [940, 830, 760, 830, 940, 1000] {
             hosting.frame = NSRect(x: pane.bounds.width - width, y: 0, width: width, height: pane.bounds.height)
             spin(for: 0.02)
@@ -151,6 +173,7 @@ private struct GridHarness: View {
             interaction.restored = nil
             interaction.gridVisible = false
             spin(for: 0.03)
+            precondition(menu(at: point) == nil, "The inactive grid must not offer photo actions")
             window.setContentSize(NSSize(width: 1250, height: 680))
             spin(for: 0.03)
             interaction.selection = url(returningIndex, imageFolder)
@@ -178,6 +201,7 @@ private struct GridHarness: View {
         spin(for: 0.03)
         precondition(scroll.contentInsets.top == insets.top && scroll.contentInsets.bottom == insets.bottom)
         precondition(scroll.isHidden && scroll.isAccessibilityHidden(), "The hidden photo grid should be out of the accessibility tree")
+        precondition(menu(at: point) == nil, "Date covers must not expose the underlying photo menu")
         let monthStart = 60_000
         interaction.selection = url(monthStart, imageFolder)
         interaction.browsingDates = false

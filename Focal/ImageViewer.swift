@@ -59,6 +59,7 @@ struct PhotoCanvas: View {
     var onCropEnded: (() -> Void)?
     var onPreview: ((URL, CGImage) -> Void)?
     let onCrop: (CGRect) -> Void
+    var photoMenu: ((URL) -> NSMenu?)? = nil
 
     @Environment(\.displayScale) private var displayScale
     @State private var photo: DisplayPhoto?
@@ -85,7 +86,8 @@ struct PhotoCanvas: View {
                     let ready = !isCropping || photo.request.edit.geometry == edit.geometry
                     ImageSurface(photo: photo, url: url, zoom: $zoom, isZooming: isZooming,
                                  cropping: isCropping && ready, cropRect: cropRect, cropAspect: cropAspect,
-                                 onCropEnded: onCropEnded, onCrop: onCrop)
+                                 onCropEnded: onCropEnded, onCrop: onCrop,
+                                 photoMenu: !isCropping && photo.request.edit == edit ? photoMenu : nil)
                         .allowsHitTesting(current && ready)
                         .accessibilityHidden(!current)
                         .accessibilityLabel(photo.request.url.lastPathComponent)
@@ -172,6 +174,7 @@ private struct ImageSurface: NSViewRepresentable {
     let cropAspect: CGFloat?
     let onCropEnded: (() -> Void)?
     let onCrop: (CGRect) -> Void
+    let photoMenu: ((URL) -> NSMenu?)?
 
     func makeNSView(context: Context) -> ImageSurfaceView { ImageSurfaceView() }
 
@@ -180,6 +183,7 @@ private struct ImageSurface: NSViewRepresentable {
         view.onZoom = current ? { zoom = $0 } : nil
         view.onCrop = current ? onCrop : nil
         view.onCropEnded = current ? onCropEnded : nil
+        view.photoMenu = current ? photoMenu : nil
         view.update(photo: photo, url: url, zoom: cropping ? .fit : zoom,
                     cropping: cropping, cropRect: cropRect, cropAspect: cropAspect,
                     reduceMotion: isZooming || context.environment.accessibilityReduceMotion)
@@ -190,6 +194,7 @@ final class ImageSurfaceView: NSView {
     var onZoom: ((PhotoZoom) -> Void)?
     var onCrop: ((CGRect) -> Void)?
     var onCropEnded: (() -> Void)?
+    var photoMenu: ((URL) -> NSMenu?)?
     private var rendered: CGImage?
     private let imageLayer = CALayer()
     private let shade = CAShapeLayer()
@@ -239,6 +244,25 @@ final class ImageSurfaceView: NSView {
     var transitionPhoto: (url: URL, image: CGImage, rect: CGRect)? {
         guard let imageURL, imageURL == requestedURL, let rendered else { return nil }
         return (imageURL, rendered, presentedRect)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        guard visibleRect.contains(point), let photo = transitionPhoto, photo.rect.contains(point) else { return nil }
+        return photoMenu?(photo.url)
+    }
+
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == #selector(accessibilityPerformShowMenu) { return photoMenu != nil && transitionPhoto != nil }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard let photo = transitionPhoto, let menu = photoMenu?(photo.url) else { return false }
+        let area = visibleRect.intersection(photo.rect)
+        guard !area.isEmpty else { return false }
+        menu.popUp(positioning: nil, at: NSPoint(x: area.midX, y: area.midY), in: self)
+        return true
     }
 
     fileprivate func update(photo: DisplayPhoto, url: URL, zoom: PhotoZoom,

@@ -23,7 +23,8 @@ private struct ViewerHarness: View {
                     isZooming: state.zooming, onFitScale: { _, scale in state.fitScale = scale },
                     isAdjusting: state.adjusting,
                     cropRect: state.cropRect, cropAspect: state.aspect,
-                    onCropEnded: { state.cropGestures += 1 }) { state.cropRect = $0 }
+                    onCropEnded: { state.cropGestures += 1 }, onCrop: { state.cropRect = $0 },
+                    photoMenu: { NSMenu(title: $0.lastPathComponent) })
     }
 }
 
@@ -55,6 +56,17 @@ private struct ViewerHarness: View {
         else { fatalError("The viewer has no image layer") }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         precondition(original.rect == CGRect(x: 0, y: 20, width: 480, height: 320))
+        func menu(_ x: CGFloat, _ y: CGFloat) -> NSMenu? {
+            let point = view.convert(CGPoint(x: x, y: y), to: nil)
+            let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                                          timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                          eventNumber: 0, clickCount: 1, pressure: 1)!
+            return view.menu(for: event)
+        }
+        precondition(menu(240, 180)?.title == wide.lastPathComponent)
+        let showMenu = #selector(NSView.accessibilityPerformShowMenu)
+        precondition(view.isAccessibilitySelectorAllowed(showMenu))
+        precondition(menu(240, 10) == nil, "Letterboxing is not part of the photo")
         precondition(view.layer?.animation(forKey: "transition") == nil, "Initial load should not crossfade")
         eventually("Toolbar and canvas disagree about fit") {
             state.fitScale == 480 * window.backingScaleFactor / 3600
@@ -104,7 +116,11 @@ private struct ViewerHarness: View {
         state.url = tall
         hosting.layoutSubtreeIfNeeded()
         precondition(surface(in: hosting) === view && view.transitionPhoto == nil && imageLayer.contents != nil)
+        precondition(menu(240, 180) == nil, "A stale preview must not offer photo actions")
+        precondition(!view.isAccessibilitySelectorAllowed(showMenu))
         eventually("The portrait did not replace the landscape") { view.transitionPhoto?.url == tall }
+        precondition(menu(240, 180)?.title == tall.lastPathComponent)
+        precondition(menu(30, 180) == nil)
         eventually("The toolbar did not follow the portrait's fit scale") {
             state.fitScale == window.backingScaleFactor
         }
@@ -118,6 +134,7 @@ private struct ViewerHarness: View {
         }
         eventually("Rapid navigation lost the final selection") { view.transitionPhoto?.url == square }
         precondition(view.transitionPhoto?.image.width == 300)
+        precondition(menu(240, 180)?.title == square.lastPathComponent)
         precondition(view.layer?.animation(forKey: "transition") == nil, "Rapid navigation queued a fade")
         state.url = unreadable
         eventually("A failed load left a stale preview") { surface(in: hosting) == nil }
@@ -149,6 +166,8 @@ private struct ViewerHarness: View {
             precondition(state.cropRect == tracked && state.cropGestures == gestures + 1,
                          "Mouse up must preserve the selection and finish exactly one gesture")
         }
+        precondition(view.menu(for: event(.rightMouseDown, 0.5, 0.5)) == nil,
+                     "Crop gestures must not open a photo menu")
         func expect(_ expected: CGRect) {
             let result = state.cropRect
             precondition(abs(result.minX - expected.minX) < 0.001 && abs(result.minY - expected.minY) < 0.001

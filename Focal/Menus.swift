@@ -102,8 +102,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .open, .add: return true
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
-        case .reveal: return model.photoActions.activeURL != nil
-        case .edit: return model.photo != nil && !model.isEditing
+        case .reveal, .edit: return model.photoActions.activeURL != nil
         case .crop: return model.photo != nil && !model.isCropping
         case .undo: return model.canUndo
         case .redo: return model.canRedo
@@ -112,7 +111,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .next: return model.canNext
         case .info:
             item.title = model.isShowingInfo && !model.isEditing ? "Hide Info" : "Show Info"
-            return model.photo != nil && !model.isEditing
+            return model.photoActions.activeURL != nil
         case .zoomIn, .zoomOut:
             guard let fit = model.fitScale, !model.isCropping else { return false }
             return model.zoom.stepped(increasing: action == .zoomIn, fit: fit) != model.zoom
@@ -129,15 +128,15 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .add: window.present(); model.chooseFolders()
         case .remove: if let id = model.folder { model.removeFolder(id) }
         case .browse: model.browseParent()
-        case .reveal: model.photoActions.revealInFinder()
-        case .edit: model.beginEditing()
+        case .reveal: model.photoActions.perform(.reveal)
+        case .edit: model.photoActions.perform(.edit)
         case .crop: model.beginEditing(); model.beginCrop()
         case .undo: model.undo()
         case .redo: model.redo()
         case .revert: model.revert()
         case .previous: model.step(-1)
         case .next: model.step(1)
-        case .info: model.toggleInfo()
+        case .info: model.photoActions.perform(.info)
         case .zoomIn: model.stepZoom(increasing: true)
         case .zoomOut: model.stepZoom(increasing: false)
         case .fit: model.zoom = .fit

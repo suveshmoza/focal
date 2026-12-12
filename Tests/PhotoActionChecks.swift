@@ -19,7 +19,10 @@ struct PhotoActionChecks {
         let actions = model.photoActions
         let sharingMenu = NSMenu(title: "Share")
         actions.addSharing(to: sharingMenu)
-        actions.updateSharing(in: sharingMenu, target: actions.snapshot())
+        let toolbarItem = NSMenuToolbarItem(itemIdentifier: .init("share"))
+        toolbarItem.menu = sharingMenu
+        precondition(toolbarItem.menu.items.map(\.title) == ["Share…", "Export Edited Copy…"])
+        precondition(toolbarItem.menu.items.allSatisfy { $0.action != nil && $0.target === actions })
         sharingMenu.update()
         precondition(sharingMenu.items.count == 2 && sharingMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil)
@@ -34,18 +37,18 @@ struct PhotoActionChecks {
         try library.saveEdit(PhotoEdit(exposure: 0.5), for: selected)
         let grid = actions.snapshot()!
         precondition(grid.url == selected && grid.edit.exposure == 0.5)
-        actions.updateSharing(in: sharingMenu, target: actions.snapshot())
         sharingMenu.update()
         precondition(sharingMenu.items.allSatisfy(\.isEnabled), "A grid photo should allow sharing and export")
         precondition(sharingMenu.items.last?.keyEquivalent == "e" && sharingMenu.items.last?.keyEquivalentModifierMask == [.shift, .command])
+        checkMenus(model, selected: selected)
         model.changeLibraryView(.months)
+        precondition(actions.contextMenu(for: selected) == nil)
         precondition(actions.snapshot() == nil, "Hidden grid selection must not receive actions")
         model.openExternal(external)
         let finder = actions.snapshot()!
         precondition(finder.url == external.resolvingSymlinksInPath() && model.needsFolderAccess)
         model.beginEditing()
         precondition(actions.snapshot() == nil)
-        actions.updateSharing(in: sharingMenu, target: actions.snapshot())
         sharingMenu.update()
         precondition(sharingMenu.items.allSatisfy { !$0.isEnabled }, "Editing must disable file actions")
         model.cancelEditing()
@@ -61,6 +64,38 @@ struct PhotoActionChecks {
         } catch is CatalogError {}
         try await checkSharing(base)
         print("Photo action checks passed.")
+    }
+
+    static func checkMenus(_ model: Workspace, selected: URL) {
+        let actions = model.photoActions
+        let grid = actions.contextMenu(for: selected)!
+        grid.update()
+        let commands = grid.items.filter { !$0.isSeparatorItem }
+        precondition(commands.count == 7 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
+        precondition(commands.map(\.title) == ["Open", "Edit", "Show Info", "Copy Image", "Share…",
+                                               "Export Edited Copy…", "Reveal in Finder"])
+        precondition(grid.items.filter(\.isSeparatorItem).count == 2)
+        precondition(commands.allSatisfy {
+            guard let photo = $0.representedObject as? PhotoActionTarget else { return false }
+            return photo.url == selected && photo.edit.exposure == 0.5
+        })
+        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "c", "", "e", "r"])
+        precondition(grid.item(withTitle: "Copy Image")?.keyEquivalentModifierMask == .command)
+        precondition(grid.item(withTitle: "Reveal in Finder")?.keyEquivalentModifierMask == .command)
+        precondition(model.photo == nil)
+        model.selection = nil
+        grid.performActionForItem(at: grid.indexOfItem(withTitle: "Show Info"))
+        precondition(model.photo == selected && model.isShowingInfo)
+        let viewer = actions.contextMenu(for: selected)!
+        precondition(viewer.item(withTitle: "Open") == nil)
+        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 6)
+        viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Hide Info"))
+        precondition(!model.isShowingInfo && model.photo == selected)
+        model.backToLibrary()
+        grid.performActionForItem(at: grid.indexOfItem(withTitle: "Edit"))
+        precondition(model.photo == selected && model.isEditing && actions.contextMenu(for: selected) == nil)
+        model.cancelEditing()
+        model.backToLibrary()
     }
 
     static func checkClipboard(_ actions: PhotoActions, grid: PhotoActionTarget, missing: PhotoActionTarget) async throws {

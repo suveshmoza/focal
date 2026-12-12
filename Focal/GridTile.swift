@@ -29,6 +29,7 @@ private final class GridTileView: NSView {
     let caption = NSTextField(labelWithString: "")
     let unavailable = NSImageView()
     var openPhoto: (() -> Void)?
+    var photoMenu: (() -> NSMenu?)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -65,6 +66,17 @@ private final class GridTileView: NSView {
     override func accessibilityPerformPress() -> Bool {
         guard let openPhoto else { return false }
         openPhoto()
+        return true
+    }
+
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == #selector(accessibilityPerformShowMenu) { return photoMenu != nil }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard !visibleRect.isEmpty, let menu = photoMenu?() else { return false }
+        menu.popUp(positioning: nil, at: NSPoint(x: visibleRect.midX, y: visibleRect.midY), in: self)
         return true
     }
 }
@@ -111,9 +123,11 @@ final class GridPhotoTile: NSCollectionViewItem {
         }
     }
 
-    func display(_ item: PhotoItem, edit: PhotoEdit, pixels: Int, pipeline: ImagePipeline, open: @escaping () -> Void) {
+    func display(_ item: PhotoItem, edit: PhotoEdit, pixels: Int, pipeline: ImagePipeline,
+                 menu: (() -> NSMenu?)? = nil, open: @escaping () -> Void) {
         let next = Request(url: item.url, modified: item.modified, edit: edit, pixels: pixels)
         tile.openPhoto = open
+        tile.photoMenu = menu
         guard next != request else { return }
         let samePhoto = request?.url == item.url
         task?.cancel()
@@ -152,6 +166,7 @@ final class GridPhotoTile: NSCollectionViewItem {
         request = nil
         tile.surface.photo = nil
         tile.openPhoto = nil
+        tile.photoMenu = nil
         tile.unavailable.isHidden = true
         tile.caption.stringValue = ""
         tile.toolTip = nil
