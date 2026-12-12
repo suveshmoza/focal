@@ -1,6 +1,21 @@
 import AppKit
 import Foundation
 
+@MainActor
+private final class TestHistory: RecentPhotoHistory {
+    var maximumRecentDocumentCount = 3
+    var recentDocumentURLs = [URL]()
+    var visits = [URL]()
+
+    func noteNewRecentDocumentURL(_ url: URL) {
+        visits.append(url)
+        recentDocumentURLs.removeAll { $0 == url }
+        recentDocumentURLs.insert(url, at: 0)
+    }
+
+    func clearRecentDocuments(_ sender: Any?) { recentDocumentURLs.removeAll() }
+}
+
 /// Exercises document and library navigation without showing a window or selecting a real folder.
 @main
 @MainActor
@@ -52,6 +67,8 @@ struct WorkspaceChecks {
         let prefs = UserDefaults(suiteName: name)!
         defer { prefs.removePersistentDomain(forName: name) }
         let work = Workspace(library: library, preferences: prefs)
+        let history = TestHistory()
+        work.recents = RecentPhotos(model: work, controller: history)
 
         // AppKit copies menu items when opening the toolbar overflow.
         let zoom = PhotoZoomItem(model: work, window: nil)
@@ -121,10 +138,25 @@ struct WorkspaceChecks {
         try require(work.handleDrop([ten, two, alias, otherPhoto]) && work.total == 3 &&
                     work.photo == otherPhoto && !work.needsFolderAccess && library.folders.isEmpty,
                     "Multi-file onboarding must stay outside the library and deduplicate aliases")
+        work.didDisplay(otherPhoto)
+        work.didDisplay(otherPhoto)
         work.step(1)
+        work.didDisplay(otherPhoto)
+        work.didDisplay(two)
         try require(work.photo == two, "Finder selections use natural filename order")
         work.step(1)
         try require(work.photo == ten && !work.canNext, "Finder selections stop at the last supplied photo")
+        try require(history.visits == [otherPhoto, two], "Only successfully displayed photos enter Open Recent")
+        history.maximumRecentDocumentCount = 0
+        work.didDisplay(ten)
+        try require(history.visits.count == 2, "Respect disabled recent items")
+        history.maximumRecentDocumentCount = 3
+        let menu = work.recents.menu {}
+        try require(menu.items.first?.title == two.lastPathComponent, "Recents list should show the latest photo first")
+        menu.performActionForItem(at: 0)
+        try require(work.photo == two && work.total == 1 && work.needsFolderAccess, "Open Recent uses normal viewing")
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Clear Menu"))
+        try require(history.recentDocumentURLs.isEmpty, "Clear the system list")
         work.backToLibrary()
         let target = outside.resolvingSymlinksInPath().standardizedFileURL
         try require(work.handleDrop([outside]) && work.photo == target && work.needsFolderAccess &&

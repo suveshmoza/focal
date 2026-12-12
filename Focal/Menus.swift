@@ -35,6 +35,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
         let file = menu("File")
         add(.open, "Open Photos…", to: file, key: "o")
+        let recent = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
+        recent.submenu = model.recents.menu { [weak window] in window?.present() }
         add(.add, "Add Folder…", to: file, key: "o", modifiers: [.command,.shift])
         add(.browse, "Browse This Folder…", to: file)
         add(.remove, "Remove Folder from Library", to: file)

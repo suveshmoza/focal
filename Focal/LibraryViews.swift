@@ -223,6 +223,8 @@ struct FocalContent: View {
                                 cropRect: model.crop?.rect ?? CropDraft.full,
                                 cropAspect: model.crop?.ratio(for: model.sourceSize),
                                 onCropEnded: model.endCropDrag, onPreview: { url, image in
+                                    guard url == model.photo else { return }
+                                    model.didDisplay(url)
                                     previewImage = image
                                     photoTransition.previewReady(url, image: image)
                                 }, onCrop: model.moveCrop,

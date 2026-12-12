@@ -20,6 +20,8 @@ final class Workspace: ObservableObject {
     let library: PhotoLibrary
     lazy var photoActions = PhotoActions(model: self)
     lazy var fileOperations = PhotoFileOperations(model: self)
+    lazy var recents = RecentPhotos(model: self)
+    private var didRecordVisit = false
     @Published var folder: UUID?
     @Published var selectedPhotos = PhotoSelection()
     var selection: URL? {
@@ -328,6 +330,14 @@ final class Workspace: ObservableObject {
         return result == .orderedSame ? left.path < right.path : result == .orderedAscending
     }
 
+    // The canvas also publishes previews for zoom and color adjustments.
+    // Register just the first successful frame of each visit.
+    func didDisplay(_ url: URL) {
+        guard photo == url, !didRecordVisit else { return }
+        didRecordVisit = true
+        recents.note(url)
+    }
+
     func openFromGrid(_ url: URL) {
         guard finishEditingBeforeLeaving() else { return }
         clearNavigation()
@@ -413,6 +423,7 @@ final class Workspace: ObservableObject {
     }
 
     private func show(_ url: URL) {
+        didRecordVisit = false
         if photo != url { fitScale = nil }
         isZooming = false
         photo = url
