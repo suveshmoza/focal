@@ -112,7 +112,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .find: return window.libraryControls.available
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
-        case .reveal, .edit: return model.photoActions.activeURL != nil
+        case .reveal: return model.photoActions.hasSelection
+        case .edit: return model.photoActions.activeURL != nil
         case .crop: return model.photo != nil && !model.isCropping
         case .undo:
             if let text = editingText {

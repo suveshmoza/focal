@@ -62,12 +62,15 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     func contextMenu(for url: URL) -> NSMenu? {
         guard !model.isEditing else { return nil }
         let menu = NSMenu(title: url.lastPathComponent)
+        let pinned: Any
         if let group = group(), group.selection.primary == url {
+            pinned = group
             add(.open, "Open", "photo", "\r", to: menu, target: group)
             menu.addItem(.separator())
             add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: group)
         } else {
             guard let target = snapshot(), target.url == url else { return nil }
+            pinned = target
             if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
             add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
             add(.info, model.isShowingInfo ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
@@ -75,8 +78,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
             addSharing(to: menu, target: target)
             menu.addItem(.separator())
-            add(.reveal, "Reveal in Finder", "folder", "r", to: menu, target: target)
         }
+        add(.reveal, "Reveal in Finder", "folder", "r", to: menu, target: pinned)
         return menu
     }
 
@@ -104,7 +107,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let single = item.representedObject is PhotoActionTarget || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
         switch command {
-        case .share, .open: return any && !preparing
+        case .share, .reveal, .open: return any && !preparing
         case .export: return single && !model.isExporting
         default: return single
         }
@@ -135,7 +138,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         case .copyImage: copyImage(photo)
         case .share: share([photo])
         case .export: model.exportCopy(photo)
-        case .reveal: revealInFinder(photo)
+        case .reveal: revealInFinder([photo])
         }
     }
 
@@ -146,14 +149,18 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             model.openFromGrid(primary)
             return
         }
-        guard command == .share else { return }
+        guard [.share, .reveal].contains(command) else { return }
         preparing = true
         Task { [model] in
             defer { preparing = false }
             do {
                 let targets = try await targets(for: group.selection, access: group.access)
                 guard !model.isEditing else { return }
-                share(targets)
+                switch command {
+                case .share: share(targets)
+                case .reveal: revealInFinder(targets)
+                default: break
+                }
             } catch { model.message("Couldn’t Prepare Photos", error.localizedDescription) }
         }
     }
@@ -223,10 +230,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return operation
     }
 
-    private func revealInFinder(_ target: PhotoActionTarget) {
+    private func revealInFinder(_ targets: [PhotoActionTarget]) {
         Task { [model] in
             do {
-                try await Self.reveal(target) { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+                try await Self.reveal(targets) { NSWorkspace.shared.activateFileViewerSelecting($0) }
             } catch {
                 model.message("Couldn’t Reveal Photo", error.localizedDescription)
             }
@@ -234,14 +241,20 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     static func reveal(_ target: PhotoActionTarget, select: (URL) -> Void) async throws {
-        defer { withExtendedLifetime(target) {} }
-        let url = target.url
-        let available = await Task.detached {
-            FileManager.default.isReadableFile(atPath: url.path)
+        try await reveal([target]) { select($0[0]) }
+    }
+
+    static func reveal(_ targets: [PhotoActionTarget], select: ([URL]) -> Void) async throws {
+        defer { withExtendedLifetime(targets) {} }
+        let urls = try await Task.detached(priority: .userInitiated) {
+            try targets.map { target in
+                let url = target.url
+                guard FileManager.default.isReadableFile(atPath: url.path) else {
+                    throw CatalogError(message: "“\(url.lastPathComponent)” is unavailable. Check the file location or reconnect its drive.")
+                }
+                return url
+            }
         }.value
-        guard available else {
-            throw CatalogError(message: "“\(url.lastPathComponent)” is unavailable. Check the file location or reconnect its drive.")
-        }
-        select(url)
+        select(urls)
     }
 }

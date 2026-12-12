@@ -65,13 +65,14 @@ struct PhotoActionChecks {
         let menu = actions.contextMenu(for: second)!
         menu.update()
         precondition(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-                     == ["Open", "Share…"])
+                     == ["Open", "Share…", "Reveal in Finder"])
         sharingMenu.update()
         precondition(sharingMenu.items[0].isEnabled && !sharingMenu.items[1].isEnabled)
         let batch = try await actions.targets(for: group, access: model.accessForAction(at: selected))
         model.selection = selected
         precondition(batch.map(\.url) == [selected, second])
         precondition(batch.map(\.edit.exposure) == [0.5, 0])
+        try await PhotoActions.reveal(batch) { precondition($0 == group.urls) }
         let providers = batch.map(PhotoShare.provider(for:))
         precondition(providers.count == 2 && providers.last?.suggestedName == "Second.png")
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "Open"))
