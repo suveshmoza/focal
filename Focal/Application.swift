@@ -239,8 +239,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             switch current {
             case "library":
                 // Keep the toggle against the sidebar divider as it moves.
-                ids = ["space", "sidebar", "separator", "space", "libraryView", "space",
-                       "thumbnailSize", "gap", "add", "open"]
+                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize"]
             case "viewer": ids = ["back","space","previous","next","zoom","edit","export"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
@@ -250,7 +249,6 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 let identifier: NSToolbarItem.Identifier
                 switch id {
                 case "space": identifier = .flexibleSpace
-                case "gap": identifier = .space
                 case "separator": identifier = .sidebarTrackingSeparator
                 default: identifier = NSToolbarItem.Identifier(id)
                 }
@@ -281,8 +279,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","editMode","open","add","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
-            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .space, .sidebarTrackingSeparator]
+        ["sidebar","libraryView","thumbnailSize","editMode","back","previous","next","zoom","edit","export","cancel","done","undo","redo"]
+            .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
@@ -308,8 +306,6 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         let spec: (String, String)
         switch id.rawValue {
         case "sidebar": spec = ("Toggle Sidebar","sidebar.left")
-        case "open": spec = ("Open Photo…","photo.badge.plus")
-        case "add": spec = ("Add Folder…","folder.badge.plus")
         case "back": spec = ("Back to Library","chevron.backward")
         case "previous": spec = ("Previous Photo","chevron.left")
         case "next": spec = ("Next Photo","chevron.right")
@@ -360,8 +356,6 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         if model.isEditing { window?.makeFirstResponder(nil) }
         switch id {
         case "sidebar": toggleSidebar()
-        case "open": model.choosePhoto()
-        case "add": model.chooseFolders()
         case "back": model.backToLibrary()
         case "previous": model.step(-1)
         case "next": model.step(1)

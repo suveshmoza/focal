@@ -49,17 +49,24 @@ struct LibrarySidebar: View {
         }
         .listStyle(.sidebar)
         .scrollControls {
-            HStack {
-                Button(action: model.chooseFolders) {
-                    Label("Add Folder…", systemImage: "folder.badge.plus")
-                }
-                .buttonStyle(.borderless)
-                Spacer()
+            VStack(alignment: .leading, spacing: 0) {
+                sidebarAction("Add Folder…", systemImage: "folder.badge.plus", action: model.chooseFolders)
+                sidebarAction("Open Photo…", systemImage: "photo.badge.plus", action: model.choosePhoto)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 45)
+            .buttonStyle(.borderless)
+            .padding(.vertical, 7)
         }
         .frame(minWidth: 168)
+    }
+
+    private func sidebarAction(_ title: LocalizedStringKey, systemImage: String,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+        }
     }
 }
 
