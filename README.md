@@ -16,17 +16,17 @@ To view a single photo without adding its folder to the library, drag the photo 
 
 ## Using Focal
 
-- **Library.** All Photos includes supported images in your chosen folders and subfolders, newest modification date first. Select a folder in the sidebar to filter. Use the toolbar slider to resize thumbnails. Control-click a folder and choose **Remove from Library** to remove its listing and preserve its files.
-- **Browse by date.** Use **Years**, **Months**, or **All Photos** in the center of the toolbar. Select a year to jump to its months, then select a month to reveal its newest photo in the grid. The views use each file’s modification date and respect the selected folder.
-- **Viewer.** Double-click a thumbnail, or select it and press Return. Left and Right follow the grid order when you open from the library. From Finder, they browse the immediate folder in natural filename order. For a folder outside your library, **Browse This Folder…** grants access for the viewing session. Escape returns to the library.
-- **Zoom.** Use the − and + buttons, drag the slider, or pinch to zoom. Drag or scroll to pan. Press ⌘0 to fit the photo to the window or ⌘1 for actual pixels.
-- **Photo info.** Click **Info** or press ⌘I to see the original dimensions, file details, and available camera settings. The sidebar updates as you browse. Press Escape once to close it and again to return to the library.
-- **Motion.** Photos expand from the grid and return to the thumbnail of the last photo you viewed. The arrow keys and toolbar arrows switch photos without animation. Enable **Reduce Motion** in **System Settings → Accessibility → Display** to skip zoom and slide animations.
-- **Adjust.** Press ⌘E to edit. Use the histogram and the Light and Color controls to adjust exposure, highlights, shadows, contrast, saturation, and warmth. Drag a slider or type a value. Click the reset arrow beside a changed value to clear it. Hold M or click **Compare** to see the original.
-- **Crop.** Press ⌘K or select **Crop** to rotate, flip, and reframe. Choose a ratio and orientation or use **Freeform** for independent edges. Drag the frame to move it, resize it with the handles, or enter edge percentages. The bottom bar shows the output dimensions. Return applies the crop and Escape discards it. Reopen Crop to expand the last frame.
-- **Save edits.** Use ⌘Z and ⇧⌘Z for undo and redo. Each slider drag is one change. Click **Done** to save your adjustments and any pending crop. Focal stores these edits on your Mac, separate from the original photo. **Cancel** restores the state at the start of the editing session. Choose **Revert to Original** and click **Done** to clear saved edits.
-- **Export.** Press ⇧⌘E to save an edited JPEG or PNG at the source image’s resolution after cropping. Focal protects the original, including when another path points to the same file.
-- **Files and storage.** The viewer handles JPEG, HEIC/HEIF, PNG, TIFF, and WebP still photos. Focal keeps folder bookmarks, a SQLite index, and edit recipes inside its sandbox. It loads thumbnails on demand and caps the persistent thumbnail cache at 256 MiB. The app uses Apple frameworks and system SQLite.
+| Feature | How to use it | Shortcut |
+| --- | --- | --- |
+| Photo library | Click **Add Folder…** in the sidebar to include photos from a folder and its subfolders. | <kbd>⇧⌘O</kbd> |
+| Browse by date | Switch between **Years**, **Months**, and **All Photos** in the toolbar. | — |
+| Browse photos | Double-click a thumbnail, then use the arrows to follow the grid order. | <kbd>←</kbd> <kbd>→</kbd> |
+| Browse from Finder | If prompted, choose **Browse This Folder…** → **Browse Folder**. The arrows now work without adding the folder to your library. | <kbd>←</kbd> <kbd>→</kbd> |
+| Zoom and pan | Pinch or use the zoom slider. Drag to pan while zoomed in. | <kbd>⌘+</kbd> <kbd>⌘−</kbd> |
+| Photo details | Click **Info** to see dimensions, file details, and camera settings. | <kbd>⌘I</kbd> |
+| Light and color | Click **Edit** to adjust exposure, contrast, and color. **Done** saves edits separately from the original. | <kbd>⌘E</kbd> |
+| Crop and rotate | Choose **Edit → Crop** to reframe, rotate, or flip the photo. | <kbd>⌘K</kbd> |
+| Export a copy | Choose **File → Export Edited Copy…** to save a JPEG or PNG. | <kbd>⇧⌘E</kbd> |
 
 ## Build and test
 
