@@ -1,14 +1,22 @@
-# Focal
+<p align="center">
+  <img src="Focal/Assets.xcassets/FocalMark.imageset/focal.svg" width="128" height="128" alt="Focal logo">
+</p>
 
-Focal is a native photo viewer and non-destructive editor for macOS 14 and later. Open `dist/Focal.app` to get started.
+<h1 align="center">Focal</h1>
 
-On the welcome screen, click **Choose Folders…** or drag one or more folders into the window. Focal remembers these folders and includes their subfolders. Your originals stay in place.
+<p align="center">A native photo viewer and non-destructive editor for macOS 14 and later.</p>
+
+![Focal’s photo library, folder viewer, color adjustments, timeline, and crop tools](docs/images/focal-preview.jpg)
+
+## Getting started
+
+Open `dist/Focal.app`. On the welcome screen, click **Choose Folders…** or drag one or more folders into the window. Focal remembers these folders and includes their subfolders. Your originals stay in place.
 
 To view a single photo without adding its folder to the library, drag the photo into the window, click **Open a Photo…**, or use **Open With → Focal** in Finder.
 
 ## Using Focal
 
-- **Library.** All Photos includes supported images in your chosen folders and subfolders, newest modification date first. Select a folder in the sidebar to filter. Use the slider beneath the grid to resize thumbnails. Control-click a folder and choose **Remove from Library** to remove its listing and preserve its files.
+- **Library.** All Photos includes supported images in your chosen folders and subfolders, newest modification date first. Select a folder in the sidebar to filter. Use the toolbar slider to resize thumbnails. Control-click a folder and choose **Remove from Library** to remove its listing and preserve its files.
 - **Browse by date.** Use **Years**, **Months**, or **All Photos** in the center of the toolbar. Select a year to jump to its months, then select a month to reveal its newest photo in the grid. The views use each file’s modification date and respect the selected folder.
 - **Viewer.** Double-click a thumbnail, or select it and press Return. Left and Right follow the grid order when you open from the library. From Finder, they browse the immediate folder in natural filename order. For a folder outside your library, **Browse This Folder…** grants access for the viewing session. Escape returns to the library.
 - **Zoom.** Use the − and + buttons, drag the slider, or pinch to zoom. Drag or scroll to pan. Press ⌘0 to fit the photo to the window or ⌘1 for actual pixels.
