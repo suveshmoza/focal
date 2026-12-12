@@ -163,8 +163,6 @@ final class ImageSurfaceView: NSView {
     private let outline = CAShapeLayer()
     private let handles = CAShapeLayer()
     private var requestedURL: URL?
-    private var lastRequestTime: CFTimeInterval = 0
-    private var crossfade = false
     private var reduceMotion = false
     private var imageURL: URL?
     private var fullSize = CGSize.zero
@@ -213,13 +211,7 @@ final class ImageSurfaceView: NSView {
                             cropping: Bool, cropRect: CGRect, cropAspect: CGFloat?, reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
         if requestedURL != url {
-            let now = CACurrentMediaTime()
-            let event = NSApp?.currentEvent
-            let held = event?.type == .keyDown && event?.isARepeat == true
-            crossfade = !held && now - lastRequestTime > 0.15
             requestedURL = url
-            lastRequestTime = now
-            layer?.removeAnimation(forKey: "transition")
             cropDrag = nil
             previousPoint = nil
         }
@@ -237,12 +229,6 @@ final class ImageSurfaceView: NSView {
         self.cropAspect = cropAspect
         if reduceMotion || cropping || resizing || switching {
             imageLayer.removeAnimation(forKey: "zoom")
-        }
-        if switching, imageURL != nil, crossfade, !reduceMotion {
-            let fade = CATransition()
-            fade.type = .fade
-            fade.duration = 0.125
-            layer?.add(fade, forKey: "transition")
         }
         imageURL = url
         fullSize = photo.fullSize

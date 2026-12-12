@@ -90,6 +90,8 @@ private struct ViewerHarness: View {
         precondition(surface(in: hosting) === view && view.transitionPhoto == nil && imageLayer.contents != nil)
         eventually("The portrait did not replace the landscape") { view.transitionPhoto?.url == tall }
         precondition(view.transitionPhoto?.rect == CGRect(x: 120, y: 0, width: 240, height: 360))
+        precondition(view.layer?.animation(forKey: "transition") == nil && imageLayer.animation(forKey: "zoom") == nil,
+                     "A single navigation step should replace the photo without animation")
 
         for url in [wide, square, unreadable, tall, square] {
             state.url = url
