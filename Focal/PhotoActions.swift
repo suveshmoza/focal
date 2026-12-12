@@ -27,7 +27,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     var activeURL: URL? {
         guard !model.isEditing else { return nil }
         if let photo = model.photo { return photo }
-        guard model.libraryView == .allPhotos, let url = model.selection,
+        guard model.libraryView == .allPhotos, model.selectedPhotos.count == 1, let url = model.selection,
               model.library.accessCovering(url) != nil else { return nil }
         return url
     }

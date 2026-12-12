@@ -20,7 +20,12 @@ final class Workspace: ObservableObject {
     let library: PhotoLibrary
     lazy var photoActions = PhotoActions(model: self)
     @Published var folder: UUID?
-    @Published var selection: URL?
+    @Published var selectedPhotos = PhotoSelection()
+    var selection: URL? {
+        get { selectedPhotos.primary }
+        set { selectedPhotos = PhotoSelection(newValue) }
+    }
+
     @Published private(set) var sort: LibrarySort
     @Published private(set) var ascending: Bool
     @Published private(set) var searchInput = ""
@@ -95,6 +100,9 @@ final class Workspace: ObservableObject {
     var librarySubtitle: String {
         let count = libraryCount
         let text = count == 1 ? "1 photo" : "\(count.formatted()) photos"
+        if libraryView == .allPhotos, selectedPhotos.count > 0 {
+            return "\(text) · \(selectedPhotos.count.formatted()) selected"
+        }
         return library.isIndexing ? "\(text) · Indexing…" : text
     }
 

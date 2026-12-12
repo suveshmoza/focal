@@ -2,8 +2,14 @@ import AppKit
 import SwiftUI
 
 @MainActor private final class Interaction: ObservableObject {
-    @Published var selection: URL?
+    @Published var selectedPhotos = PhotoSelection()
+    var selection: URL? {
+        get { selectedPhotos.primary }
+        set { selectedPhotos = PhotoSelection(newValue) }
+    }
     @Published var folder: UUID?
+    @Published var search = ""
+    @Published var ascending = false
     @Published var overlap = EdgeInsets()
     @Published var gridVisible = true
     @Published var browsingDates = false
@@ -16,8 +22,9 @@ private struct GridHarness: View {
     @ObservedObject var interaction: Interaction
     let pipeline: ImagePipeline
     var body: some View {
-        PhotoGrid(library: library, query: LibraryQuery(folder: interaction.folder), cellSize: 140,
-                  overlap: interaction.overlap, selection: $interaction.selection,
+        let query = LibraryQuery(folder: interaction.folder, search: interaction.search, ascending: interaction.ascending)
+        PhotoGrid(library: library, query: query, cellSize: 140,
+                  overlap: interaction.overlap, selection: $interaction.selectedPhotos,
                   isPresented: interaction.gridVisible, isBrowsingDates: interaction.browsingDates,
                   imagePipeline: pipeline, onRestoredTile: { tile in
             guard let url = tile.url, let root = tile.view.window?.contentView else { return }
@@ -158,6 +165,41 @@ private struct GridHarness: View {
         precondition(collection.selectionIndexPaths == [adjacent])
         precondition(menu(at: point, controlClick: true)?.title == url(openedIndex, imageFolder).lastPathComponent)
         precondition(collection.selectionIndexPaths == [anchor] && interaction.opened == nil)
+        func click(_ index: Int, modifiers: NSEvent.ModifierFlags) {
+            let frame = layout.layoutAttributesForItem(at: IndexPath(item: index, section: 0))!.frame
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: collection.convert(point, to: nil),
+                                          modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                                          context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            collection.mouseDown(with: event)
+        }
+        click(openedIndex + 2, modifiers: .command)
+        precondition(interaction.selectedPhotos.urls == [url(openedIndex, imageFolder), url(openedIndex + 2, imageFolder)])
+        click(openedIndex + 2, modifiers: .command)
+        precondition(interaction.selectedPhotos.count == 1)
+        click(openedIndex + 2, modifiers: .shift)
+        let range = (openedIndex...openedIndex + 2).map { url($0, imageFolder) }
+        precondition(interaction.selectedPhotos.urls == range)
+        key(123, "\u{F702}", in: collection, window: window, modifiers: .shift)
+        precondition(interaction.selectedPhotos.urls == Array(range.prefix(2)))
+        key(124, "\u{F703}", in: collection, window: window, modifiers: .shift)
+        precondition(interaction.selectedPhotos.urls == range)
+        precondition(menu(at: point)?.title == range.first?.lastPathComponent)
+        precondition(interaction.selectedPhotos.urls == range, "Right-click collapsed an existing selection")
+        key(36, "\r", in: collection, window: window)
+        precondition(interaction.opened == range.first && interaction.selectedPhotos.urls == range)
+        interaction.gridVisible = false
+        spin(for: 0.03)
+        interaction.gridVisible = true
+        spin(for: 0.04)
+        precondition(collection.selectionIndexPaths.count == 3 && interaction.selectedPhotos.urls == range)
+        precondition(abs(savedY - scroll.contentView.documentVisibleRect.minY) < 1, "Opening a selection lost its position")
+        key(53, "\u{1b}", in: collection, window: window)
+        precondition(interaction.selectedPhotos.count == 0 && collection.selectionIndexPaths.isEmpty)
+        click(openedIndex + 2, modifiers: .command)
+        click(openedIndex + 3, modifiers: .command)
+        precondition(menu(at: point)?.title == range.first?.lastPathComponent && interaction.selectedPhotos.count == 1,
+                     "Right-click outside the selection should replace the group")
         for width: CGFloat in [940, 830, 760, 830, 940, 1000] {
             hosting.frame = NSRect(x: pane.bounds.width - width, y: 0, width: width, height: pane.bounds.height)
             spin(for: 0.02)
@@ -243,6 +285,42 @@ private struct GridHarness: View {
             precondition(abs(scroll.contentView.documentVisibleRect.minY + insets.top) < 1,
                          "Folder changes should reveal the first row below the toolbar")
         }
+        interaction.search = "00000"
+        spin(for: 0.04)
+        precondition(collection.numberOfItems(inSection: 0) == 10)
+        collection.selectAll(nil)
+        precondition(interaction.selectedPhotos.urls == (0..<10).map { url($0, imageFolder) })
+        interaction.ascending = true
+        let reorderedBy = ProcessInfo.processInfo.systemUptime + 3
+        while interaction.selectedPhotos.urls.first != url(9, imageFolder) {
+            precondition(ProcessInfo.processInfo.systemUptime < reorderedBy, "Selection did not follow sort order")
+            spin(for: 0.01)
+        }
+        precondition(interaction.selectedPhotos.urls == (0..<10).reversed().map { url($0, imageFolder) })
+        interaction.selection = nil
+        interaction.search = ""
+        interaction.ascending = false
+        spin(for: 0.04)
+        interaction.opened = nil
+        let started = ProcessInfo.processInfo.systemUptime
+        collection.selectAll(nil)
+        let selectedAt = ProcessInfo.processInfo.systemUptime
+        key(36, "\r", in: collection, window: window)
+        while interaction.selectedPhotos.count < total {
+            precondition(ProcessInfo.processInfo.systemUptime - started < 8, "Bulk selection did not settle")
+            spin(for: 0.01)
+        }
+        precondition(interaction.selectedPhotos.urls.first == url(0, imageFolder))
+        precondition(interaction.selectedPhotos.urls.last == lastURL)
+        precondition(interaction.opened == interaction.selection, "Return during Select All lost the open request")
+        precondition(collection.visibleItems().count < 120, "Select All instantiated off-screen cells")
+        print(String(format: "Select All across %d photos: %.2f ms on main, %.3f s to resolve URLs.",
+                     total, (selectedAt - started) * 1000, ProcessInfo.processInfo.systemUptime - started))
+        key(53, "\u{1b}", in: collection, window: window)
+        collection.selectAll(nil)
+        key(53, "\u{1b}", in: collection, window: window)
+        spin(for: 0.05)
+        precondition(interaction.selectedPhotos.count == 0 && collection.selectionIndexPaths.isEmpty)
         let sorted = elapsed.sorted()
         let p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
         print(String(format: "Warm catalog open to first drawable thumbnail in a new window: %.3f s.", windowSeconds))
@@ -258,7 +336,7 @@ private struct GridHarness: View {
         let db = try LibraryDatabase(path: databaseURL.path)
         try db.run("""
             WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n+1<?)
-            INSERT INTO photos(path, modified) SELECT ? || printf('%06d.png',n), 1 FROM seq
+            INSERT INTO photos(path, modified, filename) SELECT ? || printf('%06d.png',n), 1, printf('%06d.png',n) FROM seq
             """, [.integer(total), .text(folder.path + "/")])
         let source = folder.appendingPathComponent("source.png")
         let raster = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8,
@@ -297,8 +375,9 @@ private struct GridHarness: View {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
-    @MainActor static func key(_ code: UInt16, _ text: String, in collection: NSCollectionView, window: NSWindow) {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+    @MainActor static func key(_ code: UInt16, _ text: String, in collection: NSCollectionView, window: NSWindow,
+                               modifiers: NSEvent.ModifierFlags = []) {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
                                      windowNumber: window.windowNumber, context: nil, characters: text,
                                      charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
         collection.keyDown(with: event)

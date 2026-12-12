@@ -18,10 +18,15 @@ private extension NSScrollView {
 }
 
 private final class PhotoCollectionView: NSCollectionView {
-    var openAt: ((IndexPath) -> Void)?
-    var choseAt: ((IndexPath) -> Void)?
+    var openAt: ((IndexPath, PhotoSelection?) -> Void)?
+    var selectionAt: ((Int) -> PhotoSelection?)?
+    var chooseAt: ((Int, NSEvent.ModifierFlags) -> Void)?
+    var chooseAll: (() -> Void)?
+    var clearSelection: (() -> Void)?
+    var primaryIndex: Int?
     var menuAt: ((IndexPath) -> NSMenu?)?
     var didReflow: (() -> Void)?
+    private var beforeClick: PhotoSelection?
     private var laidOutWidth: CGFloat = 0
     override var acceptsFirstResponder: Bool { true }
 
@@ -35,7 +40,31 @@ private final class PhotoCollectionView: NSCollectionView {
     }
 
     @objc func doubleClick(_ recognizer: NSClickGestureRecognizer) {
-        if let path = indexPathForItem(at: recognizer.location(in: self)) { openAt?(path) }
+        if let path = indexPathForItem(at: recognizer.location(in: self)) { openAt?(path, beforeClick) }
+        beforeClick = nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.clickCount == 1 { beforeClick = nil }
+        if let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)) {
+            if flags == .shift || flags == .command || flags == [.command, .shift] {
+                window?.makeFirstResponder(self)
+                chooseAt?(path.item, flags)
+                return
+            }
+            // AppKit collapses a group on the first unmodified click. A
+            // double-click should still open the group the user clicked in.
+            if flags.isEmpty && event.clickCount == 1 {
+                beforeClick = selectionAt?(path.item)
+                if beforeClick != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval) { [weak self] in
+                        self?.beforeClick = nil
+                    }
+                }
+            }
+        }
+        super.mouseDown(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -58,17 +87,19 @@ private final class PhotoCollectionView: NSCollectionView {
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        guard modifiers.isEmpty, numberOfSections > 0 else {
+        guard (modifiers.isEmpty || modifiers == .shift), numberOfSections > 0 else {
             super.keyDown(with: event)
             return
         }
-        let selected = selectionIndexPaths.first
         let count = numberOfItems(inSection: 0)
         let columns = (collectionViewLayout as? PhotoGridLayout)?.columns ?? 1
         let offset: Int
         switch event.keyCode {
+        case 53 where modifiers.isEmpty:
+            clearSelection?()
+            return
         case 36, 76, 49:
-            if let selected { openAt?(selected) }
+            if let primaryIndex { openAt?(IndexPath(item: primaryIndex, section: 0), nil) }
             return
         case 123: offset = -1
         case 124: offset = 1
@@ -79,12 +110,12 @@ private final class PhotoCollectionView: NSCollectionView {
             return
         }
         guard count > 0 else { return }
-        let destination = min(count - 1, max(0, selected.map { $0.item + offset } ?? 0))
-        let path = IndexPath(item: destination, section: 0)
-        selectionIndexPaths = [path]
-        reveal(path, .fully)
-        choseAt?(path)
+        let destination = min(count - 1, max(0, primaryIndex.map { $0 + offset } ?? 0))
+        chooseAt?(destination, modifiers)
+        reveal(IndexPath(item: destination, section: 0), .fully)
     }
+
+    override func selectAll(_ sender: Any?) { chooseAll?() }
 }
 
 struct PhotoGrid: NSViewRepresentable {
@@ -92,7 +123,7 @@ struct PhotoGrid: NSViewRepresentable {
     let query: LibraryQuery
     let cellSize: CGFloat
     let overlap: EdgeInsets
-    @Binding var selection: URL?
+    @Binding var selection: PhotoSelection
     var isPresented: Bool = true
     var isBrowsingDates: Bool = false
     var imagePipeline: ImagePipeline = .shared
@@ -114,7 +145,7 @@ struct PhotoGrid: NSViewRepresentable {
         collection.backgroundColors = [.clear]
         collection.isSelectable = true
         collection.allowsEmptySelection = true
-        collection.allowsMultipleSelection = false
+        collection.allowsMultipleSelection = true
         collection.setAccessibilityLabel("Photo library")
         let coordinator = context.coordinator
         collection.collectionViewLayout = coordinator.layout
@@ -125,8 +156,11 @@ struct PhotoGrid: NSViewRepresentable {
         doubleClick.numberOfClicksRequired = 2
         doubleClick.delaysPrimaryMouseButtonEvents = false
         collection.addGestureRecognizer(doubleClick)
-        collection.openAt = { [weak coordinator] in coordinator?.open($0) }
-        collection.choseAt = { [weak coordinator] in coordinator?.select($0) }
+        collection.openAt = { [weak coordinator] in coordinator?.open($0, beforeClick: $1) }
+        collection.selectionAt = { [weak coordinator] in coordinator?.group(at: $0) }
+        collection.chooseAt = { [weak coordinator] in coordinator?.choose($0, modifiers: $1) }
+        collection.chooseAll = { [weak coordinator] in coordinator?.selectAll() }
+        collection.clearSelection = { [weak coordinator] in coordinator?.select([]) }
         collection.menuAt = { [weak coordinator] in coordinator?.menu(at: $0) }
         collection.didReflow = { [weak coordinator] in coordinator?.scheduleRestore() }
         scroll.documentView = collection
@@ -156,7 +190,11 @@ struct PhotoGrid: NSViewRepresentable {
         private var parent: PhotoGrid
         private var appliedRevision: Int?
         private var count = 0
-        private var selectedURL: URL?
+        private var selected = PhotoSelection()
+        private var indexes = IndexSet()
+        private var anchor: Int?
+        private var selectionTask: Task<Void, Never>?
+        private var pendingOpen: IndexPath?
         private var pages: [Int: [PhotoItem]] = [:]
         private var recentPages: [Int] = []
         private let pageSize = 128
@@ -175,7 +213,7 @@ struct PhotoGrid: NSViewRepresentable {
             }
             let changedQuery = parent.query != next.query || parent.library !== next.library
             let changedSize = layout.preferredSide != next.cellSize
-            let changedSelection = next.selection != selectedURL
+            let changedSelection = next.selection != selected
             parent = next
             layout.preferredSide = next.cellSize
             if changedQuery || appliedRevision == nil {
@@ -206,7 +244,8 @@ struct PhotoGrid: NSViewRepresentable {
             if returning || fromDates {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.parent.isPresented, !self.parent.isBrowsingDates,
-                          let collection = self.collection else { return }
+                          let collection = self.collection,
+                          !(collection.window?.firstResponder is NSTextView) else { return }
                     collection.window?.makeFirstResponder(collection)
                 }
             }
@@ -225,13 +264,19 @@ struct PhotoGrid: NSViewRepresentable {
                       let collection = self.collection, let scroll = collection.enclosingScrollView else { return }
                 collection.window?.contentView?.layoutSubtreeIfNeeded()
                 scroll.scrollGrid(to: viewport.minY)
-                self.reconcileSelection(reveal: .ifHidden)
+                if self.parent.selection != self.selected {
+                    self.reconcileSelection()
+                }
+                if self.selected.count == 1, let index = collection.primaryIndex {
+                    collection.reveal(IndexPath(item: index, section: 0), .ifHidden)
+                }
                 if abs(viewport.width - scroll.contentSize.width) < 1 {
                     self.libraryViewport = nil
                     if let onRestoredTile = self.parent.onRestoredTile,
-                       let path = collection.selectionIndexPaths.first {
+                       let index = collection.primaryIndex {
+                        let path = IndexPath(item: index, section: 0)
                         collection.layoutSubtreeIfNeeded()
-                        if let tile = collection.item(at: path) as? GridPhotoTile, tile.url == self.selectedURL {
+                        if let tile = collection.item(at: path) as? GridPhotoTile, tile.url == self.selected.primary {
                             onRestoredTile(tile)
                         }
                     }
@@ -274,14 +319,51 @@ struct PhotoGrid: NSViewRepresentable {
         }
 
         private func reconcileSelection(reveal: PhotoCollectionView.Reveal? = nil) {
-            guard let collection else { return }
-            selectedURL = parent.selection
-            var paths: Set<IndexPath> = []
-            if let selectedURL, let index = parent.library.index(of: selectedURL, in: parent.query), index < count {
-                paths.insert(IndexPath(item: index, section: 0))
+            selectionTask?.cancel()
+            pendingOpen = nil
+            let target = parent.selection
+            selected = target
+            let library = parent.library
+            let query = parent.query
+            if target.count < 8 {
+                let rows = target.urls.compactMap { url in
+                    library.index(of: url, in: query).map { ($0, url) }
+                }.sorted { $0.0 < $1.0 }
+                restore(rows, matching: target, reveal: reveal)
+                return
             }
-            if collection.selectionIndexPaths != paths { collection.selectionIndexPaths = paths }
-            if let reveal, let path = paths.first { collection.reveal(path, reveal) }
+            // Reordering or rescanning must not retarget a selection by row.
+            // Bulk lookup avoids walking all preceding rows once per URL.
+            selectionTask = Task { [weak self] in
+                do {
+                    let urls = await Task.detached { Set(target.urls) }.value
+                    try Task.checkCancellation()
+                    let rows = try await library.indexedURLs(of: urls, in: query)
+                    guard !Task.isCancelled, self?.parent.selection == target else { return }
+                    self?.restore(rows, matching: target, reveal: reveal)
+                } catch {
+                    if !Task.isCancelled { library.statusMessage = error.localizedDescription }
+                }
+            }
+        }
+
+        private func restore(_ rows: [(Int, URL)], matching target: PhotoSelection,
+                             reveal: PhotoCollectionView.Reveal?) {
+            guard let collection, (rows.last?.0 ?? -1) < count else { return }
+            let primary = rows.first { $0.1 == target.primary } ?? rows.first
+            let anchor = rows.first { $0.1 == target.anchor } ?? primary
+            highlight(IndexSet(rows.map(\.0)), primary: primary?.0, anchor: anchor?.0)
+            if let reveal, let index = primary?.0 {
+                collection.reveal(IndexPath(item: index, section: 0), reveal)
+            }
+            let restored = PhotoSelection(urls: rows.map(\.1), primary: primary?.1, anchor: anchor?.1)
+            if restored != target {
+                // A library refresh can happen inside updateNSView.
+                DispatchQueue.main.async { [weak self, query = parent.query] in
+                    guard let self, self.parent.query == query, self.parent.selection == target else { return }
+                    self.publish(restored)
+                }
+            }
         }
 
         private func photo(at index: Int) -> PhotoItem? {
@@ -296,16 +378,119 @@ struct PhotoGrid: NSViewRepresentable {
             return page[index - start]
         }
 
-        fileprivate func select(_ path: IndexPath) {
-            if parent.isPresented { libraryViewport = nil }
-            let url = photo(at: path.item)?.url
-            selectedURL = url
-            if parent.selection != url { parent.selection = url }
+        private func highlight(_ next: IndexSet, primary: Int?, anchor: Int?) {
+            guard let collection else { return }
+            indexes = next
+            collection.primaryIndex = primary
+            self.anchor = anchor
+            // The grid always has one section. Keep contiguous selections
+            // compact rather than allocating a Swift IndexPath per photo.
+            if collection.selectionIndexes != next { collection.selectionIndexes = next }
         }
 
-        fileprivate func open(_ path: IndexPath) {
-            guard let url = photo(at: path.item)?.url else { return }
-            select(path)
+        private func publish(_ selection: PhotoSelection) {
+            selected = selection
+            if parent.selection != selection { parent.selection = selection }
+        }
+
+        fileprivate func choose(_ index: Int, modifiers: NSEvent.ModifierFlags) {
+            guard index >= 0, index < count else { return }
+            guard (indexes.last ?? -1) < count else { select([index]); return }
+            if modifiers.contains(.shift) {
+                let start = anchor ?? index
+                var range = modifiers.contains(.command) ? indexes : IndexSet()
+                range.insert(integersIn: min(start, index)...max(start, index))
+                select(range, primary: index, anchor: start)
+            } else if modifiers.contains(.command) {
+                var toggled = indexes
+                if toggled.contains(index) {
+                    toggled.remove(index)
+                    let lead = toggled.integerLessThan(index) ?? toggled.first
+                    select(toggled, primary: lead, anchor: lead)
+                } else {
+                    toggled.insert(index)
+                    select(toggled, primary: index, anchor: index)
+                }
+            } else {
+                select([index], primary: index)
+            }
+        }
+
+        fileprivate func selectAll() {
+            guard count > 0 else { return }
+            let lead = min(count - 1, collection?.primaryIndex ?? 0)
+            select(IndexSet(integersIn: 0..<count), primary: lead, anchor: lead)
+        }
+
+        fileprivate func select(_ next: IndexSet, primary: Int? = nil, anchor: Int? = nil) {
+            guard parent.isPresented, !parent.isBrowsingDates else { return }
+            selectionTask?.cancel()
+            pendingOpen = nil
+            libraryViewport = nil
+            let lead = primary ?? next.first
+            let start = anchor ?? lead
+            highlight(next, primary: lead, anchor: start)
+            guard let lead, let start else { publish(PhotoSelection()); return }
+            let url = photo(at: lead)?.url
+            let anchorURL = photo(at: start)?.url
+            if next.count <= pageSize && next.rangeView.count <= 8 {
+                let urls = next.compactMap { photo(at: $0)?.url }
+                publish(PhotoSelection(urls: urls, primary: url, anchor: anchorURL))
+                return
+            }
+            // Suppress actions against the previous selection until the new
+            // URL snapshot is ready. Never issue one query per selected tile.
+            publish(PhotoSelection())
+            let query = parent.query
+            let library = parent.library
+            selectionTask = Task { [weak self] in
+                do {
+                    let urls = try await library.selectedURLs(in: query, at: next)
+                    guard !Task.isCancelled, let self, self.indexes == next else { return }
+                    // A scan can alter the ordering while the snapshot loads.
+                    // Never run a queued action if the clicked photo changed.
+                    guard urls.count == next.count, urls[next.count(in: 0..<lead)] == url,
+                          urls[next.count(in: 0..<start)] == anchorURL else {
+                        self.select([])
+                        return
+                    }
+                    self.publish(PhotoSelection(urls: urls, primary: url, anchor: anchorURL))
+                    if let path = self.pendingOpen {
+                        self.pendingOpen = nil
+                        self.open(path)
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    library.statusMessage = error.localizedDescription
+                    self?.select([])
+                }
+            }
+        }
+
+        fileprivate func group(at index: Int) -> PhotoSelection? {
+            indexes.contains(index) && selected.count > 1 ? selected : nil
+        }
+
+        private func focus(_ path: IndexPath, url: URL, beforeClick: PhotoSelection? = nil) -> Bool {
+            if let group = beforeClick ?? group(at: path.item), group.urls.contains(url) {
+                collection?.primaryIndex = path.item
+                publish(PhotoSelection(urls: group.urls, primary: url, anchor: group.anchor))
+                if beforeClick != nil { reconcileSelection() }
+            } else if indexes.contains(path.item) && selected.count == 0 {
+                return false
+            } else {
+                select([path.item], primary: path.item)
+            }
+            return true
+        }
+
+        fileprivate func open(_ path: IndexPath, beforeClick: PhotoSelection? = nil) {
+            guard parent.isPresented, !parent.isBrowsingDates, let url = photo(at: path.item)?.url else { return }
+            if selected.count == 0, indexes.contains(path.item) {
+                pendingOpen = path
+                return
+            }
+            guard focus(path, url: url, beforeClick: beforeClick) else { return }
             libraryViewport = collection?.enclosingScrollView?.gridViewport
             parent.onOpen(url)
         }
@@ -315,8 +500,7 @@ struct PhotoGrid: NSViewRepresentable {
                   let collection, let tile = collection.item(at: path) as? GridPhotoTile,
                   let url = tile.url, url == photo(at: path.item)?.url else { return nil }
             collection.window?.makeFirstResponder(collection)
-            collection.selectionIndexPaths = [path]
-            select(path)
+            guard focus(path, url: url) else { return nil }
             // A scan can reorder the grid while the menu is open. Keep the photo's identity.
             return photoMenu(url)
         }
@@ -347,18 +531,18 @@ struct PhotoGrid: NSViewRepresentable {
         }
 
         func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-            if let path = collectionView.selectionIndexPaths.first { select(path) }
+            let next = collectionView.selectionIndexes
+            if next != indexes { select(next, primary: next.last) }
         }
 
         func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) {
-            if collectionView.selectionIndexPaths.isEmpty {
-                selectedURL = nil
-                if parent.selection != nil { parent.selection = nil }
-            }
+            let next = collectionView.selectionIndexes
+            if next != indexes { select(next, primary: next.last) }
         }
 
         fileprivate func stop() {
             refreshTask?.cancel()
+            selectionTask?.cancel()
             for case let tile as GridPhotoTile in collection?.visibleItems() ?? [] { tile.clear() }
         }
     }
