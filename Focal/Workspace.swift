@@ -59,7 +59,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var isShowingInfo = false
     @Published private(set) var isExporting = false
 
-    private enum Origin { case grid(LibraryQuery), finder }
+    private enum Origin { case grid(LibraryQuery), selected, finder }
     private var origin: Origin = .finder
     private var siblings = [URL]()
     private var fileGrant: ScopedAccess?
@@ -108,7 +108,7 @@ final class Workspace: ObservableObject {
 
     var browsingGrid: Bool {
         switch origin {
-        case .grid: return true
+        case .grid, .selected: return true
         case .finder: return false
         }
     }
@@ -304,10 +304,17 @@ final class Workspace: ObservableObject {
     func openFromGrid(_ url: URL) {
         guard finishEditingBeforeLeaving() else { return }
         clearNavigation()
-        origin = .grid(query)
-        selection = url
-        position = library.index(of: url, in: query) ?? 0
-        total = libraryCount
+        if selectedPhotos.count > 1, let index = selectedPhotos.urls.firstIndex(of: url) {
+            origin = .selected
+            siblings = selectedPhotos.urls
+            position = index
+            total = siblings.count
+        } else {
+            origin = .grid(query)
+            selection = url
+            position = library.index(of: url, in: query) ?? 0
+            total = libraryCount
+        }
         show(url)
         prefetchNeighbors()
     }
@@ -394,7 +401,7 @@ final class Workspace: ObservableObject {
     private func url(at index: Int) -> URL? {
         guard index >= 0, index < total else { return nil }
         switch origin {
-        case .finder: return siblings.indices.contains(index) ? siblings[index] : nil
+        case .finder, .selected: return siblings.indices.contains(index) ? siblings[index] : nil
         case .grid(let query): return library.page(in: query, offset: index, limit: 1).first?.url
         }
     }
