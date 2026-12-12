@@ -17,6 +17,11 @@ struct PhotoActionChecks {
         let library = PhotoLibrary(databaseURL: base.appendingPathComponent("db.sqlite"), watchChanges: false)
         let model = Workspace(library: library)
         let actions = model.photoActions
+        let sharingMenu = NSMenu(title: "Share")
+        actions.addSharing(to: sharingMenu)
+        actions.updateSharing(in: sharingMenu, target: actions.snapshot())
+        sharingMenu.update()
+        precondition(sharingMenu.items.count == 2 && sharingMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil)
         library.addFolders([root])
         let deadline = ProcessInfo.processInfo.systemUptime + 10
@@ -29,6 +34,10 @@ struct PhotoActionChecks {
         try library.saveEdit(PhotoEdit(exposure: 0.5), for: selected)
         let grid = actions.snapshot()!
         precondition(grid.url == selected && grid.edit.exposure == 0.5)
+        actions.updateSharing(in: sharingMenu, target: actions.snapshot())
+        sharingMenu.update()
+        precondition(sharingMenu.items.allSatisfy(\.isEnabled), "A grid photo should allow sharing and export")
+        precondition(sharingMenu.items.last?.keyEquivalent == "e" && sharingMenu.items.last?.keyEquivalentModifierMask == [.shift, .command])
         model.changeLibraryView(.months)
         precondition(actions.snapshot() == nil, "Hidden grid selection must not receive actions")
         model.openExternal(external)
@@ -36,6 +45,9 @@ struct PhotoActionChecks {
         precondition(finder.url == external.resolvingSymlinksInPath() && model.needsFolderAccess)
         model.beginEditing()
         precondition(actions.snapshot() == nil)
+        actions.updateSharing(in: sharingMenu, target: actions.snapshot())
+        sharingMenu.update()
+        precondition(sharingMenu.items.allSatisfy { !$0.isEnabled }, "Editing must disable file actions")
         model.cancelEditing()
         model.backToLibrary()
         model.changeLibraryView(.allPhotos)
@@ -47,6 +59,7 @@ struct PhotoActionChecks {
             try await PhotoActions.reveal(finder) { _ in preconditionFailure("Revealed a missing file") }
             preconditionFailure("Missing file should report an error")
         } catch is CatalogError {}
+        try await checkSharing(base)
         print("Photo action checks passed.")
     }
 

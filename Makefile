@@ -6,7 +6,7 @@ SWIFTC := xcrun swiftc -O -swift-version 5 -module-cache-path $(CHECKS)/modules
 LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift
 IMAGE := Focal/ImagePipeline.swift
 VIEWER := Focal/CropSelection.swift Focal/ImageViewer.swift
-WORKSPACE := $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Focal/PhotoActions.swift
+WORKSPACE := $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Focal/PhotoActions.swift Focal/PhotoShare.swift
 GRID := Focal/Grid.swift Focal/GridLayout.swift Focal/GridTile.swift
 
 .PHONY: app check benchmark volume-check
@@ -48,7 +48,7 @@ $(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift | $(CHECKS)
 $(CHECKS)/workspace: $(WORKSPACE) Tests/WorkspaceChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift | $(CHECKS)
+$(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift Tests/SharingChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift | $(CHECKS)

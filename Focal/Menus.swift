@@ -6,7 +6,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let window: FocalWindow
 
     private enum Action: Int {
-        case open, add, remove, export, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
+        case open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
         case zoomIn, zoomOut, info, reveal
     }
 
@@ -40,7 +40,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.remove, "Remove Folder from Library", to: file)
         file.addItem(.separator())
         add(.reveal, "Reveal in Finder", to: file, key: "r")
-        add(.export, "Export Edited Copy…", to: file, key: "e", modifiers: [.command,.shift])
+        model.photoActions.addSharing(to: file)
         file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
@@ -103,7 +103,6 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
         case .reveal: return model.photoActions.activeURL != nil
-        case .export: return model.photo != nil && !model.isExporting
         case .edit: return model.photo != nil && !model.isEditing
         case .crop: return model.photo != nil && !model.isCropping
         case .undo: return model.canUndo
@@ -131,7 +130,6 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .remove: if let id = model.folder { model.removeFolder(id) }
         case .browse: model.browseParent()
         case .reveal: model.photoActions.revealInFinder()
-        case .export: model.exportCopy()
         case .edit: model.beginEditing()
         case .crop: model.beginEditing(); model.beginCrop()
         case .undo: model.undo()

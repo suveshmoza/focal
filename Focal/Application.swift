@@ -255,7 +255,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 // Keep the toggle against the sidebar divider as it moves.
                 ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize"]
             case "viewer":
-                ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "edit", "export", "info"]
+                ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "edit", "share", "info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
             }
@@ -300,19 +300,32 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "next": return model.canNext
         case "undo": return model.canUndo
         case "redo": return model.canRedo
-        case "export": return !model.isExporting
+        case "share": return model.photoActions.activeURL != nil
         default: return true
         }
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","editMode","back","zoom","photoTitle","previous","next","edit","export","info","cancel","done","undo","redo"]
+        ["sidebar","libraryView","thumbnailSize","editMode","back","zoom","photoTitle","previous","next","edit","share","info","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .sidebarTrackingSeparator]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id.rawValue == "share" {
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.label = "Share"
+            item.toolTip = "Share or Export"
+            item.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: item.label)
+            item.isBordered = true
+            item.autovalidates = false
+            item.showsIndicator = false
+            let menu = NSMenu(title: item.label)
+            model.photoActions.addSharing(to: menu)
+            item.menu = menu
+            return item
+        }
         if id.rawValue == "thumbnailSize" {
             return ThumbnailSizeItem(model: model, window: window)
         }
@@ -345,7 +358,6 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "next": spec = ("Next Photo","chevron.right")
         case "info": spec = ("Show Info","info.circle")
         case "edit": spec = ("Edit","slider.horizontal.3")
-        case "export": spec = ("Export Edited Copy…","square.and.arrow.up")
         case "cancel": spec = ("Cancel","xmark")
         case "done": spec = ("Done","checkmark")
         case "undo": spec = ("Undo","arrow.uturn.backward")
@@ -395,7 +407,6 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "next": model.step(1)
         case "info": model.toggleInfo()
         case "edit": model.beginEditing()
-        case "export": model.exportCopy()
         case "undo": model.undo()
         case "redo": model.redo()
         case "cancel": model.cancelEditing()

@@ -420,6 +420,46 @@ final class ImagePipeline: @unchecked Sendable {
         }
     }
 
+    private func encode(_ result: CGImage, source file: ImageFile, type: UTType, to destination: URL) throws {
+        guard let out = CGImageDestinationCreateWithURL(destination as CFURL, type.identifier as CFString, 1, nil) else {
+            throw Failure.writing
+        }
+        var metadata: [CFString: Any] = [kCGImagePropertyOrientation: 1, kCGImageDestinationLossyCompressionQuality: 0.94]
+        if var exif = file.properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            exif[kCGImagePropertyExifPixelXDimension] = result.width
+            exif[kCGImagePropertyExifPixelYDimension] = result.height
+            metadata[kCGImagePropertyExifDictionary] = exif
+        }
+        if let gps = file.properties[kCGImagePropertyGPSDictionary] { metadata[kCGImagePropertyGPSDictionary] = gps }
+        if type == .jpeg { metadata[kCGImageDestinationBackgroundColor] = CGColor(gray: 1, alpha: 1) }
+        CGImageDestinationAddImage(out, result, metadata as CFDictionary)
+        guard CGImageDestinationFinalize(out) else { throw Failure.writing }
+    }
+
+    func shareCopy(url: URL, edit: PhotoEdit, in directory: URL) async throws -> URL {
+        try await perform(priority: .high) { token in
+            let file = try ImageFile(url)
+            let image = try self.fullResolution(file, edit: edit)
+            try token.check()
+            // A render always has an alpha channel, even for JPEG. Test the cropped pixels.
+            let transparent = file.properties[kCGImagePropertyHasAlpha] as? Bool != false
+                && self.hasTransparency(image)
+            let name = String(url.deletingPathExtension().lastPathComponent.prefix(80)) + " – Edited"
+            let output = directory.appendingPathComponent(name).appendingPathExtension(transparent ? "png" : "jpg")
+            try self.encode(image, source: file, type: transparent ? .png : .jpeg, to: output)
+            return output
+        }
+    }
+
+    private func hasTransparency(_ image: CGImage) -> Bool {
+        let input = CIImage(cgImage: image)
+        let minimum = input.applyingFilter("CIAreaMinimumAlpha", parameters: [kCIInputExtentKey: CIVector(cgRect: input.extent)])
+        var alpha: UInt8 = 0
+        context.render(minimum, toBitmap: &alpha, rowBytes: 1, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                       format: .A8, colorSpace: nil)
+        return alpha < 255
+    }
+
     func export(url: URL, edit: PhotoEdit, to destination: URL) async throws {
         try await perform(priority: .high) { token in
             let fm = FileManager.default
@@ -441,19 +481,7 @@ final class ImagePipeline: @unchecked Sendable {
                                      appropriateFor: destination, create: true)
             defer { try? fm.removeItem(at: staging) }
             let temp = staging.appendingPathComponent(destination.lastPathComponent)
-            guard let out = CGImageDestinationCreateWithURL(temp as CFURL, type.identifier as CFString, 1, nil) else {
-                throw Failure.writing
-            }
-            var metadata: [CFString: Any] = [kCGImagePropertyOrientation: 1, kCGImageDestinationLossyCompressionQuality: 0.94]
-            if var exif = file.properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
-                exif[kCGImagePropertyExifPixelXDimension] = result.width
-                exif[kCGImagePropertyExifPixelYDimension] = result.height
-                metadata[kCGImagePropertyExifDictionary] = exif
-            }
-            if let gps = file.properties[kCGImagePropertyGPSDictionary] { metadata[kCGImagePropertyGPSDictionary] = gps }
-            if type == .jpeg { metadata[kCGImageDestinationBackgroundColor] = CGColor(gray: 1, alpha: 1) }
-            CGImageDestinationAddImage(out, result, metadata as CFDictionary)
-            guard CGImageDestinationFinalize(out) else { throw Failure.writing }
+            try self.encode(result, source: file, type: type, to: temp)
             try token.check()
             if fm.fileExists(atPath: destination.path) {
                 _ = try fm.replaceItemAt(destination, withItemAt: temp)

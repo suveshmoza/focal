@@ -14,7 +14,7 @@ struct PhotoActionTarget: Sendable {
 }
 
 @MainActor
-final class PhotoActions {
+final class PhotoActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private unowned let model: Workspace
     private var copyTask: Task<Void, Error>?
 
@@ -34,6 +34,68 @@ final class PhotoActions {
         guard let url = activeURL else { return nil }
         let edit = model.photo == nil ? model.library.savedEdit(for: url) : model.edit
         return PhotoActionTarget(url: url, edit: edit, access: model.accessForAction(at: url))
+    }
+
+    private static let shareID = NSUserInterfaceItemIdentifier("photo.share")
+
+    func addSharing(to menu: NSMenu) {
+        menu.delegate = self
+        menu.addItem(shareItem(for: nil))
+        menu.addItem(exportItem())
+    }
+
+    private func shareItem(for target: PhotoActionTarget?) -> NSMenuItem {
+        let item: NSMenuItem
+        if let target {
+            let picker = NSSharingServicePicker(items: [PhotoShare.provider(for: target)])
+            item = picker.standardShareMenuItem
+        } else {
+            item = NSMenuItem(title: "Share…", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+        }
+        item.identifier = Self.shareID
+        item.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+        return item
+    }
+
+    private func exportItem(for target: PhotoActionTarget? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: "Export Edited Copy…", action: #selector(exportPhoto(_:)), keyEquivalent: "e")
+        item.keyEquivalentModifierMask = [.command, .shift]
+        item.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
+        item.target = self
+        item.representedObject = target
+        return item
+    }
+
+    // File and toolbar menus persist across navigation. Bind Share only for the
+    // current menu presentation, and release the file grant after tracking ends.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu.propertiesToUpdate != [.propertyItemKeyEquivalent] else { return }
+        updateSharing(in: menu, target: snapshot())
+    }
+
+    func updateSharing(in menu: NSMenu, target: PhotoActionTarget?) {
+        guard let index = menu.items.firstIndex(where: { $0.identifier == Self.shareID }) else { return }
+        menu.removeItem(at: index)
+        menu.insertItem(shareItem(for: target), at: index)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard let old = menu.items.first(where: { $0.identifier == Self.shareID }) else { return }
+        DispatchQueue.main.async { [weak self, weak menu, weak old] in
+            guard let menu, let old, old.menu === menu else { return }
+            self?.updateSharing(in: menu, target: nil)
+        }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        activeURL != nil && !model.isExporting
+    }
+
+    @objc private func exportPhoto(_ item: NSMenuItem) {
+        if let target = item.representedObject as? PhotoActionTarget ?? snapshot() {
+            model.exportCopy(target)
+        }
     }
 
     func copyImage(_ target: PhotoActionTarget) {

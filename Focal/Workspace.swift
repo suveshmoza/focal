@@ -522,8 +522,9 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func exportCopy() {
-        guard let photo, !isExporting else { return }
+    func exportCopy(_ target: PhotoActionTarget) {
+        guard !isEditing, !isExporting else { return }
+        let photo = target.url
         let panel = NSSavePanel()
         let format = ExportFormatPicker(panel: panel)
         panel.title = "Export Edited Copy"
@@ -533,17 +534,15 @@ final class Workspace: ObservableObject {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.accessoryView = format.view
-        let recipe = pendingEdit
-        let sourceAccess = [fileGrant, folderGrant]
         present(panel) { [weak self, format] in
             guard let self, let destination = panel.url else { return }
             _ = format
             self.isExporting = true
             Task {
                 let outputAccess = ScopedAccess(destination)
-                do { try await ImagePipeline.shared.export(url: photo, edit: recipe, to: destination) }
+                do { try await ImagePipeline.shared.export(url: photo, edit: target.edit, to: destination) }
                 catch { self.message("Couldn’t Export Photo", error.localizedDescription) }
-                withExtendedLifetime((sourceAccess, outputAccess)) {}
+                withExtendedLifetime((target, outputAccess)) {}
                 self.isExporting = false
             }
         }
