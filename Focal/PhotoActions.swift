@@ -18,6 +18,12 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     private unowned let model: Workspace
     private var picker: NSSharingServicePicker?
     var isSharing: Bool { picker != nil }
+    private struct Group {
+        let selection: PhotoSelection
+        let access: [ScopedAccess]
+    }
+
+    private var preparing = false
     private var copyTask: Task<Void, Error>?
 
     init(model: Workspace) {
@@ -38,19 +44,39 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return PhotoActionTarget(url: url, edit: edit, access: model.accessForAction(at: url))
     }
 
+    private var hasGroup: Bool {
+        model.photo == nil && model.libraryView == .allPhotos && model.selectedPhotos.count > 1
+    }
+
+    var hasSelection: Bool { hasGroup || activeURL != nil }
+
+    private func group() -> Group? {
+        guard hasGroup else { return nil }
+        // Pin leases once per root, even when the user selects an entire archive.
+        let roots = model.library.folders.compactMap { model.library.accessCovering($0.url) }
+        return Group(selection: model.selectedPhotos, access: roots)
+    }
+
     enum Command: Int { case open, edit, info, copyImage, share, export, reveal }
 
     func contextMenu(for url: URL) -> NSMenu? {
-        guard let target = snapshot(), target.url == url else { return nil }
+        guard !model.isEditing else { return nil }
         let menu = NSMenu(title: url.lastPathComponent)
-        if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
-        add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
-        add(.info, model.isShowingInfo ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
-        menu.addItem(.separator())
-        add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
-        addSharing(to: menu, target: target)
-        menu.addItem(.separator())
-        add(.reveal, "Reveal in Finder", "folder", "r", to: menu, target: target)
+        if let group = group(), group.selection.primary == url {
+            add(.open, "Open", "photo", "\r", to: menu, target: group)
+            menu.addItem(.separator())
+            add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: group)
+        } else {
+            guard let target = snapshot(), target.url == url else { return nil }
+            if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
+            add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
+            add(.info, model.isShowingInfo ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
+            menu.addItem(.separator())
+            add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
+            addSharing(to: menu, target: target)
+            menu.addItem(.separator())
+            add(.reveal, "Reveal in Finder", "folder", "r", to: menu, target: target)
+        }
         return menu
     }
 
@@ -60,7 +86,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     private func add(_ command: Command, _ title: String, _ symbol: String, _ key: String,
-                     to menu: NSMenu, target: PhotoActionTarget?) {
+                     to menu: NSMenu, target: Any?) {
         let item = menu.addItem(withTitle: title, action: #selector(runCommand(_:)), keyEquivalent: key)
         item.target = self
         item.tag = command.rawValue
@@ -74,17 +100,32 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        activeURL != nil && (item.tag != Command.export.rawValue || !model.isExporting)
+        guard !model.isEditing, let command = Command(rawValue: item.tag) else { return false }
+        let single = item.representedObject is PhotoActionTarget || activeURL != nil
+        let any = single || item.representedObject is Group || hasGroup
+        switch command {
+        case .share, .open: return any && !preparing
+        case .export: return single && !model.isExporting
+        default: return single
+        }
     }
 
     @objc private func runCommand(_ item: NSMenuItem) {
         guard let command = Command(rawValue: item.tag) else { return }
-        // Context menus pin the clicked photo. File and toolbar menus persist across selections.
-        perform(command, target: item.representedObject as? PhotoActionTarget)
+        if let pinned = item.representedObject as? Group {
+            perform(command, on: pinned)
+        } else {
+            perform(command, target: item.representedObject as? PhotoActionTarget)
+        }
     }
 
     func perform(_ command: Command, target: PhotoActionTarget? = nil) {
-        guard !model.isEditing, let photo = target ?? snapshot() else { return }
+        guard !model.isEditing else { return }
+        if target == nil, let group = group() {
+            perform(command, on: group)
+            return
+        }
+        guard let photo = target ?? snapshot() else { return }
         switch command {
         case .open, .edit, .info:
             if model.photo == nil { model.openFromGrid(photo.url) }
@@ -92,10 +133,36 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             if command == .edit { model.beginEditing() }
             if command == .info { model.toggleInfo() }
         case .copyImage: copyImage(photo)
-        case .share: share(photo)
+        case .share: share([photo])
         case .export: model.exportCopy(photo)
         case .reveal: revealInFinder(photo)
         }
+    }
+
+    private func perform(_ command: Command, on group: Group) {
+        guard !model.isEditing, !preparing else { return }
+        if command == .open, let primary = group.selection.primary {
+            model.selectedPhotos = group.selection
+            model.openFromGrid(primary)
+            return
+        }
+        guard command == .share else { return }
+        preparing = true
+        Task { [model] in
+            defer { preparing = false }
+            do {
+                let targets = try await targets(for: group.selection, access: group.access)
+                guard !model.isEditing else { return }
+                share(targets)
+            } catch { model.message("Couldn’t Prepare Photos", error.localizedDescription) }
+        }
+    }
+
+    func targets(for selection: PhotoSelection, access: [ScopedAccess]) async throws -> [PhotoActionTarget] {
+        let edits = try await model.library.savedEdits(for: selection.urls)
+        return await Task.detached(priority: .userInitiated) {
+            selection.urls.map { PhotoActionTarget(url: $0, edit: edits[$0] ?? PhotoEdit(), access: access) }
+        }.value
     }
 
     func shareAnchor(in window: NSWindow) -> (view: NSView, rect: NSRect)? {
@@ -104,7 +171,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             return (button, button.bounds)
         }
         if model.photo == nil, let grid = window.firstResponder as? NSCollectionView,
-           let selection = grid.selectionIndexPaths.first, let tile = grid.item(at: selection)?.view,
+           let url = model.selection, let index = model.library.index(of: url, in: model.query),
+           let tile = grid.item(at: IndexPath(item: index, section: 0))?.view,
            !tile.visibleRect.isEmpty {
             return (tile, tile.visibleRect)
         }
@@ -115,10 +183,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return (view, view.convert(top, from: nil))
     }
 
-    private func share(_ target: PhotoActionTarget) {
+    private func share(_ targets: [PhotoActionTarget]) {
         guard let window = NSApp.mainWindow, let anchor = shareAnchor(in: window) else { return }
         picker?.close()
-        let picker = NSSharingServicePicker(items: [PhotoShare.provider(for: target)])
+        let picker = NSSharingServicePicker(items: targets.map(PhotoShare.provider(for:)))
         self.picker = picker
         picker.delegate = self
         picker.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: anchor.view.isFlipped ? .maxY : .minY)
