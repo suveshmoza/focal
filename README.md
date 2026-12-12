@@ -16,6 +16,8 @@ To view a single photo without adding its folder to the library, drag the photo 
 
 ## Using Focal
 
+Right-click or Control-click a thumbnail or an open photo for quick actions. While editing, choose **Done** or **Cancel** to return to these actions.
+
 | Feature | How to use it | Shortcut |
 | --- | --- | --- |
 | Photo library | Click **Add Folder…** in the sidebar to include photos from a folder and its subfolders. | <kbd>⇧⌘O</kbd> |
@@ -26,7 +28,12 @@ To view a single photo without adding its folder to the library, drag the photo 
 | Photo details | Click **Info** to see dimensions, file details, and camera settings. | <kbd>⌘I</kbd> |
 | Light and color | Click **Edit** to adjust exposure, contrast, and color. **Done** saves edits separately from the original. | <kbd>⌘E</kbd> |
 | Crop and rotate | Choose **Edit → Crop** to reframe, rotate, or flip the photo. | <kbd>⌘K</kbd> |
+| Copy Image | Select a photo and choose **Edit → Copy Image** to copy it at full resolution with saved edits. | <kbd>⌘C</kbd> |
+| Share | Choose **File → Share…** or use the viewer’s **Share** menu. Focal shares the original file or a copy with your saved edits. | — |
 | Export a copy | Choose **File → Export Edited Copy…** to save a JPEG or PNG. | <kbd>⇧⌘E</kbd> |
+| Reveal in Finder | Choose **File → Reveal in Finder** to select the original file in its folder. | <kbd>⌘R</kbd> |
+
+Shared photos can include camera details and GPS location. Focal shares edited photos as JPEG and uses PNG to preserve transparency.
 
 ## Build and test
 
@@ -35,7 +42,7 @@ Open `Focal.xcodeproj` and run the **Focal** scheme, or run these commands from 
 | Command | Result |
 | --- | --- |
 | `make app` | Build and verify the sandboxed Release bundle at `dist/Focal.app`. |
-| `make check` | Test imaging, indexing, live filesystem changes, viewer navigation and zoom, edit persistence, and grid selection after sidebar reflow. |
+| `make check` | Test imaging, indexing, filesystem changes, navigation, editing, grid selection, photo menus, clipboard output, and sharing. |
 | `make benchmark` | Create an isolated 100,000-file archive, time indexing and reopening, and measure grid scrolling and memory. |
 | `make launch-check` | With the built app closed, time its next launch against your current library. |
 | `make volume-check` | Disconnect and reconnect a temporary disk image and verify the offline index survives. |
