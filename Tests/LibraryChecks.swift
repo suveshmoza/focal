@@ -39,6 +39,15 @@ struct LibraryChecks {
         let elapsed = Date().timeIntervalSince(start)
         print(String(format: "100,000 rows: 6 pages and reverse lookups in %.3f s", elapsed))
         try require(elapsed < 2, "Large catalog paging exceeded two seconds.")
+        try db.exec("UPDATE photos SET filename=lower(substr(path,7)), nameOrder=lower(substr(path,7))")
+        let filter = LibraryQuery(search: "img_03", sort: .filename, ascending: true)
+        let filtering = Date()
+        try require(try db.count(in: filter) == 10_000, "Large search count")
+        let last = try db.page(in: filter, offset: 9_999, limit: 1)
+        try require(last.first?.url.lastPathComponent == "IMG_039999.JPG", "Search page bounds")
+        try require(try db.index(of: "/test/IMG_039999.JPG", in: filter) == 9_999, "Search reverse lookup")
+        print(String(format: "100,000 rows searched and paged in %.3f s", Date().timeIntervalSince(filtering)))
+
         let started = Date()
         for unit in [Calendar.Component.year, .month] {
             let groups = try db.periods(in: nil, by: unit, calendar: .current)
@@ -91,7 +100,7 @@ struct LibraryChecks {
         try require(empty.isEmpty, "An empty library must clear its periods.")
     }
 
-    static func fixtureJPEG(at url: URL) throws {
+    static func fixtureJPEG(at url: URL, taken: String? = nil) throws {
         let space = CGColorSpaceCreateDeviceGray()
         guard let context = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
                                       bytesPerRow: 8, space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue),
@@ -99,7 +108,8 @@ struct LibraryChecks {
               let output = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw CatalogError(message: "Couldn’t construct a JPEG for the archive test.")
         }
-        CGImageDestinationAddImage(output, image, nil)
+        let properties = taken.map { [kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: $0]] as CFDictionary }
+        CGImageDestinationAddImage(output, image, properties)
         try require(CGImageDestinationFinalize(output), "Couldn’t save the fixture JPEG.")
     }
 
@@ -111,8 +121,8 @@ struct LibraryChecks {
         let two = root.appendingPathComponent("Photo 2.jpg")
         let ten = nested.appendingPathComponent("Photo 10.jpg")
         let accented = nested.appendingPathComponent("LÉAF_%10.jpg")
-        try fixtureJPEG(at: ten)
-        try fixtureJPEG(at: two)
+        try fixtureJPEG(at: ten, taken: "2019:12:31 23:59:59")
+        try fixtureJPEG(at: two, taken: "2020:01:01 00:00:00")
         try Data([42]).write(to: accented)
         for (index, url) in [two,ten,accented].enumerated() {
             try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(100 + index))], ofItemAtPath: url.path)
@@ -123,6 +133,35 @@ struct LibraryChecks {
         try await waitUntil({ !library.isIndexing }, "Query fixtures didn't finish indexing.")
         let parent = library.folders[0].id
         let child = library.folders[1].id
+        try require(library.page(in: nil, offset: 0, limit: 3).map(\.url) == [two,ten,accented], "Date Taken fallback")
+        let years = try await library.periods(in: nil, by: .year)
+        try require(years.map { Calendar.current.component(.year, from: $0.start) } == [2020,2019,1970],
+                    "Camera dates must use local calendar boundaries.")
+        for folder in [nil, Optional(parent), Optional(child)] {
+            for sort in LibrarySort.allCases {
+                for ascending in [true, false] {
+                    let query = LibraryQuery(folder: folder, sort: sort, ascending: ascending)
+                    let page = library.page(in: query, offset: 0, limit: 3)
+                    try require(page.count == (folder == child ? 2 : 3), "Sort scope")
+                    for (index, photo) in page.enumerated() {
+                        try require(library.index(of: photo.url, in: query) == index, "Sort reverse lookup")
+                    }
+                }
+            }
+        }
+        let search = LibraryQuery(search: "pHoTo", sort: .filename, ascending: true)
+        let result = try await library.selectedURLs(in: search, at: IndexSet(0..<2))
+        try require(result == [two,ten], "Natural filename order")
+        let locations = try await library.indexedURLs(of: [ten,accented], in: search)
+        try require(locations.count == 1 && locations.first?.0 == 1 && locations.first?.1 == ten, "Filtered indexes")
+        try require(library.count(in: LibraryQuery(folder: child, search: "photo")) == 1, "Subfolder search")
+        try require(library.count(in: LibraryQuery(search: "leaf_%")) == 1, "Search normalization")
+        try require(library.count(in: LibraryQuery(search: "%")) == 1, "Search punctuation must be literal")
+        try require(library.count(in: LibraryQuery(search: "Day")) == 0, "Search filenames only")
+        try require(library.page(in: LibraryQuery(sort: .fileSize, ascending: true), offset: 0, limit: 1).first?.url == accented,
+                    "Smallest file should be first")
+        try require(library.page(in: LibraryQuery(sort: .dateModified), offset: 0, limit: 1).first?.url == accented,
+                    "Sort by modification date ignored")
         try require(library.writableAccessCovering(ten) != nil, "New folders should retain write access.")
 
         let recipe = PhotoEdit(exposure: 0.2)
@@ -136,7 +175,7 @@ struct LibraryChecks {
         let trashed = base.appendingPathComponent("temporary-trash.jpg")
         try fm.moveItem(at: renamed, to: trashed)
         try await library.recordMoves([renamed: trashed], trashing: true)
-        try require(library.count(in: nil) == 2 && library.count(in: child) == 1, "Trash didn't invalidate folder membership")
+        try require(library.count(in: search) == 1 && library.count(in: child) == 1, "Trash didn't invalidate search and folder scope")
         try fm.moveItem(at: trashed, to: renamed)
         try await library.recordMoves([trashed: renamed])
         let recipes = try await library.savedEdits(for: [two,renamed,accented])
@@ -200,8 +239,8 @@ struct LibraryChecks {
         }
         var library = PhotoLibrary(databaseURL: url, watchChanges: false)
         try require(library.count(in: nil) == 2, "Migration discarded the cached grid")
-        try await waitUntil({ !library.isIndexing && library.count(in: offline) == 1 },
-                            "Disconnected files were lost after migration")
+        try await waitUntil({ !library.isIndexing && library.count(in: LibraryQuery(search: "oFfLiNe")) == 1 },
+                            "Disconnected files were missing from filename search after migration")
         try require(library.savedEdit(for: photo) == recipe, "Migration lost edits")
         try require(library.containsAuthorized(photo) && library.writableAccessCovering(photo) == nil,
                     "A read-only bookmark changed access during migration")

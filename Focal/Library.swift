@@ -31,6 +31,7 @@ final class PhotoLibrary: ObservableObject {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             db = try LibraryDatabase(path: databasePath)
             try restoreFolders()
+            if folders.contains(where: { !$0.isAvailable }) { indexOfflineNames() }
             if watchChanges {
                 let center = NSWorkspace.shared.notificationCenter
                 for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
@@ -68,12 +69,30 @@ final class PhotoLibrary: ObservableObject {
         }
     }
 
-    func count(in folder: UUID?) -> Int {
-        record(0) { try database().count(in: folder) }
+    func count(in folder: UUID?) -> Int { count(in: LibraryQuery(folder: folder)) }
+
+    func count(in query: LibraryQuery) -> Int {
+        record(0) { try database().count(in: query) }
     }
 
     func page(in folder: UUID?, offset: Int, limit: Int) -> [PhotoItem] {
-        record([]) { try database().page(in: folder, offset: offset, limit: limit) }
+        page(in: LibraryQuery(folder: folder), offset: offset, limit: limit)
+    }
+
+    func page(in query: LibraryQuery, offset: Int, limit: Int) -> [PhotoItem] {
+        record([]) { try database().page(in: query, offset: offset, limit: limit) }
+    }
+
+    func index(of url: URL, in folder: UUID?) -> Int? {
+        index(of: url, in: LibraryQuery(folder: folder))
+    }
+
+    func index(of url: URL, in query: LibraryQuery) -> Int? {
+        record(nil) { try database().index(of: canonical(url).path, in: query) }
+    }
+
+    func urls(in query: LibraryQuery, at indexes: IndexSet) -> [URL] {
+        record([]) { try database().urls(in: query, at: indexes) }
     }
 
     private func read<T: Sendable>(_ work: @escaping @Sendable (LibraryDatabase) throws -> T) async throws -> T {
@@ -90,12 +109,25 @@ final class PhotoLibrary: ObservableObject {
         }
     }
 
+    // Warm the debounced search on a separate reader. A revision mismatch
+    // invalidates the result if a scan changed the catalog in the meantime.
+    func prepare(_ query: LibraryQuery) async {
+        guard !query.search.isEmpty, let db, let stamp = try? db.revision() else { return }
+        guard let ids = try? await read({ try $0.matchIDs(in: query) }), !Task.isCancelled,
+              (try? db.revision()) == stamp else { return }
+        db.cache(ids, for: query, at: stamp)
+    }
+
     func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current) async throws -> [PhotoPeriod] {
         try await read { try $0.periods(in: folder, by: unit, calendar: calendar) }
     }
 
-    func index(of url: URL, in folder: UUID?) -> Int? {
-        record(nil) { try database().index(of: canonical(url).path, in: folder) }
+    func selectedURLs(in query: LibraryQuery, at indexes: IndexSet) async throws -> [URL] {
+        try await read { try $0.urls(in: query, at: indexes) }
+    }
+
+    func indexedURLs(of urls: Set<URL>, in query: LibraryQuery) async throws -> [(Int, URL)] {
+        try await read { try $0.indexedURLs(of: urls, in: query) }
     }
 
     func savedEdit(for url: URL) -> PhotoEdit {
@@ -283,6 +315,23 @@ final class PhotoLibrary: ObservableObject {
         var options: URL.BookmarkCreationOptions = .withSecurityScope
         if !writable { options.insert(.securityScopeAllowOnlyReadAccess) }
         return try url.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    // Folder scans fill all fields for online photos. Legacy disconnected
+    // drives still have paths in SQLite, enough to provide search and sorting.
+    private func indexOfflineNames() {
+        let path = databasePath
+        worker.async { [weak self] in
+            do {
+                let reader = try LibraryDatabase(path: path, createSchema: false)
+                if try reader.backfillNames() {
+                    DispatchQueue.main.async { [weak self] in self?.revision += 1 }
+                }
+            } catch {
+                let message = error.localizedDescription
+                DispatchQueue.main.async { [weak self] in self?.statusMessage = message }
+            }
+        }
     }
 
     private func restoreFolders() throws {

@@ -101,6 +101,13 @@ final class CatalogStatement {
 final class LibraryDatabase {
     private let db: OpaquePointer
 
+    struct Revision: Equatable {
+        let version: Int
+        let changes: Int
+    }
+
+    private var matchCache: (query: LibraryQuery, revision: Revision, ids: [Int])?
+
     // Each connection stays on its owning queue. WAL lets the grid read during scans.
     init(path: String, createSchema: Bool = true) throws {
         var handle: OpaquePointer?
@@ -146,16 +153,31 @@ final class LibraryDatabase {
         let version = try query("PRAGMA user_version")
         guard try version.step() else { return }
         let source = version.integer(0)
-        guard source < 1 else { return }
+        guard source < 2 else { return }
         try transaction {
-            try exec("""
-                ALTER TABLE folders ADD COLUMN writable INTEGER NOT NULL DEFAULT 0;
-                ALTER TABLE photos ADD COLUMN identity TEXT;
-                ALTER TABLE edits ADD COLUMN identity TEXT;
-                ALTER TABLE edits ADD COLUMN movable INTEGER NOT NULL DEFAULT 0;
-                CREATE INDEX edit_identity ON edits(identity) WHERE identity IS NOT NULL;
-                PRAGMA user_version=1;
-                """)
+            if source < 1 {
+                try exec("""
+                    ALTER TABLE folders ADD COLUMN writable INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE photos ADD COLUMN identity TEXT;
+                    ALTER TABLE edits ADD COLUMN identity TEXT;
+                    ALTER TABLE edits ADD COLUMN movable INTEGER NOT NULL DEFAULT 0;
+                    CREATE INDEX edit_identity ON edits(identity) WHERE identity IS NOT NULL;
+                    PRAGMA user_version=1;
+                    """)
+            }
+            let hasTaken = try query("SELECT 1 FROM pragma_table_info('photos') WHERE name='taken'")
+            if try !hasTaken.step() {
+                try exec("""
+                    ALTER TABLE photos ADD COLUMN taken REAL;
+                    ALTER TABLE photos ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE photos ADD COLUMN filename TEXT;
+                    ALTER TABLE photos ADD COLUMN nameOrder TEXT;
+                    CREATE INDEX taken_order ON photos(coalesce(taken,modified) DESC,path);
+                    CREATE INDEX size_order ON photos(bytes DESC,path);
+                    CREATE INDEX name_order ON photos(nameOrder,path);
+                    """)
+            }
+            try exec("PRAGMA user_version=2")
         }
     }
 
@@ -179,8 +201,8 @@ final class LibraryDatabase {
         try query(sql, values).step()
     }
 
-    func transaction(_ action: () throws -> Void) throws {
-        try exec("BEGIN IMMEDIATE")
+    func transaction(readOnly: Bool = false, _ action: () throws -> Void) throws {
+        try exec(readOnly ? "BEGIN" : "BEGIN IMMEDIATE")
         do {
             try action()
             try exec("COMMIT")
@@ -190,35 +212,104 @@ final class LibraryDatabase {
         }
     }
 
-    private func selection(_ folder: UUID?) -> (table: String, conditions: [String], values: [CatalogValue]) {
-        if let folder { return ("entries", ["folder=?"], [.text(folder.uuidString)]) }
-        return ("photos", [], [])
+    // SQLite data_version changes on commits made by other connections.
+    // total_changes also invalidates results changed by this connection.
+    func revision() throws -> Revision {
+        let version = try query("PRAGMA data_version")
+        guard try version.step() else { throw CatalogError(message: "Couldn’t read the catalog revision.") }
+        return Revision(version: version.integer(0), changes: Int(sqlite3_total_changes(db)))
     }
 
-    private func predicate(_ conditions: [String]) -> String {
-        conditions.isEmpty ? "" : " WHERE " + conditions.joined(separator: " AND ")
+    func matchIDs(in selection: LibraryQuery) throws -> [Int] {
+        let filter = selection.filter
+        let rows = try query("SELECT rowid FROM photos" + filter.sql + " ORDER BY " + selection.order, filter.values)
+        var ids = [Int]()
+        while try rows.step() {
+            if ids.count.isMultiple(of: 1024) { try Task.checkCancellation() }
+            ids.append(rows.integer(0))
+        }
+        return ids
     }
 
-    func count(in folder: UUID?) throws -> Int {
-        let s = selection(folder)
-        let q = try query("SELECT count(*) FROM " + s.table + predicate(s.conditions), s.values)
+    func cache(_ ids: [Int], for selection: LibraryQuery, at revision: Revision) {
+        matchCache = (selection, revision, ids)
+    }
+
+    // Cache only row IDs for one filtered result. This avoids repeatedly
+    // scanning filenames and memberships as a user scrolls or presses arrows.
+    private func matches(_ selection: LibraryQuery) throws -> [Int]? {
+        guard selection.folder != nil || !selection.search.isEmpty else { return nil }
+        let stamp = try revision()
+        if let cache = matchCache, cache.query == selection, cache.revision == stamp { return cache.ids }
+        let ids = try matchIDs(in: selection)
+        cache(ids, for: selection, at: stamp)
+        return ids
+    }
+
+    func count(in folder: UUID?) throws -> Int { try count(in: LibraryQuery(folder: folder)) }
+
+    func count(in selection: LibraryQuery) throws -> Int {
+        if let ids = try matches(selection) { return ids.count }
+        let q = try query("SELECT count(*) FROM photos")
         return try q.step() ? q.integer(0) : 0
     }
 
-    private func orderedPhotos(in folder: UUID?, offset: Int, limit: Int) throws -> CatalogStatement {
-        let s = selection(folder)
-        return try query(
-            "SELECT path,modified FROM " + s.table + predicate(s.conditions) + " ORDER BY modified DESC,path LIMIT ? OFFSET ?",
-            s.values + [.integer(limit), .integer(offset)]
-        )
+    func page(in folder: UUID?, offset: Int, limit: Int) throws -> [PhotoItem] {
+        try page(in: LibraryQuery(folder: folder), offset: offset, limit: limit)
     }
 
-    func page(in folder: UUID?, offset: Int, limit: Int) throws -> [PhotoItem] {
+    func page(in selection: LibraryQuery, offset: Int, limit: Int) throws -> [PhotoItem] {
         guard offset >= 0, limit > 0 else { return [] }
-        let q = try orderedPhotos(in: folder, offset: offset, limit: limit)
+        let q: CatalogStatement
+        if limit <= 512, let ids = try matches(selection) {
+            let page = ids.dropFirst(offset).prefix(limit)
+            guard !page.isEmpty else { return [] }
+            let args = Array(repeating: "?", count: page.count).joined(separator: ",")
+            q = try query("SELECT path,modified FROM photos WHERE rowid IN (" + args + ") ORDER BY " + selection.order,
+                          page.map(CatalogValue.integer))
+        } else {
+            q = try orderedPhotos(selection, offset: offset, limit: limit)
+        }
         var items: [PhotoItem] = []
         while try q.step() {
-            items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0)), modified: Date(timeIntervalSince1970: q.double(1))))
+            items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0), isDirectory: false),
+                                   modified: Date(timeIntervalSince1970: q.double(1))))
+        }
+        return items
+    }
+
+    private func orderedPhotos(_ selection: LibraryQuery, offset: Int = 0, limit: Int = -1) throws -> CatalogStatement {
+        let filter = selection.filter
+        return try query("SELECT path,modified,coalesce(taken,modified) FROM photos" + filter.sql
+                         + " ORDER BY " + selection.order + " LIMIT ? OFFSET ?",
+                         filter.values + [.integer(limit), .integer(offset)])
+    }
+
+    func urls(in selection: LibraryQuery, at indexes: IndexSet) throws -> [URL] {
+        guard let first = indexes.first, let last = indexes.last else { return [] }
+        let rows = try orderedPhotos(selection, offset: first, limit: last - first + 1)
+        var items = [URL]()
+        items.reserveCapacity(indexes.count)
+        var index = first
+        while try rows.step() {
+            if index.isMultiple(of: 512) { try Task.checkCancellation() }
+            if indexes.contains(index) { items.append(URL(fileURLWithPath: rows.string(0), isDirectory: false)) }
+            index += 1
+        }
+        return items
+    }
+
+    func indexedURLs(of urls: Set<URL>, in selection: LibraryQuery) throws -> [(Int, URL)] {
+        guard !urls.isEmpty else { return [] }
+        let rows = try orderedPhotos(selection)
+        var items = [(Int, URL)]()
+        var index = 0
+        while try rows.step() {
+            if index.isMultiple(of: 512) { try Task.checkCancellation() }
+            let url = URL(fileURLWithPath: rows.string(0), isDirectory: false)
+            if urls.contains(url) { items.append((index, url)) }
+            if items.count == urls.count { break }
+            index += 1
         }
         return items
     }
@@ -226,36 +317,43 @@ final class LibraryDatabase {
     func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar) throws -> [PhotoPeriod] {
         // Stream the grid's covering index in one snapshot. Only the first row
         // in a period needs a URL or a calendar calculation.
-        let rows = try orderedPhotos(in: folder, offset: 0, limit: -1)
+        let rows = try orderedPhotos(LibraryQuery(folder: folder))
         var result: [PhotoPeriod] = []
         var hasRow = try rows.step()
         while hasRow {
-            let date = Date(timeIntervalSince1970: rows.double(1))
+            let date = Date(timeIntervalSince1970: rows.double(2))
             guard let start = calendar.dateInterval(of: unit, for: date)?.start else {
                 throw CatalogError(message: "Couldn’t group photos by date.")
             }
-            let cover = PhotoItem(url: URL(fileURLWithPath: rows.string(0)), modified: date)
+            let cover = PhotoItem(url: URL(fileURLWithPath: rows.string(0), isDirectory: false),
+                                  modified: Date(timeIntervalSince1970: rows.double(1)))
             let lowerBound = start.timeIntervalSince1970
             var count = 0
             repeat {
                 if count.isMultiple(of: 512) { try Task.checkCancellation() }
                 count += 1
                 hasRow = try rows.step()
-            } while hasRow && rows.double(1) >= lowerBound
+            } while hasRow && rows.double(2) >= lowerBound
             result.append(PhotoPeriod(start: start, cover: cover, count: count))
         }
         return result
     }
 
     func index(of path: String, in folder: UUID?) throws -> Int? {
-        let s = selection(folder)
-        let match = try query("SELECT modified FROM " + s.table + predicate(s.conditions + ["path=?"]), s.values + [.text(path)])
-        guard try match.step() else { return nil }
-        let timestamp = CatalogValue.number(match.double(0))
-        let q = try query(
-            "SELECT count(*) FROM " + s.table + predicate(s.conditions + ["(modified>? OR (modified=? AND path<?))"]),
-            s.values + [timestamp, timestamp, .text(path)]
-        )
-        return try q.step() ? q.integer(0) : nil
+        try index(of: path, in: LibraryQuery(folder: folder))
+    }
+
+    func index(of path: String, in selection: LibraryQuery) throws -> Int? {
+        let lookup = try query("SELECT rowid FROM photos WHERE path=?", [.text(path)])
+        guard try lookup.step() else { return nil }
+        let id = lookup.integer(0)
+        if let ids = try matches(selection) { return ids.firstIndex(of: id) }
+        let rows = try query("SELECT rowid FROM photos ORDER BY " + selection.order)
+        var index = 0
+        while try rows.step() {
+            if rows.integer(0) == id { return index }
+            index += 1
+        }
+        return nil
     }
 }

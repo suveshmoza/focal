@@ -46,9 +46,12 @@ struct LibraryScanner {
         let range = "folder=? AND (path=? OR (path>=? AND path<?))"
         let bounds: [CatalogValue] = [folderID, .text(path), .text(prefix), .text(afterPrefix)]
         let fm = FileManager.default
-        try db.exec("CREATE TEMP TABLE IF NOT EXISTS seen(path TEXT PRIMARY KEY) WITHOUT ROWID; DELETE FROM seen;")
+        // Keep the indexer's working set bounded. Batching read snapshots
+        // avoids opening a separate WAL transaction for every path.
+        try db.exec("PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=8192; CREATE TEMP TABLE IF NOT EXISTS seen(path TEXT PRIMARY KEY) WITHOUT ROWID; DELETE FROM seen;")
         let indexer = try CatalogIndexer(db)
         var files: [CatalogFile] = []
+        var batchSize = 256
         var lastNotification = Date.distantPast
         var changedSinceNotification = false
         let seen = try db.query("INSERT OR IGNORE INTO seen VALUES(?)")
@@ -58,19 +61,34 @@ struct LibraryScanner {
             """)
         func flush() throws {
             guard !files.isEmpty, !token.isCancelled else { return }
+            var records: [CatalogMetadata?] = []
+            try db.transaction(readOnly: true) {
+                for file in files {
+                    guard !token.isCancelled else { return }
+                    records.append(try indexer.metadata(for: file))
+                }
+            }
+            guard !token.isCancelled else { return }
             try db.transaction {
                 guard !token.isCancelled else { return }
                 let reconcile = try indexer.hasEdits()
-                for file in files {
+                for (file, metadata) in zip(files, records) {
+                    // Insert complete photo rows before membership. Otherwise
+                    // the membership trigger inserts blank metadata and SQLite
+                    // must update every sort index a second time.
+                    if let metadata {
+                        try indexer.write(metadata, for: file, reconcileEdits: reconcile)
+                        changedSinceNotification = true
+                    }
                     try seen.bind([.text(file.path)])
                     try seen.step()
                     try upsert.bind([folderID, .text(file.path), .number(file.modified)])
                     try upsert.step()
                     changedSinceNotification = changedSinceNotification || db.changes > 0
-                    try indexer.write(file, reconcileEdits: reconcile)
                 }
             }
             files.removeAll(keepingCapacity: true)
+            batchSize = 2048
             if changedSinceNotification, Date().timeIntervalSince(lastNotification) >= 0.25 {
                 lastNotification = Date()
                 changedSinceNotification = false
@@ -120,7 +138,7 @@ struct LibraryScanner {
                 } catch {
                     traversalError = error
                 }
-                if files.count >= 256 { try flush() }
+                if files.count >= batchSize { try flush() }
             }
         } else if let attributes {
             accept(url, attributes: attributes)

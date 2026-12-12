@@ -1,10 +1,12 @@
 import Foundation
+import ImageIO
 
 // A path can be reused for another photo. Pair an inode with its volume and
 // birth time, and never infer moves for multiply linked files.
 struct CatalogFile {
     let path: String
     let modified: Double
+    let bytes: Int
     let identity: String?
     let movable: Bool
 
@@ -13,6 +15,7 @@ struct CatalogFile {
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
+        bytes = Int(info.st_size)
         let birth = info.st_birthtimespec
         if volumes[info.st_dev] == nil {
             volumes[info.st_dev] = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString) ?? ""
@@ -31,7 +34,16 @@ struct CatalogFile {
     }
 }
 
+struct CatalogMetadata {
+    let filename: String
+    let order: String
+    let taken: CatalogValue
+}
+
+// This object belongs to one scanner. All filesystem and Image I/O work
+// happens before opening a write transaction.
 final class CatalogIndexer {
+    private let known: CatalogStatement
     private let update: CatalogStatement
     private let editsExist: CatalogStatement
     private let attach: CatalogStatement
@@ -42,10 +54,17 @@ final class CatalogIndexer {
     private let clear: CatalogStatement
     private let recover: CatalogStatement
     private let forget: CatalogStatement
+    private let parser = DateFormatter()
+    private var dates: [String: (Double, Int, CatalogValue)] = [:]
     private var volumes: [dev_t: String] = [:]
 
     init(_ db: LibraryDatabase) throws {
-        update = try db.query("UPDATE photos SET identity=? WHERE path=? AND identity IS NOT ?")
+        known = try db.query("SELECT modified,bytes,identity,filename IS NOT NULL FROM photos WHERE path=?")
+        update = try db.query("""
+            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken) VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(path) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,identity=excluded.identity,
+                filename=excluded.filename,nameOrder=excluded.nameOrder,taken=excluded.taken
+            """)
         editsExist = try db.query("SELECT EXISTS(SELECT 1 FROM edits) OR EXISTS(SELECT 1 FROM displaced_edits)")
         attach = try db.query("UPDATE edits SET identity=?,movable=? WHERE path=? AND identity IS NULL")
         occupant = try db.query("SELECT identity FROM edits WHERE path=?")
@@ -65,6 +84,9 @@ final class CatalogIndexer {
             UPDATE OR IGNORE edits SET path=? WHERE identity=? AND movable=1 AND path!=?
             AND (SELECT count(*) FROM edits WHERE identity=?)=1
             """)
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        parser.isLenient = false
     }
 
     func file(at url: URL) -> CatalogFile? {
@@ -78,6 +100,41 @@ final class CatalogIndexer {
         let result = editsExist.integer(0) != 0
         try editsExist.step()
         return result
+    }
+
+    func metadata(for file: CatalogFile) throws -> CatalogMetadata? {
+        try known.bind([.text(file.path)])
+        if try known.step() {
+            let current = known.double(0) == file.modified && known.integer(1) == file.bytes
+                && known.integer(3) == 1 && (known.isNull(2) ? nil : known.string(2)) == file.identity
+            try known.step() // Release the read snapshot before BEGIN IMMEDIATE.
+            if current { return nil }
+        }
+        let start = file.path.lastIndex(of: "/").map { file.path.index(after: $0) } ?? file.path.startIndex
+        let name = LibraryQuery.normalized(String(file.path[start...]))
+        let date: CatalogValue
+        if let key = file.identity, let cached = dates[key], cached.0 == file.modified, cached.1 == file.bytes {
+            date = cached.2
+        } else {
+            date = autoreleasepool { captureDate(file) }
+            if let key = file.identity {
+                if dates.count >= 1024 { dates.removeAll(keepingCapacity: true) }
+                dates[key] = (file.modified, file.bytes, date)
+            }
+        }
+        return CatalogMetadata(filename: name, order: LibraryQuery.nameOrder(name), taken: date)
+    }
+
+    private func captureDate(_ file: CatalogFile) -> CatalogValue {
+        let url = URL(fileURLWithPath: file.path, isDirectory: false)
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+              CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+              let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
+              let raw = exif[kCGImagePropertyExifDateTimeOriginal] as? String,
+              let date = parser.date(from: raw) else { return .null }
+        return .number(date.timeIntervalSince1970)
     }
 
     // Trash and Finder can reuse a path while the previous photo's recipe
@@ -94,10 +151,10 @@ final class CatalogIndexer {
         try clear.step()
     }
 
-    func write(_ file: CatalogFile, reconcileEdits: Bool = true) throws {
+    func write(_ metadata: CatalogMetadata, for file: CatalogFile, reconcileEdits: Bool = true) throws {
         let path = CatalogValue.text(file.path)
-        let value = file.identity.map(CatalogValue.text) ?? .null
-        try update.bind([value, path, value])
+        try update.bind([path, .number(file.modified), .integer(file.bytes), file.identity.map(CatalogValue.text) ?? .null,
+                         .text(metadata.filename), .text(metadata.order), metadata.taken])
         try update.step()
         guard reconcileEdits, let identity = file.identity else { return }
         let key = CatalogValue.text(identity)
@@ -119,18 +176,40 @@ final class CatalogIndexer {
 }
 
 extension LibraryDatabase {
+    func backfillNames() throws -> Bool {
+        let rows = try query("SELECT rowid,path FROM photos WHERE rowid>? AND filename IS NULL LIMIT 256")
+        let update = try query("UPDATE photos SET filename=?,nameOrder=? WHERE path=? AND filename IS NULL")
+        var last = 0
+        while true {
+            try rows.bind([.integer(last)])
+            var batch = [(String, String)]()
+            while try rows.step() {
+                last = rows.integer(0)
+                let path = rows.string(1)
+                batch.append((path, LibraryQuery.normalized((path as NSString).lastPathComponent)))
+            }
+            if batch.isEmpty { return last != 0 }
+            try transaction {
+                for (path, name) in batch {
+                    try update.bind([.text(name), .text(LibraryQuery.nameOrder(name)), .text(path)])
+                    try update.step()
+                }
+            }
+        }
+    }
+
     // The destination can be inside the system Trash. No read of that path
     // is required to retain the recipe for a later restoration.
     func recordMoves(_ changes: [URL: URL], roots: [LibraryFolder], trashing: Bool) throws {
         let indexer = try CatalogIndexer(self)
-        var restored: [CatalogFile] = []
+        var restored: [(CatalogFile, CatalogMetadata?)] = []
         var identities = [URL: String]()
         if !trashing {
             for destination in changes.values {
                 guard let file = indexer.file(at: destination) else { continue }
                 identities[destination] = file.identity
                 if roots.contains(where: { pathIsWithin(destination.path, directory: $0.url.path) }) {
-                    restored.append(file)
+                    restored.append((file, try indexer.metadata(for: file)))
                 }
             }
         }
@@ -148,12 +227,12 @@ extension LibraryDatabase {
                 try moveEdit.bind([.text(destination.path), .text(source.path), key, key])
                 try moveEdit.step()
             }
-            for file in restored {
+            for (file, metadata) in restored {
                 for folder in roots where pathIsWithin(file.path, directory: folder.url.path) {
                     try add.bind([.text(folder.id.uuidString), .text(file.path), .number(file.modified)])
                     try add.step()
                 }
-                try indexer.write(file)
+                if let metadata { try indexer.write(metadata, for: file) }
             }
         }
     }
