@@ -42,20 +42,46 @@ Open `Focal.xcodeproj` and run the **Focal** scheme, or run these commands from 
 
 Run the checks from a logged-in Mac desktop so AppKit, security-scoped bookmarks, and the system image codecs are available. The test executables create and clean up temporary fixtures.
 
-## Verification
+## Benchmark
 
-Measured on Apple silicon with macOS 27.2.1. The signed Release app was opened from Finder both while running and after quitting. The live checks covered canceling and granting folder access, natural sibling navigation, editing and exporting a copy, reopening the indexed library, and removing its source. The original and exported files were present after removal.
+**Measured on**
+
+```text
+Device    MacBook Air (Mac16,12)
+Chip      Apple M4
+CPU       10 cores (4 performance, 6 efficiency)
+Memory    24 GB
+macOS     27.2.1
+Xcode     27.2
+Commit    5a0e65a
+Date      December 12, 2026
+```
+
+The universal Release build passed signature verification with App Sandbox enabled. All six automated test suites and the disk image reconnection check passed on Apple silicon.
+
+### Performance
+
+Each result is the median of three runs. The launch check used the Mac’s current library. The archive, grid, and image benchmarks used separate test data.
 
 | Measurement | Result |
 | --- | ---: |
-| Warm launch of the signed app with 100,004 indexed paths, from the Launch Services request to launch completion | 287 ms |
-| Initial index of 100,000 JPEG paths across 100 folders | 3.65 s |
-| Reopen to first 128 cached records during background reconciliation | 6.81 ms |
-| Peak resident memory during the physical archive test | 118 MiB |
-| Warm catalog to first drawable thumbnail in a new grid window | 69 ms |
-| Main-thread scroll and layout across 35 jumps in a 100,000-row grid | 5.16 ms median, 9.12 ms p95 |
-| Peak resident memory in the grid and sidebar-resize test | 115 MiB |
-| Oriented 48 MP JPEG to 320-pixel thumbnail and 2,048-pixel viewer preview | 11 ms and 86 ms |
-| Rotate, crop, adjust, and export the 48 MP source to a 4,000 × 3,000 JPEG | 65 ms |
+| Launch Services request to Release app launch completion | 258.6 ms |
+| Initial index of 100,000 JPEG paths across 100 folders | 3.394 s |
+| First 128 cached records after reopening the archive | 2.46 ms |
+| Full background scan after reopening the archive | 2.206 s |
+| First drawable thumbnail after opening a cached 100,000-row catalog in a new window | 63 ms |
+| Main-thread scrolling and layout across 35 grid jumps per run | 4.11 ms median, 7.89 ms p95 |
+| Decode a 48 MP JPEG to a 240 × 320 thumbnail | 9 ms |
+| Decode the same JPEG to a 1,536 × 2,048 viewer preview | 79 ms |
+| Rotate, crop, adjust exposure, export a JPEG, and verify its 4,000 × 3,000 dimensions | 48 ms |
 
-The indexing benchmark used hard-linked test JPEGs to exercise directory traversal. The scrolling benchmark used a seeded database and actual images for the sampled viewports. The image test used a generated 8,000 × 6,000 JPEG. Its peak resident memory was 405 MiB across fixture generation, decoding, editing, and export. A viewer round-trip test verified that the grid restores keyboard focus and its previous scroll position, and reveals the new selection after moving 50 photos in the viewer. Image tests also checked all eight EXIF orientations, edited output dimensions, source-byte preservation, and cache eviction. Runtime testing covered Apple silicon on macOS 27.2.1.
+The archive used hard-linked JPEGs. The grid used a seeded database with PNGs in the sampled viewports. Scroll timings exclude asynchronous thumbnail decoding. The image suite generated an 8,000 × 6,000 JPEG with EXIF rotation.
+
+Median peak resident memory was **117.2 MiB** for the archive test, **116.8 MiB** for the grid and sidebar resize test, and **406.3 MiB** for the image suite, including fixture generation. To reproduce the image timings and memory measurement, run `/usr/bin/time -l .build/checks/images` after `make check`.
+
+### Functional checks
+
+- **Library.** Overlapping folders showed each photo once. Disconnecting a temporary disk image preserved the index. Remounting it at the same path restored access.
+- **Grid and viewer.** Returning from the viewer restored keyboard focus and scroll position. After moving 50 photos ahead, the grid revealed the new selection. Tests also covered zoom, crop gestures, and sidebar resizing.
+- **Imaging.** Tests covered all eight EXIF orientations, edit persistence, export dimensions, metadata, cache eviction, and byte-for-byte preservation of the original.
+- **Earlier manual Finder checks.** Opening a photo worked with Focal running or closed. Checks covered granting and canceling folder access, browsing in filename order, editing, exporting, and reopening the library. Removing the folder left both the original and exported copy on disk.
