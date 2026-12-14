@@ -8,6 +8,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private enum Action: Int {
         case open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
         case zoomIn, zoomOut, info, reveal, find
+        case filenames
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -69,6 +70,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.sidebar, "Toggle Sidebar", to: view, key: "s", modifiers: [.control,.command])
         let sort = view.addItem(withTitle: "Sort By", action: nil, keyEquivalent: "")
         sort.submenu = window.libraryControls.sortMenu()
+        add(.filenames, "Show Filenames", to: view)
+        view.addItem(.separator())
         add(.info, "Show Info", to: view, key: "i")
         add(.library, "Back to Library", to: view, key: "[")
         view.addItem(.separator())
@@ -115,6 +118,9 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         switch action {
         case .open, .add: return true
         case .find: return window.libraryControls.available
+        case .filenames:
+            item.state = model.showsFilenames ? .on : .off
+            return window.libraryControls.available && model.libraryView == .allPhotos
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
         case .reveal: return model.photoActions.hasSelection
@@ -149,6 +155,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         guard let action = Action(rawValue: item.tag) else { return }
         switch action {
         case .find: window.libraryControls.beginSearch()
+        case .filenames: model.showsFilenames.toggle()
         case .open: window.present(); model.choosePhoto()
         case .add: window.present(); model.chooseFolders()
         case .remove: if let id = model.folder { model.removeFolder(id) }

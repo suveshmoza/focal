@@ -126,6 +126,7 @@ struct PhotoGrid: NSViewRepresentable {
     @Binding var selection: PhotoSelection
     var isPresented: Bool = true
     var isBrowsingDates: Bool = false
+    var showsFilenames: Bool = true
     var imagePipeline: ImagePipeline = .shared
     var onRestoredTile: ((GridPhotoTile) -> Void)?
     let onOpen: (URL) -> Void
@@ -214,9 +215,11 @@ struct PhotoGrid: NSViewRepresentable {
             }
             let changedQuery = parent.query != next.query || parent.library !== next.library
             let changedSize = layout.preferredSide != next.cellSize
+            let changedCaptions = layout.showsFilenames != next.showsFilenames
             let changedSelection = next.selection != selected
             parent = next
             layout.preferredSide = next.cellSize
+            if changedCaptions { updateCaptions() }
             if changedQuery || initial {
                 refresh(resetPosition: true)
             } else if appliedRevision != next.library.revision {
@@ -250,6 +253,32 @@ struct PhotoGrid: NSViewRepresentable {
                     collection.window?.makeFirstResponder(collection)
                 }
             }
+        }
+
+        // Changing the height of every row can move a deep selection by
+        // thousands of points. Keep a visible row fixed or pin the bottom.
+        private func updateCaptions() {
+            guard let collection, let scroll = collection.enclosingScrollView else { return }
+            let viewport = scroll.gridViewport
+            let bottom = viewport.maxY >= layout.collectionViewContentSize.height - 1
+            let visible = layout.layoutAttributesForElements(in: viewport)
+            let anchor = visible.first { $0.indexPath?.item == collection.primaryIndex } ?? visible.first
+            let selected = anchor.flatMap { item -> IndexPath? in
+                guard item.indexPath?.item == collection.primaryIndex, viewport.contains(item.frame) else { return nil }
+                return item.indexPath
+            }
+            layout.showsFilenames = parent.showsFilenames
+            collection.layoutSubtreeIfNeeded()
+            if viewport.minY > 0 {
+                if bottom {
+                    scroll.scrollGrid(to: layout.collectionViewContentSize.height - viewport.height)
+                } else if let anchor, let index = anchor.indexPath,
+                          let newFrame = layout.layoutAttributesForItem(at: index)?.frame {
+                    scroll.scrollGrid(to: viewport.minY + newFrame.minY - anchor.frame.minY)
+                }
+            }
+            if let selected { collection.reveal(selected, .fully) }
+            configureVisible()
         }
 
         // The split view can restore the sidebar a layout pass after SwiftUI
@@ -518,6 +547,7 @@ struct PhotoGrid: NSViewRepresentable {
             let scale = collection?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             let pixels = max(128, Int(ceil(layout.thumbnailSide * scale / 64)) * 64)
             tile.display(item, edit: parent.library.savedEdit(for: item.url), pixels: pixels, pipeline: parent.imagePipeline,
+                         showsFilenames: parent.showsFilenames,
                          menu: { [weak self] in self?.menu(at: path) }) { [weak self] in
                 self?.open(path)
             }

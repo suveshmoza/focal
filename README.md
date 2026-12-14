@@ -24,6 +24,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Browse by date | Choose **Years** or **Months** to jump to a date. Focal uses the capture date when available and the modification date otherwise. | — |
 | Sort photos | In **All Photos**, choose **View → Sort By** to order by date taken, date modified, filename, or file size. Focal remembers the order. | — |
 | Search filenames | Search within the selected folder and its subfolders. Select **All Photos** in the sidebar to search the entire library. | <kbd>⌘F</kbd> |
+| Thumbnail names | Toggle **View → Show Filenames**. Hover over any thumbnail to see its name. | — |
 | Select photos | Command-click individual photos or Shift-click a range. Open, share, reveal, or move the selection to Trash. | <kbd>⌘A</kbd> selects all results |
 | Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
 | Open photos | Open several files to browse just those photos in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |

@@ -189,6 +189,7 @@ struct FocalContent: View {
             library: library, query: model.query, cellSize: model.cellSize,
             overlap: overlap, selection: $model.selectedPhotos, isPresented: model.photo == nil,
             isBrowsingDates: model.libraryView != .allPhotos,
+            showsFilenames: model.showsFilenames,
             onRestoredTile: photoTransition.restored,
             onOpen: model.openFromGrid, photoMenu: model.photoActions.contextMenu(for:)
         )

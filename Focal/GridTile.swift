@@ -57,8 +57,8 @@ private final class GridTileView: NSView {
 
     override func layout() {
         super.layout()
-        let photoHeight = max(1, bounds.height - 22)
-        surface.frame = NSRect(x: 0, y: 22, width: bounds.width, height: photoHeight)
+        let offset = caption.isHidden ? 0 : GridPhotoTile.captionHeight
+        surface.frame = NSRect(x: 0, y: offset, width: bounds.width, height: max(1, bounds.height - offset))
         unavailable.frame = NSRect(x: surface.frame.midX - 10, y: surface.frame.midY - 10, width: 20, height: 20)
         caption.frame = NSRect(x: 2, y: 1, width: max(0, bounds.width - 4), height: 17)
     }
@@ -82,6 +82,7 @@ private final class GridTileView: NSView {
 }
 
 final class GridPhotoTile: NSCollectionViewItem {
+    static let captionHeight: CGFloat = 22
     static let reuse = NSUserInterfaceItemIdentifier("PhotoThumbnail")
     private struct Request: Equatable {
         let url: URL
@@ -124,10 +125,14 @@ final class GridPhotoTile: NSCollectionViewItem {
     }
 
     func display(_ item: PhotoItem, edit: PhotoEdit, pixels: Int, pipeline: ImagePipeline,
-                 menu: (() -> NSMenu?)? = nil, open: @escaping () -> Void) {
+                 showsFilenames: Bool = true, menu: (() -> NSMenu?)? = nil, open: @escaping () -> Void) {
         let next = Request(url: item.url, modified: item.modified, edit: edit, pixels: pixels)
         tile.openPhoto = open
         tile.photoMenu = menu
+        if tile.caption.isHidden == showsFilenames {
+            tile.caption.isHidden = !showsFilenames
+            tile.needsLayout = true
+        }
         guard next != request else { return }
         let samePhoto = request?.url == item.url
         task?.cancel()

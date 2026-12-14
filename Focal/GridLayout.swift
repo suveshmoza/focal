@@ -6,6 +6,9 @@ final class PhotoGridLayout: NSCollectionViewLayout {
     var preferredSide: CGFloat = 156 {
         didSet { if preferredSide != oldValue { invalidateLayout() } }
     }
+    var showsFilenames = true {
+        didSet { if showsFilenames != oldValue { invalidateLayout() } }
+    }
 
     private let inset: CGFloat = 18
     private let spacing: CGFloat = 12
@@ -16,7 +19,8 @@ final class PhotoGridLayout: NSCollectionViewLayout {
     private(set) var columns = 1
     private(set) var thumbnailSide: CGFloat = 0
     private var rows: Int { (count + columns - 1) / columns }
-    private var strideY: CGFloat { side + 22 + spacing }
+    private var itemHeight: CGFloat { side + (showsFilenames ? GridPhotoTile.captionHeight : 0) }
+    private var strideY: CGFloat { itemHeight + spacing }
 
     private func columnStride(for width: CGFloat) -> CGFloat {
         (width - 2 * inset + spacing) / CGFloat(columns)
@@ -78,7 +82,7 @@ final class PhotoGridLayout: NSCollectionViewLayout {
             x: inset + (CGFloat(indexPath.item % columns) * columnStride(for: width)).rounded(),
             y: inset + CGFloat(indexPath.item / columns) * strideY,
             width: side,
-            height: side + 22
+            height: itemHeight
         )
         return attributes
     }

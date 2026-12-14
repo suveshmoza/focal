@@ -13,6 +13,7 @@ import SwiftUI
     @Published var overlap = EdgeInsets()
     @Published var gridVisible = true
     @Published var browsingDates = false
+    @Published var showsFilenames = true
     var opened: URL?
     var restored: (url: URL, frame: CGRect)?
 }
@@ -26,6 +27,7 @@ private struct GridHarness: View {
         PhotoGrid(library: library, query: query, cellSize: 140,
                   overlap: interaction.overlap, selection: $interaction.selectedPhotos,
                   isPresented: interaction.gridVisible, isBrowsingDates: interaction.browsingDates,
+                  showsFilenames: interaction.showsFilenames,
                   imagePipeline: pipeline, onRestoredTile: { tile in
             guard let url = tile.url, let root = tile.view.window?.contentView else { return }
             interaction.restored = (url, tile.thumbnailFrame(in: root))
@@ -110,6 +112,12 @@ private struct GridHarness: View {
         precondition(collection.selectionIndexPaths.first?.item == total - 1)
         let lastPosition = collection.visibleRect.minY
         let last = IndexPath(item: total - 1, section: 0)
+        for show in [false, true] {
+            interaction.showsFilenames = show
+            spin(for: 0.04)
+            precondition(collection.visibleRect.contains(layout.layoutAttributesForItem(at: last)!.frame),
+                         "Changing captions lost the bottom row")
+        }
         for width: CGFloat in [760, 1000] {
             hosting.setFrameSize(NSSize(width: width, height: pane.bounds.height))
             spin(for: 0.02)
@@ -136,6 +144,18 @@ private struct GridHarness: View {
         let openedIndex = 30_000
         interaction.selection = url(openedIndex, imageFolder)
         spin(for: 0.03)
+        interaction.showsFilenames = false
+        spin(for: 0.04)
+        key(125, "\u{F701}", in: collection, window: window)
+        spin(for: 0.04)
+        let edge = IndexPath(item: openedIndex + layout.columns, section: 0)
+        precondition(collection.visibleRect.contains(layout.layoutAttributesForItem(at: edge)!.frame))
+        interaction.showsFilenames = true
+        spin(for: 0.04)
+        precondition(collection.visibleRect.contains(layout.layoutAttributesForItem(at: edge)!.frame),
+                     "Showing filenames clipped the selected row at the bottom of the viewport")
+        interaction.selection = url(openedIndex, imageFolder)
+        spin(for: 0.03)
         collection.scrollToItems(at: [IndexPath(item: openedIndex, section: 0)], scrollPosition: .centeredVertically)
         spin(for: 0.03)
         let savedY = scroll.contentView.documentVisibleRect.minY
@@ -145,6 +165,20 @@ private struct GridHarness: View {
         let thumbnailSide = layout.thumbnailSide
         let anchor = IndexPath(item: openedIndex, section: 0)
         let start = layout.layoutAttributesForItem(at: anchor)!.frame
+        let anchorY = start.minY - savedY
+        for show in [false, true] {
+            interaction.showsFilenames = show
+            spin(for: 0.04)
+            let frame = layout.layoutAttributesForItem(at: anchor)!.frame
+            precondition(frame.height == frame.width + (show ? GridPhotoTile.captionHeight : 0))
+            precondition(abs(frame.minY - scroll.contentView.documentVisibleRect.minY - anchorY) < 1,
+                         "Toggling filenames moved the selected row")
+            guard let tile = collection.item(at: anchor) as? GridPhotoTile else { fatalError("Lost the selected tile") }
+            let name = url(openedIndex, imageFolder).lastPathComponent
+            precondition(tile.view.accessibilityLabel() == name && tile.view.toolTip == name)
+            precondition(tile.view.subviews.compactMap { $0 as? NSTextField }.first?.isHidden == !show)
+            precondition(collection.selectionIndexPaths == [anchor] && window.firstResponder === collection)
+        }
         func menu(at point: CGPoint, controlClick: Bool = false) -> NSMenu? {
             let event = NSEvent.mouseEvent(with: controlClick ? .leftMouseDown : .rightMouseDown,
                                           location: collection.convert(point, to: nil),
