@@ -301,10 +301,13 @@ struct WorkspaceChecks {
         work.setSort(.fileSize, ascending: true)
         work.cellSize = 212
         work.showLibrarySidebar = false
-        try require(work.showsFilenames, "Show filenames by default")
+        try require(work.showsFilenames && work.viewerBackground == .system,
+                    "The default appearance must match the existing grid and viewer")
         work.showsFilenames = false
+        work.viewerBackground = .black
         let restored = Workspace(library: library, preferences: prefs)
-        try require(!restored.showsFilenames, "Remember grid captions")
+        try require(!restored.showsFilenames && restored.viewerBackground == .black,
+                    "Remember grid captions and viewer background")
         try require(restored.sort == .fileSize && restored.ascending, "Keep sort direction across launches")
         try require(restored.folder == rootID && restored.cellSize == 212 && !restored.showLibrarySidebar,
                     "Restore the sidebar folder, visibility and thumbnail size")

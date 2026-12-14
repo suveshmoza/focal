@@ -7,6 +7,7 @@ import SwiftUI
     @Published var cropping = false
     @Published var adjusting = false
     @Published var zooming = false
+    @Published var backdrop = ViewerBackground.system
     var fitScale: CGFloat?
     @Published var edit = PhotoEdit()
     @Published var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -20,7 +21,7 @@ private struct ViewerHarness: View {
 
     var body: some View {
         PhotoCanvas(url: state.url, edit: state.edit, zoom: $state.zoom, isCropping: state.cropping,
-                    isZooming: state.zooming, onFitScale: { _, scale in state.fitScale = scale },
+                    backdrop: state.backdrop, isZooming: state.zooming, onFitScale: { _, scale in state.fitScale = scale },
                     isAdjusting: state.adjusting,
                     cropRect: state.cropRect, cropAspect: state.aspect,
                     onCropEnded: { state.cropGestures += 1 }, onCrop: { state.cropRect = $0 },
@@ -96,6 +97,13 @@ private struct ViewerHarness: View {
             view.transitionPhoto?.image.width == 1536
         }
         let frame = view.transitionPhoto!.rect
+        let preview = view.transitionPhoto!.image
+        for background in ViewerBackground.allCases {
+            state.backdrop = background
+            hosting.layoutSubtreeIfNeeded()
+            precondition(view.transitionPhoto?.image === preview && view.transitionPhoto?.rect == frame && state.zoom == .actual,
+                         "Changing the canvas color must not re-render or reposition a photo")
+        }
         for step in 1...12 {
             state.edit.exposure = Double(step) / 24
             hosting.layoutSubtreeIfNeeded()
@@ -140,7 +148,41 @@ private struct ViewerHarness: View {
         eventually("A failed load left a stale preview") { surface(in: hosting) == nil }
         state.url = tall
         eventually("The viewer did not recover after a failed load") { surface(in: hosting)?.transitionPhoto?.url == tall }
-        print("Viewer navigation, failure recovery, zoom, and crop gestures passed.")
+        checkBackdrop(tall)
+        print("Viewer navigation, backgrounds, failure recovery, zoom, and crop gestures passed.")
+    }
+
+    private static func checkBackdrop(_ url: URL) {
+        let state = ViewerState(url)
+        let host = NSHostingView(rootView: ViewerHarness(state: state).background(Color(nsColor: .windowBackgroundColor)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 430),
+                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.titlebarAppearsTransparent = true
+        window.toolbar = NSToolbar(identifier: "BackdropTest")
+        window.contentView = host
+        window.orderBack(nil)
+        eventually("Missing canvas under a transparent toolbar") {
+            host.safeAreaInsets.top > 0 && surface(in: host)?.transitionPhoto?.url == url
+        }
+        // Sample the unobstructed margin beside a portrait and the toolbar
+        // inset above it. Only the margin should change to the chosen color.
+        for dark in [true, false] {
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            state.backdrop = dark ? .white : .black
+            eventually("Viewer background leaked into the title bar") {
+                host.layoutSubtreeIfNeeded()
+                guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                func red(_ y: Int) -> CGFloat {
+                    bitmap.colorAt(x: 10, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 0.5
+                }
+                let margin = red(bitmap.pixelsHigh / 2)
+                let toolbar = red(10)
+                return dark ? margin > 0.95 && toolbar < 0.5 : margin < 0.05 && toolbar > 0.5
+            }
+        }
     }
 
     private static func checkCropping(_ state: ViewerState, view: ImageSurfaceView, window: NSWindow) {

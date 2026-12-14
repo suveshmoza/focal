@@ -49,6 +49,9 @@ final class Workspace: ObservableObject {
     @Published var showsFilenames: Bool {
         didSet { preferences.set(showsFilenames, forKey: "showsFilenames") }
     }
+    @Published var viewerBackground: ViewerBackground {
+        didSet { preferences.set(viewerBackground.rawValue, forKey: "viewerBackground") }
+    }
     @Published private(set) var photo: URL?
     @Published private(set) var position = 0
     @Published private(set) var total = 0
@@ -90,6 +93,7 @@ final class Workspace: ObservableObject {
         cellSize = size > 0 ? min(256, max(100, size)) : 164
         showLibrarySidebar = !preferences.bool(forKey: "hideSidebar")
         showsFilenames = preferences.object(forKey: "showsFilenames") as? Bool ?? true
+        viewerBackground = preferences.string(forKey: "viewerBackground").flatMap(ViewerBackground.init) ?? .system
 
         // A disconnected folder still has an entry in the cached catalog.
         let savedFolder = preferences.string(forKey: "libraryFolder")

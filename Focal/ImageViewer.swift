@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+enum ViewerBackground: String, CaseIterable {
+    case system = "System"
+    case black = "Black"
+    case gray = "Gray"
+    case white = "White"
+
+    var color: NSColor {
+        switch self {
+        case .system: return .windowBackgroundColor
+        case .black: return .black
+        case .gray: return NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
+        case .white: return .white
+        }
+    }
+}
+
 enum PhotoZoom: Equatable, Hashable {
     case fit, actual, scale(CGFloat)
 
@@ -51,6 +67,7 @@ struct PhotoCanvas: View {
     let edit: PhotoEdit
     @Binding var zoom: PhotoZoom
     let isCropping: Bool
+    var backdrop: ViewerBackground = .system
     var isZooming = false
     var onFitScale: ((URL, CGFloat?) -> Void)?
     var isAdjusting = false
@@ -100,6 +117,7 @@ struct PhotoCanvas: View {
                     } actions: {
                         Button("Try Again") { retry += 1 }
                     }
+                    .background(Color(nsColor: .windowBackgroundColor))
                 } else if photo?.request.url != url {
                     Color.clear.task(id: url) {
                         progressURL = nil
@@ -114,6 +132,9 @@ struct PhotoCanvas: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Keep the transparent title bar on the system surface so the
+            // filename stays legible on white in Dark Mode and black in Light Mode.
+            .background(Color(nsColor: backdrop.color), ignoresSafeAreaEdges: [])
             .onChange(of: fitScale, initial: true) { _, value in onFitScale?(url, value) }
             .task(id: request) {
                 await load(request)

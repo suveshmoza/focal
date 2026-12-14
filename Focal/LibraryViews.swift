@@ -219,6 +219,7 @@ struct FocalContent: View {
                 VStack(spacing: 0) {
                     PhotoCanvas(url: url, edit: model.previewEdit, zoom: $model.zoom,
                                 isCropping: model.isCropping && !model.showingOriginal,
+                                backdrop: model.isEditing ? .system : model.viewerBackground,
                                 isZooming: model.isZooming, onFitScale: model.updateFitScale,
                                 isAdjusting: model.isAdjusting,
                                 cropRect: model.crop?.rect ?? CropDraft.full,

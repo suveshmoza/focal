@@ -8,7 +8,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private enum Action: Int {
         case open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
         case zoomIn, zoomOut, info, reveal, find
-        case filenames
+        case filenames, background
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -72,6 +72,11 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         sort.submenu = window.libraryControls.sortMenu()
         add(.filenames, "Show Filenames", to: view)
         view.addItem(.separator())
+        let background = NSMenu(title: "Viewer Background")
+        for choice in ViewerBackground.allCases {
+            add(.background, choice.rawValue, to: background)
+        }
+        view.addItem(withTitle: background.title, action: nil, keyEquivalent: "").submenu = background
         add(.info, "Show Info", to: view, key: "i")
         add(.library, "Back to Library", to: view, key: "[")
         view.addItem(.separator())
@@ -121,6 +126,9 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .filenames:
             item.state = model.showsFilenames ? .on : .off
             return window.libraryControls.available && model.libraryView == .allPhotos
+        case .background:
+            item.state = item.title == model.viewerBackground.rawValue ? .on : .off
+            return model.photo != nil && !model.isEditing
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
         case .reveal: return model.photoActions.hasSelection
@@ -156,6 +164,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         switch action {
         case .find: window.libraryControls.beginSearch()
         case .filenames: model.showsFilenames.toggle()
+        case .background:
+            if let choice = ViewerBackground(rawValue: item.title) { model.viewerBackground = choice }
         case .open: window.present(); model.choosePhoto()
         case .add: window.present(); model.chooseFolders()
         case .remove: if let id = model.folder { model.removeFolder(id) }

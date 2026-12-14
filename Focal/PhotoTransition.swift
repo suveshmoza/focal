@@ -16,7 +16,8 @@ final class PhotoTransition {
     }
 
     // Called by the photo publisher before the old view is removed.
-    func change(from old: URL?, to new: URL?, in window: NSWindow?, fromGrid: Bool) {
+    func change(from old: URL?, to new: URL?, in window: NSWindow?, fromGrid: Bool,
+                background: NSColor) {
         let interrupted = active?.photo.presentation()?.frame
         let previous = active
         cancel()
@@ -44,7 +45,7 @@ final class PhotoTransition {
                 layer.frame = overlay.frame(of: other, in: root)
                 overlay.background.addSublayer(layer)
             }
-            overlay.container.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            overlay.container.backgroundColor = background.cgColor
             host.addSublayer(overlay.container)
             active = overlay
             let size = CGSize(width: image.width, height: image.height)
@@ -66,7 +67,7 @@ final class PhotoTransition {
                 overlay.photo.frame = frame.offsetBy(dx: -viewport.minX, dy: -viewport.minY)
                 overlay.photo.cornerRadius = 0
             }
-            overlay.background.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            overlay.background.backgroundColor = background.cgColor
             host.addSublayer(overlay.container)
             active = overlay
             awaitingGrid = overlay

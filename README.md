@@ -27,6 +27,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Thumbnail names | Toggle **View → Show Filenames**. Hover over any thumbnail to see its name. | — |
 | Select photos | Command-click individual photos or Shift-click a range. Open, share, reveal, or move the selection to Trash. | <kbd>⌘A</kbd> selects all results |
 | Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
+| Viewer background | Choose **View → Viewer Background** to use the system color, black, gray, or white behind a photo. | — |
 | Open photos | Open several files to browse just those photos in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |
 | Open Recent | Choose **File → Open Recent** to revisit a photo, including one you reached with the arrow keys. | — |
 | Rename | Choose **File → Rename…** and enter a new name. Focal keeps the extension and your edits. | — |
