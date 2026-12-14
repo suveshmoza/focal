@@ -4,6 +4,7 @@ import SQLite3
 struct PhotoItem: Identifiable, Hashable, Sendable {
     let url: URL
     let modified: Date
+    var isFavorite = false
     var id: URL { url }
 }
 
@@ -134,6 +135,11 @@ final class LibraryDatabase {
                 CREATE INDEX IF NOT EXISTS photo_order ON photos(modified DESC,path);
                 CREATE TABLE IF NOT EXISTS edits(path TEXT PRIMARY KEY, recipe BLOB NOT NULL);
                 CREATE TABLE IF NOT EXISTS displaced_edits(identity TEXT PRIMARY KEY, recipe BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS favorites(
+                    path TEXT NOT NULL, identity TEXT NOT NULL, movable INTEGER NOT NULL,
+                    PRIMARY KEY(path,identity)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS favorite_identity ON favorites(identity);
                 CREATE TRIGGER IF NOT EXISTS add_photo AFTER INSERT ON entries BEGIN
                     INSERT INTO photos(path,modified) VALUES(NEW.path,NEW.modified)
                     ON CONFLICT(path) DO UPDATE SET modified=excluded.modified WHERE modified != excluded.modified;
@@ -220,6 +226,72 @@ final class LibraryDatabase {
         return Revision(version: version.integer(0), changes: Int(sqlite3_total_changes(db)))
     }
 
+    // nil means the item is outside the current catalog, even if it used to
+    // have a mark before its folder was removed.
+    func favoriteStatus(at path: String) throws -> Bool? {
+        let row = try query("SELECT \(LibraryQuery.isFavorite) FROM photos WHERE path=?", [.text(path)])
+        return try row.step() ? row.integer(0) != 0 : nil
+    }
+
+    func allFavorites(_ urls: [URL]) throws -> Bool {
+        guard !urls.isEmpty else { return false }
+        var marked = true
+        try transaction(readOnly: true) {
+            for start in stride(from: 0, to: urls.count, by: 512) {
+                try Task.checkCancellation()
+                let paths = Set(urls[start...].prefix(512).map(\.path))
+                let args = Array(repeating: "?", count: paths.count).joined(separator: ",")
+                // Aggregate the mark as a value. Two competing IN filters
+                // can otherwise rescan every favorite for every small batch.
+                let count = try query("SELECT sum(\(LibraryQuery.isFavorite)) FROM photos WHERE path IN (\(args))",
+                                      paths.map(CatalogValue.text))
+                guard try count.step(), count.integer(0) == paths.count else {
+                    marked = false
+                    return
+                }
+            }
+        }
+        return marked
+    }
+
+    func setFavorite(_ favorite: Bool, for urls: [URL]) throws {
+        // Stage the complete selection off the main thread before taking a
+        // catalog write lock. A hard link must never lend its mark to a peer.
+        try exec("CREATE TEMP TABLE targets(path TEXT PRIMARY KEY, movable INTEGER) WITHOUT ROWID")
+        defer { try? exec("DROP TABLE temp.targets") }
+        let insert = try query("INSERT OR IGNORE INTO targets VALUES(?,?)")
+        try transaction(readOnly: true) {
+            for url in urls {
+                try Task.checkCancellation()
+                let path = url.path
+                var info = stat()
+                let movable = favorite && lstat(path, &info) == 0 && info.st_nlink == 1
+                try insert.bind([.text(path), .integer(movable ? 1 : 0)])
+                try insert.step()
+            }
+        }
+        try transaction {
+            try Task.checkCancellation()
+            let missing = try query("SELECT 1 FROM targets LEFT JOIN photos USING(path) WHERE photos.path IS NULL LIMIT 1")
+            guard try !missing.step() else {
+                throw CatalogError(message: "Only photos in the library can be marked as favorites.")
+            }
+            // Always drive the join from the selection, which can be a single
+            // photo in an archive of hundreds of thousands.
+            let keys = "SELECT photos.path,\(LibraryQuery.favoriteIdentity) FROM targets CROSS JOIN photos USING(path)"
+            if favorite {
+                try exec("""
+                    INSERT OR IGNORE INTO favorites(path,identity,movable)
+                    SELECT photos.path,\(LibraryQuery.favoriteIdentity),targets.movable
+                    FROM targets CROSS JOIN photos USING(path)
+                    """)
+            } else {
+                try exec("DELETE FROM favorites WHERE (path,identity) IN (\(keys))")
+            }
+            try Task.checkCancellation()
+        }
+    }
+
     func matchIDs(in selection: LibraryQuery) throws -> [Int] {
         let filter = selection.filter
         let rows = try query("SELECT rowid FROM photos" + filter.sql + " ORDER BY " + selection.order, filter.values)
@@ -238,7 +310,7 @@ final class LibraryDatabase {
     // Cache only row IDs for one filtered result. This avoids repeatedly
     // scanning filenames and memberships as a user scrolls or presses arrows.
     private func matches(_ selection: LibraryQuery) throws -> [Int]? {
-        guard selection.folder != nil || !selection.search.isEmpty else { return nil }
+        guard selection.favoritesOnly || selection.folder != nil || !selection.search.isEmpty else { return nil }
         let stamp = try revision()
         if let cache = matchCache, cache.query == selection, cache.revision == stamp { return cache.ids }
         let ids = try matchIDs(in: selection)
@@ -261,26 +333,28 @@ final class LibraryDatabase {
     func page(in selection: LibraryQuery, offset: Int, limit: Int) throws -> [PhotoItem] {
         guard offset >= 0, limit > 0 else { return [] }
         let q: CatalogStatement
+        let fields = "path,modified," + (selection.favoritesOnly ? "1" : LibraryQuery.isFavorite)
         if limit <= 512, let ids = try matches(selection) {
             let page = ids.dropFirst(offset).prefix(limit)
             guard !page.isEmpty else { return [] }
             let args = Array(repeating: "?", count: page.count).joined(separator: ",")
-            q = try query("SELECT path,modified FROM photos WHERE rowid IN (" + args + ") ORDER BY " + selection.order,
+            q = try query("SELECT " + fields + " FROM photos WHERE rowid IN (" + args + ") ORDER BY " + selection.order,
                           page.map(CatalogValue.integer))
         } else {
-            q = try orderedPhotos(selection, offset: offset, limit: limit)
+            q = try orderedPhotos(selection, fields: fields, offset: offset, limit: limit)
         }
         var items: [PhotoItem] = []
         while try q.step() {
             items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0), isDirectory: false),
-                                   modified: Date(timeIntervalSince1970: q.double(1))))
+                                   modified: Date(timeIntervalSince1970: q.double(1)), isFavorite: q.integer(2) != 0))
         }
         return items
     }
 
-    private func orderedPhotos(_ selection: LibraryQuery, offset: Int = 0, limit: Int = -1) throws -> CatalogStatement {
+    private func orderedPhotos(_ selection: LibraryQuery, fields: String = "path", offset: Int = 0,
+                               limit: Int = -1) throws -> CatalogStatement {
         let filter = selection.filter
-        return try query("SELECT path,modified,coalesce(taken,modified) FROM photos" + filter.sql
+        return try query("SELECT " + fields + " FROM photos" + filter.sql
                          + " ORDER BY " + selection.order + " LIMIT ? OFFSET ?",
                          filter.values + [.integer(limit), .integer(offset)])
     }
@@ -314,10 +388,13 @@ final class LibraryDatabase {
         return items
     }
 
-    func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar) throws -> [PhotoPeriod] {
+    func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar,
+                 favoritesOnly: Bool = false) throws -> [PhotoPeriod] {
         // Stream the grid's covering index in one snapshot. Only the first row
         // in a period needs a URL or a calendar calculation.
-        let rows = try orderedPhotos(LibraryQuery(folder: folder))
+        let rows = try orderedPhotos(LibraryQuery(folder: folder, favoritesOnly: favoritesOnly),
+                                     fields: "path,modified,coalesce(taken,modified)")
+        let favorite = try query("SELECT \(LibraryQuery.isFavorite) FROM photos WHERE path=?")
         var result: [PhotoPeriod] = []
         var hasRow = try rows.step()
         while hasRow {
@@ -325,8 +402,11 @@ final class LibraryDatabase {
             guard let start = calendar.dateInterval(of: unit, for: date)?.start else {
                 throw CatalogError(message: "Couldn’t group photos by date.")
             }
-            let cover = PhotoItem(url: URL(fileURLWithPath: rows.string(0), isDirectory: false),
-                                  modified: Date(timeIntervalSince1970: rows.double(1)))
+            let path = rows.string(0)
+            try favorite.bind([.text(path)])
+            let marked = try favorite.step() && favorite.integer(0) != 0
+            let cover = PhotoItem(url: URL(fileURLWithPath: path, isDirectory: false),
+                                  modified: Date(timeIntervalSince1970: rows.double(1)), isFavorite: marked)
             let lowerBound = start.timeIntervalSince1970
             var count = 0
             repeat {

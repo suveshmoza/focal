@@ -71,7 +71,7 @@ struct PhotoActionChecks {
         let menu = actions.contextMenu(for: second)!
         menu.update()
         precondition(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-                     == ["Open", "Share…", "Reveal in Finder", "Move to Trash"])
+                     == ["Open", "Add to Favorites", "Share…", "Reveal in Finder", "Move to Trash"])
         precondition(menu.item(withTitle: "Move to Trash")?.keyEquivalentModifierMask == .command)
         sharingMenu.update()
         precondition(sharingMenu.items[0].isEnabled && !sharingMenu.items[1].isEnabled)
@@ -100,6 +100,9 @@ struct PhotoActionChecks {
         checkShareAnchor(actions)
         let finder = actions.snapshot()!
         precondition(finder.url == external.resolvingSymlinksInPath() && model.needsFolderAccess)
+        let finderMenu = actions.contextMenu(for: finder.url)!
+        finderMenu.update()
+        precondition(finderMenu.item(withTitle: "Add to Favorites")?.isEnabled == false)
         model.beginEditing()
         rotateMenu.update()
         precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
@@ -120,6 +123,7 @@ struct PhotoActionChecks {
         try await checkSharing(base)
         try await checkFileOperations(base)
         try await checkRotation(base)
+        try await checkFavoriteActions(base, png: png)
         print("Photo action checks passed.")
     }
 
@@ -160,15 +164,17 @@ struct PhotoActionChecks {
         let grid = actions.contextMenu(for: selected)!
         grid.update()
         let commands = grid.items.filter { !$0.isSeparatorItem }
-        precondition(commands.count == 11 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
-        precondition(commands.map(\.title) == ["Open", "Edit", "Show Info", "Rotate Left", "Rotate Right", "Copy Image", "Share…",
+        precondition(commands.count == 12 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
+        precondition(commands.map(\.title) == ["Open", "Edit", "Show Info", "Add to Favorites", "Rotate Left",
+                                               "Rotate Right", "Copy Image", "Share…",
                                                "Export Edited Copy…", "Rename…", "Reveal in Finder", "Move to Trash"])
         precondition(grid.items.filter(\.isSeparatorItem).count == 4)
         precondition(commands.allSatisfy {
             guard let photo = $0.representedObject as? PhotoActionTarget else { return false }
             return photo.url == selected && photo.edit.exposure == 0.5
         })
-        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "l", "l", "c", "", "e", "", "r", "\u{8}"])
+        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "f", "l", "l", "c", "", "e", "", "r", "\u{8}"])
+        precondition(grid.item(withTitle: "Add to Favorites")?.keyEquivalentModifierMask == [])
         precondition(grid.item(withTitle: "Rotate Left")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Rotate Right")?.keyEquivalentModifierMask == [.command, .shift])
         precondition(grid.item(withTitle: "Copy Image")?.keyEquivalentModifierMask == .command)
@@ -182,7 +188,7 @@ struct PhotoActionChecks {
         precondition(model.photo == selected && model.isShowingInfo)
         let viewer = actions.contextMenu(for: selected)!
         precondition(viewer.item(withTitle: "Open") == nil)
-        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 10)
+        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 11)
         viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Rotate Right"))
         precondition(model.edit.geometry == [.rotateRight] && model.isShowingInfo)
         model.undo()
@@ -194,6 +200,83 @@ struct PhotoActionChecks {
         precondition(model.photo == selected && model.isEditing && actions.contextMenu(for: selected) == nil)
         model.cancelEditing()
         model.backToLibrary()
+    }
+
+    static func checkFavoriteActions(_ base: URL, png: Data) async throws {
+        let folder = base.appendingPathComponent("Favorites", isDirectory: true).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let urls = Array("ABCDEFGHIJKL").map { folder.appendingPathComponent(String($0) + ".png") }
+        for url in urls { try png.write(to: url) }
+        let library = PhotoLibrary(databaseURL: base.appendingPathComponent("favorites.sqlite"), watchChanges: false)
+        library.addFolders([folder])
+        let suite = "Focal.Favorites." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let model = Workspace(library: library, preferences: prefs)
+        let actions = model.photoActions
+        func settle() async throws {
+            let deadline = ProcessInfo.processInfo.systemUptime + 10
+            while library.isIndexing || actions.isChangingFavorites {
+                precondition(ProcessInfo.processInfo.systemUptime < deadline, "Favorite action did not settle")
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        }
+        try await settle()
+        model.setSort(.filename)
+        model.selection = urls[0]
+        let menu = actions.contextMenu(for: urls[0])!
+        model.selection = urls[1]
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Add to Favorites"))
+        try await settle()
+        precondition(library.isFavorite(urls[0]) && !library.isFavorite(urls[1]), "A context menu must pin its target")
+        let selected = Array(urls.prefix(3))
+        model.selectedPhotos = PhotoSelection(urls: selected)
+        actions.perform(.favorite)
+        try await settle()
+        precondition(selected.allSatisfy(library.isFavorite), "Mixed selections add only missing favorites")
+        let marked = actions.contextMenu(for: urls[0])!
+        marked.update()
+        precondition(marked.item(withTitle: "Remove from Favorites")?.isEnabled == true)
+        model.chooseLibraryFolder(nil, favorites: true)
+        precondition(model.libraryCount == 3 && model.libraryTitle == "Favorites")
+        model.changeLibraryView(.months)
+        let restored = Workspace(library: library, preferences: prefs)
+        precondition(restored.favoritesOnly && restored.libraryView == .months && restored.libraryCount == 3)
+        model.search("d.png", immediately: true)
+        precondition(model.libraryCount == 0, "Search escaped Favorites")
+        model.search("")
+        model.openFromGrid(urls[1])
+        model.beginEditing()
+        actions.perform(.favorite)
+        precondition(!actions.isChangingFavorites && library.isFavorite(urls[1]))
+        model.cancelEditing()
+        for expected in [urls[2], urls[0], nil] {
+            actions.perform(.favorite)
+            try await settle()
+            precondition(model.photo == expected, "Removing a favorite should advance, step back, then close")
+        }
+        precondition(model.libraryCount == 0 && model.favoritesOnly && model.selection == nil)
+        model.chooseLibraryFolder(nil)
+        precondition(model.libraryCount == urls.count && !model.favoritesOnly)
+        model.selectedPhotos = PhotoSelection(urls: urls)
+        actions.perform(.favorite)
+        try await settle()
+        let bulkMenu = actions.contextMenu(for: urls[0])!
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        repeat {
+            try await Task.sleep(nanoseconds: 5_000_000)
+            bulkMenu.update()
+            precondition(ProcessInfo.processInfo.systemUptime < deadline, "Favorite selection lookup did not finish")
+        } while bulkMenu.item(withTitle: "Remove from Favorites") == nil
+        model.selectedPhotos = PhotoSelection(urls: urls, primary: urls[3])
+        let reanchored = actions.contextMenu(for: urls[3])!
+        reanchored.update()
+        precondition(reanchored.item(withTitle: "Remove from Favorites")?.isEnabled == true,
+                     "Right-clicking within the same group must keep the resolved menu action")
+        reanchored.performActionForItem(at: reanchored.indexOfItem(withTitle: "Remove from Favorites"))
+        try await settle()
+        precondition(!urls.contains(where: library.isFavorite))
+        for url in urls { precondition((try? Data(contentsOf: url)) == png) }
     }
 
     static func checkRotation(_ base: URL) async throws {

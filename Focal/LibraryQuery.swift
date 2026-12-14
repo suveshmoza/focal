@@ -31,6 +31,12 @@ struct LibraryQuery: Hashable, Sendable {
     var search = ""
     var sort: LibrarySort = .dateTaken
     var ascending = false
+    var favoritesOnly = false
+
+    // Removable volumes don't always supply a stable inode and volume UUID.
+    // Such marks are path-local and expire when the file's signature changes.
+    static let favoriteIdentity = "coalesce(photos.identity,printf('local:%!.17g:%d',photos.modified,photos.bytes))"
+    static let isFavorite = "(photos.path,\(favoriteIdentity)) IN (SELECT path,identity FROM favorites)"
 
     static func normalized(_ name: String) -> String {
         if name.utf8.allSatisfy({ $0 < 128 }) { return name.lowercased() }
@@ -72,6 +78,7 @@ struct LibraryQuery: Hashable, Sendable {
     var filter: (sql: String, values: [CatalogValue]) {
         var predicates: [String] = []
         var values: [CatalogValue] = []
+        if favoritesOnly { predicates.append(Self.isFavorite) }
         if let folder {
             predicates.append("EXISTS (SELECT 1 FROM entries WHERE folder=? AND entries.path=photos.path)")
             values.append(.text(folder.uuidString))

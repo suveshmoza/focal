@@ -72,12 +72,13 @@ struct LibraryScanner {
             try db.transaction {
                 guard !token.isCancelled else { return }
                 let reconcile = try indexer.hasEdits()
+                let favorites = try indexer.hasFavorites()
                 for (file, metadata) in zip(files, records) {
                     // Insert complete photo rows before membership. Otherwise
                     // the membership trigger inserts blank metadata and SQLite
                     // must update every sort index a second time.
                     if let metadata {
-                        try indexer.write(metadata, for: file, reconcileEdits: reconcile)
+                        try indexer.write(metadata, for: file, reconcileEdits: reconcile, reconcileFavorites: favorites)
                         changedSinceNotification = true
                     }
                     try seen.bind([.text(file.path)])

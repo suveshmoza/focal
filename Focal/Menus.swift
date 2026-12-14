@@ -62,6 +62,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.find, "Find…", to: edit, key: "f")
         edit.addItem(.separator())
         add(.edit, "Edit Photo", to: edit, key: "e")
+        model.photoActions.addFavorite(to: edit)
         add(.crop, "Crop", to: edit, key: "k")
         model.photoActions.addRotation(to: edit)
         add(.revert, "Revert to Original", to: edit)
@@ -132,8 +133,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
         case .reveal: return model.photoActions.hasSelection
-        case .edit: return model.photoActions.activeURL != nil && !model.fileOperations.isBusy
-        case .crop: return model.photo != nil && !model.isCropping
+        case .edit: return model.photoActions.activeURL != nil && model.photoActions.canModifyFiles
+        case .crop: return model.photo != nil && !model.isCropping && (model.isEditing || model.photoActions.canModifyFiles)
         case .undo:
             if let text = editingText {
                 item.title = "Undo"

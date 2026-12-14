@@ -10,6 +10,7 @@ import SwiftUI
 struct PhotoTimeline: View {
     @ObservedObject var library: PhotoLibrary
     let folder: UUID?
+    let favoritesOnly: Bool
     let view: LibraryView
     let yearToReveal: Date?
     let cellSize: CGFloat
@@ -67,7 +68,8 @@ struct PhotoTimeline: View {
         }
         .task(id: library.revision) {
             do {
-                let result = try await library.periods(in: folder, by: view == .years ? .year : .month, calendar: calendar)
+                let result = try await library.periods(in: folder, by: view == .years ? .year : .month,
+                                                       calendar: calendar, favoritesOnly: favoritesOnly)
                 try Task.checkCancellation()
                 periods = result
                 errorMessage = nil
@@ -86,7 +88,7 @@ struct PhotoTimeline: View {
                             decodeWidth: availableWidth / CGFloat(columnCount) - spacing)
             }
             .buttonStyle(.plain)
-            .accessibilityHint(view == .years ? "Show months in this year" : "Go to this month in All Photos")
+            .accessibilityHint(view == .years ? "Show months in this year" : "Show photos from this month")
         }
     }
 

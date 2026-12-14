@@ -46,6 +46,9 @@ final class CatalogIndexer {
     private let known: CatalogStatement
     private let update: CatalogStatement
     private let editsExist: CatalogStatement
+    private let favoritesExist: CatalogStatement
+    private let moveFavorite: CatalogStatement
+    private let pinFavorite: CatalogStatement
     private let attach: CatalogStatement
     private let move: CatalogStatement
     private let ambiguous: CatalogStatement
@@ -66,6 +69,12 @@ final class CatalogIndexer {
                 filename=excluded.filename,nameOrder=excluded.nameOrder,taken=excluded.taken
             """)
         editsExist = try db.query("SELECT EXISTS(SELECT 1 FROM edits) OR EXISTS(SELECT 1 FROM displaced_edits)")
+        favoritesExist = try db.query("SELECT EXISTS(SELECT 1 FROM favorites)")
+        moveFavorite = try db.query("""
+            UPDATE OR IGNORE favorites SET path=? WHERE identity=? AND movable=1 AND path!=?
+            AND (SELECT count(*) FROM favorites WHERE identity=?)=1
+            """)
+        pinFavorite = try db.query("UPDATE favorites SET movable=0 WHERE identity=? AND movable=1")
         attach = try db.query("UPDATE edits SET identity=?,movable=? WHERE path=? AND identity IS NULL")
         occupant = try db.query("SELECT identity FROM edits WHERE path=?")
         displace = try db.query("""
@@ -95,10 +104,18 @@ final class CatalogIndexer {
 
     // The write transaction keeps this answer valid for the entire batch.
     func hasEdits() throws -> Bool {
-        try editsExist.bind([])
-        guard try editsExist.step() else { return false }
-        let result = editsExist.integer(0) != 0
-        try editsExist.step()
+        try exists(editsExist)
+    }
+
+    func hasFavorites() throws -> Bool {
+        try exists(favoritesExist)
+    }
+
+    private func exists(_ statement: CatalogStatement) throws -> Bool {
+        try statement.bind([])
+        guard try statement.step() else { return false }
+        let result = statement.integer(0) != 0
+        try statement.step()
         return result
     }
 
@@ -151,13 +168,24 @@ final class CatalogIndexer {
         try clear.step()
     }
 
-    func write(_ metadata: CatalogMetadata, for file: CatalogFile, reconcileEdits: Bool = true) throws {
+    func write(_ metadata: CatalogMetadata, for file: CatalogFile, reconcileEdits: Bool = true,
+               reconcileFavorites: Bool = true) throws {
         let path = CatalogValue.text(file.path)
         try update.bind([path, .number(file.modified), .integer(file.bytes), file.identity.map(CatalogValue.text) ?? .null,
                          .text(metadata.filename), .text(metadata.order), metadata.taken])
         try update.step()
-        guard reconcileEdits, let identity = file.identity else { return }
+        guard let identity = file.identity else { return }
         let key = CatalogValue.text(identity)
+        if reconcileFavorites {
+            if file.movable {
+                try moveFavorite.bind([path, key, path, key])
+                try moveFavorite.step()
+            } else {
+                try pinFavorite.bind([key])
+                try pinFavorite.step()
+            }
+        }
+        guard reconcileEdits else { return }
         try vacate(path, keeping: identity, allowLegacy: true)
         try attach.bind([key, .integer(file.movable ? 1 : 0), path])
         try attach.step()
@@ -217,12 +245,24 @@ extension LibraryDatabase {
         let moveEdit = try query("""
             UPDATE OR IGNORE edits SET path=? WHERE path=? AND (identity IS NULL OR ? IS NULL OR identity=?)
             """)
+        // A Focal rename identifies the exact path even for hard links. Keep
+        // marks at their original path while in Trash so Undo restores them.
+        let moveFavorite = try query("""
+            UPDATE OR IGNORE favorites SET path=? WHERE path=? AND identity=coalesce(?,
+                (SELECT \(LibraryQuery.favoriteIdentity) FROM photos WHERE path=? AND identity IS NULL))
+            """)
         let add = try query("INSERT OR REPLACE INTO entries(folder,path,modified) VALUES(?,?,?)")
         try transaction {
             for (source, destination) in changes {
+                let key = identities[destination].map(CatalogValue.text) ?? .null
+                if !trashing {
+                    // With no file ID, use the cached signature before deleting
+                    // the source. The destination must match it to show a heart.
+                    try moveFavorite.bind([.text(destination.path), .text(source.path), key, .text(source.path)])
+                    try moveFavorite.step()
+                }
                 try remove.bind([.text(source.path)])
                 try remove.step()
-                let key = identities[destination].map(CatalogValue.text) ?? .null
                 try indexer.vacate(.text(destination.path), keeping: identities[destination], allowLegacy: false)
                 try moveEdit.bind([.text(destination.path), .text(source.path), key, key])
                 try moveEdit.step()

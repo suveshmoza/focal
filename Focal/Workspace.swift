@@ -23,7 +23,12 @@ final class Workspace: ObservableObject {
     lazy var recents = RecentPhotos(model: self)
     private var didRecordVisit = false
     @Published private(set) var folder: UUID?
-    @Published var selectedPhotos = PhotoSelection()
+    @Published private(set) var favoritesOnly = false
+    @Published var selectedPhotos = PhotoSelection() {
+        didSet {
+            if oldValue.urls != selectedPhotos.urls { photoActions.prepareFavoriteSelection() }
+        }
+    }
     var selection: URL? {
         get { selectedPhotos.primary }
         set { selectedPhotos = PhotoSelection(newValue) }
@@ -36,7 +41,7 @@ final class Workspace: ObservableObject {
     private var pendingSearch: Task<Void, Never>?
     private let preferences: UserDefaults
     var query: LibraryQuery {
-        LibraryQuery(folder: folder, search: searchText, sort: sort, ascending: ascending)
+        LibraryQuery(folder: folder, search: searchText, sort: sort, ascending: ascending, favoritesOnly: favoritesOnly)
     }
     @Published private(set) var libraryView: LibraryView = .allPhotos
     private(set) var yearToReveal: Date?
@@ -98,20 +103,26 @@ final class Workspace: ObservableObject {
         // A disconnected folder still has an entry in the cached catalog.
         let savedFolder = preferences.string(forKey: "libraryFolder")
         folder = library.folders.first { $0.id.uuidString == savedFolder }?.id
-        if library.folders.isEmpty || (savedFolder != nil && folder == nil) {
+        if library.folders.isEmpty || (savedFolder != nil && savedFolder != "favorites" && folder == nil) {
             preferences.removeObject(forKey: "libraryFolder")
             preferences.removeObject(forKey: "libraryView")
-        } else if let tab = preferences.object(forKey: "libraryView") as? Int {
-            libraryView = LibraryView(rawValue: tab) ?? .allPhotos
+        } else {
+            favoritesOnly = savedFolder == "favorites"
+            if let tab = preferences.object(forKey: "libraryView") as? Int {
+                libraryView = LibraryView(rawValue: tab) ?? .allPhotos
+            }
         }
 
         libraryUpdates = library.$revision.dropFirst()
             .debounce(for: .milliseconds(120), scheduler: RunLoop.main)
-            .sink { [weak self] _ in self?.reconcileGridPosition() }
+            .sink { [weak self] _ in
+                self?.reconcileGridPosition()
+                self?.photoActions.prepareFavoriteSelection()
+            }
     }
 
     var selectedFolder: LibraryFolder? { library.folders.first { $0.id == folder } }
-    var libraryTitle: String { selectedFolder?.url.lastPathComponent ?? "All Photos" }
+    var libraryTitle: String { favoritesOnly ? "Favorites" : selectedFolder?.url.lastPathComponent ?? "All Photos" }
 
     // The grid and toolbar update continuously as the thumbnail slider moves.
     // Only recount when the user changes folders or the catalog changes.
@@ -212,11 +223,12 @@ final class Workspace: ObservableObject {
         searchText = text
     }
 
-    func chooseLibraryFolder(_ id: UUID?) {
+    func chooseLibraryFolder(_ id: UUID?, favorites: Bool = false) {
         yearToReveal = nil
         selection = nil
-        folder = id
-        preferences.set(id?.uuidString, forKey: "libraryFolder")
+        favoritesOnly = favorites
+        folder = favorites ? nil : id
+        preferences.set(favorites ? "favorites" : id?.uuidString, forKey: "libraryFolder")
     }
 
     func changeLibraryView(_ view: LibraryView, remember: Bool = true) {
@@ -556,6 +568,17 @@ final class Workspace: ObservableObject {
     }
 
     func didTrashPhotos(_ urls: Set<URL>) {
+        removeFromBrowsingSet(urls, rememberForUndo: true)
+    }
+
+    func didRemoveFavorites(_ urls: Set<URL>) {
+        guard favoritesOnly else { return }
+        // A Finder session opened above the collection has its own ordering.
+        guard photo == nil || browsingGrid else { return }
+        removeFromBrowsingSet(urls, rememberForUndo: false)
+    }
+
+    private func removeFromBrowsingSet(_ urls: Set<URL>, rememberForUndo: Bool) {
         let remaining = selectedPhotos.urls.filter { !urls.contains($0) }
         if remaining.count != selectedPhotos.count {
             selectedPhotos = PhotoSelection(urls: remaining, primary: selection.flatMap { urls.contains($0) ? nil : $0 })
@@ -565,7 +588,9 @@ final class Workspace: ObservableObject {
         case .grid(let query):
             total = library.count(in: query)
         case .finder, .externalSet, .selected:
-            for (i, url) in siblings.enumerated() where urls.contains(url) { removedFromSet[url] = i }
+            if rememberForUndo {
+                for (i, url) in siblings.enumerated() where urls.contains(url) { removedFromSet[url] = i }
+            }
             siblings.removeAll { urls.contains($0) }
             total = siblings.count
         }
@@ -608,7 +633,7 @@ final class Workspace: ObservableObject {
     }
 
     func beginEditing() {
-        guard let photo, !isEditing, !fileOperations.isBusy else { return }
+        guard let photo, photoActions.canModifyFiles else { return }
         initialEdit = edit
         resetHistory()
         isEditing = true

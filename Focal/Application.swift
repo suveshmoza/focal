@@ -150,6 +150,12 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             guard self.menuTrackingDepth == 0, !self.model.photoActions.isSharing,
                   self.window?.attachedSheet == nil, NSApp.modalWindow == nil,
                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return event }
+            if event.charactersIgnoringModifiers?.lowercased() == "f",
+               !(self.window?.firstResponder is NSTextView), self.model.photoActions.hasFavoriteTarget,
+               !self.model.isEditing {
+                if !event.isARepeat { self.model.photoActions.perform(.favorite) }
+                return nil
+            }
             if self.model.photo == nil, event.keyCode == 53, !self.model.searchInput.isEmpty,
                !(self.window?.firstResponder is NSTextView) {
                 self.model.search("")
@@ -277,7 +283,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 // Keep the toggle against the sidebar divider as it moves.
                 ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize", "gap", "sort", "search"]
             case "viewer":
-                ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "edit", "share", "info"]
+                ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "favorite", "edit", "share", "info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
             }
@@ -301,6 +307,16 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             if let title = item as? PhotoTitleItem {
                 title.update(filename: window.title, count: window.subtitle)
             }
+            if item.itemIdentifier.rawValue == "favorite", let url = model.photo {
+                let status = model.photoActions.favoriteStatus(for: url)
+                let label = status == true ? "Remove from Favorites" : "Add to Favorites"
+                item.isEnabled = status != nil && model.photoActions.canModifyFiles
+                item.toolTip = status == nil ? "Add this photo’s folder to the library to use Favorites" : label + " (F)"
+                if item.label != label {
+                    item.label = label
+                    item.image = NSImage(systemSymbolName: status == true ? "heart.fill" : "heart", accessibilityDescription: label)
+                }
+            }
             if item.itemIdentifier.rawValue == "info" {
                 let title = model.isShowingInfo ? "Hide Info" : "Show Info"
                 if item.label != title {
@@ -323,6 +339,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "sort": return model.libraryView == .allPhotos
         case "previous": return model.canPrevious
         case "next": return model.canNext
+        case "edit": return model.photoActions.canModifyFiles
         case "undo": return model.canUndo
         case "redo": return model.canRedo
         case "share": return model.photoActions.activeURL != nil
@@ -332,7 +349,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","sort","search","editMode","back","zoom","photoTitle","previous","next","edit","share","info","cancel","done","undo","redo"]
+        ["sidebar","libraryView","thumbnailSize","sort","search","editMode","back","zoom","photoTitle","previous","next","favorite","edit","share","info","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .space, .sidebarTrackingSeparator]
     }
 
@@ -373,6 +390,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "back": spec = ("Back to Library","chevron.backward")
         case "previous": spec = ("Previous Photo","chevron.left")
         case "next": spec = ("Next Photo","chevron.right")
+        case "favorite": spec = ("Add to Favorites","heart")
         case "info": spec = ("Show Info","info.circle")
         case "edit": spec = ("Edit","slider.horizontal.3")
         case "cancel": spec = ("Cancel","xmark")
@@ -422,6 +440,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "back": model.backToLibrary()
         case "previous": model.step(-1)
         case "next": model.step(1)
+        case "favorite": model.photoActions.perform(.favorite)
         case "info": model.toggleInfo()
         case "edit": model.beginEditing()
         case "undo": model.undo()

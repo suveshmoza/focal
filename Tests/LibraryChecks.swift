@@ -57,6 +57,17 @@ struct LibraryChecks {
         let groupingTime = Date().timeIntervalSince(started)
         print(String(format: "100,000 rows grouped into years and months in %.3f s", groupingTime))
         try require(groupingTime < 2, "Large catalog grouping exceeded two seconds.")
+
+        let favorites = LibraryQuery(favoritesOnly: true)
+        let urls = try db.urls(in: LibraryQuery(), at: IndexSet(0..<100_000))
+        let startMarking = Date()
+        try db.setFavorite(true, for: urls)
+        try require(try db.allFavorites(urls) && db.count(in: favorites) == urls.count, "Bulk favorite selection")
+        let tail = try db.page(in: favorites, offset: 99_998, limit: 8)
+        try require(tail.map(\.url) == Array(urls.suffix(2)) && tail.allSatisfy(\.isFavorite), "Last page of favorites")
+        try db.setFavorite(false, for: urls)
+        try require(try db.count(in: favorites) == 0, "Clearing favorites left stale matches")
+        print(String(format: "100,000 rows marked, checked, and unmarked in %.3f s", Date().timeIntervalSince(startMarking)))
     }
 
     @MainActor static func periodBoundaries(_ databaseURL: URL) async throws {
@@ -113,6 +124,22 @@ struct LibraryChecks {
         try require(CGImageDestinationFinalize(output), "Couldn’t save the fixture JPEG.")
     }
 
+    static func pathOnlyFavorites(_ base: URL) throws {
+        // Simulate a volume with no stable file IDs using catalog rows whose
+        // identity is NULL. A scanner would provide the destination row later.
+        let db = try LibraryDatabase(path: base.appendingPathComponent("path-only.sqlite").path)
+        let old = base.appendingPathComponent("Original.jpg")
+        let new = base.appendingPathComponent("Renamed.jpg")
+        try db.run("INSERT INTO folders(id,path,bookmark) VALUES('root',?,?)", [.text(base.path), .data(Data())])
+        try db.run("INSERT INTO entries VALUES('root',?,100)", [.text(old.path)])
+        try db.setFavorite(true, for: [old])
+        try db.recordMoves([old: new], roots: [], trashing: false)
+        try db.run("INSERT INTO entries VALUES('root',?,100)", [.text(new.path)])
+        try require(try db.favoriteStatus(at: new.path) == true, "Explicit rename lost a path-only mark")
+        try db.run("UPDATE entries SET modified=200 WHERE path=?", [.text(new.path)])
+        try require(try db.favoriteStatus(at: new.path) == false, "An unidentifiable replacement inherited a mark")
+    }
+
     @MainActor static func queryAndMoves(_ base: URL) async throws {
         let fm = FileManager.default
         let root = base.appendingPathComponent("Search", isDirectory: true)
@@ -164,20 +191,48 @@ struct LibraryChecks {
                     "Sort by modification date ignored")
         try require(library.writableAccessCovering(ten) != nil, "New folders should retain write access.")
 
+        let favorites = LibraryQuery(favoritesOnly: true)
+        try require(library.favoriteStatus(for: ten) == false && library.count(in: favorites) == 0, "New favorites")
+        let outside = base.appendingPathComponent("Outside.jpg")
+        try fixtureJPEG(at: outside)
+        try require(library.favoriteStatus(for: outside) == nil, "An external photo should not be markable")
+        var rejected = false
+        do { try await library.setFavorite(true, for: [ten, outside]) }
+        catch is CatalogError { rejected = true }
+        try require(rejected, "A partially external selection should fail")
+        try require(!library.isFavorite(ten), "A failed batch left a partial favorite")
+        try await library.setFavorite(true, for: [ten])
+        try require(try await !library.allFavorites([ten, two]), "A mixed selection must offer Add to Favorites")
+        try await library.setFavorite(true, for: [ten, two, two])
+        try require(try await library.allFavorites([ten, two]), "The entire selection should now be marked")
+        try require(library.count(in: favorites) == 2, "Favorites duplicated an overlapping photo")
+        try require(library.page(in: nil, offset: 0, limit: 3).map(\.isFavorite) == [true, true, false], "Grid hearts")
+        let timeline = try await library.periods(in: nil, by: .year, favoritesOnly: true)
+        try require(timeline.map(\.cover.url) == [two, ten] && timeline.allSatisfy { $0.cover.isFavorite && $0.count == 1 },
+                    "Year covers must only show favorites")
+        let scoped = LibraryQuery(folder: child, search: "PHOTO", sort: .filename, ascending: true, favoritesOnly: true)
+        try require(library.urls(in: scoped, at: IndexSet(0..<2)) == [ten] && library.index(of: ten, in: scoped) == 0,
+                    "Combined favorites, folder, and search filter")
+        try await library.setFavorite(false, for: [two])
+        try require(library.count(in: favorites) == 1 && !library.isFavorite(two), "Unmark invalidates the favorites cache")
+
         let recipe = PhotoEdit(exposure: 0.2)
         try library.saveEdit(recipe, for: ten)
         let renamed = nested.appendingPathComponent("Photo 3.jpg")
         try fm.moveItem(at: ten, to: renamed)
         try await library.recordMoves([ten: renamed])
+        try require(library.isFavorite(renamed) && library.favoriteStatus(for: ten) == nil, "Rename lost favorite")
         try require(library.savedEdit(for: renamed) == recipe && library.savedEdit(for: ten) == PhotoEdit(), "Rename lost edits")
         try require(library.index(of: renamed, in: parent) != nil && library.index(of: renamed, in: child) != nil,
                     "Rename lost overlap membership")
         let trashed = base.appendingPathComponent("temporary-trash.jpg")
         try fm.moveItem(at: renamed, to: trashed)
         try await library.recordMoves([renamed: trashed], trashing: true)
+        try require(library.count(in: favorites) == 0, "Trash left a visible favorite")
         try require(library.count(in: search) == 1 && library.count(in: child) == 1, "Trash didn't invalidate search and folder scope")
         try fm.moveItem(at: trashed, to: renamed)
         try await library.recordMoves([trashed: renamed])
+        try require(library.isFavorite(renamed) && library.count(in: favorites) == 1, "Undo lost favorite")
         let recipes = try await library.savedEdits(for: [two,renamed,accented])
         try require(recipes == [renamed: recipe] && library.count(in: child) == 2, "Restoration lost the saved recipe")
         // After Finder empties Trash the same Trash path can be reused.
@@ -200,6 +255,8 @@ struct LibraryChecks {
         try await waitUntil({ !library.isIndexing }, "Rescan timed out.")
         try require(library.savedEdit(for: moved) == recipe && library.savedEdit(for: renamed) == PhotoEdit(),
                     "Finder move should retain edits across relaunch")
+        try require(library.isFavorite(moved) && !library.isFavorite(renamed) && library.count(in: favorites) == 1,
+                    "Favorites must follow the identified file, not its replacement")
         try require(library.writableAccessCovering(moved) != nil, "Write permission lost after relaunch")
         let linked = root.appendingPathComponent("Other.jpg")
         try fm.linkItem(at: moved, to: linked)
@@ -207,6 +264,14 @@ struct LibraryChecks {
         try await waitUntil({ !library.isIndexing }, "Hard links timed out.")
         try require(library.savedEdit(for: moved) == recipe && library.savedEdit(for: linked) == PhotoEdit(),
                     "Linked files incorrectly shared adjustments")
+        try require(library.isFavorite(moved) && !library.isFavorite(linked), "A new hard link inherited favorite status")
+        try await library.setFavorite(true, for: [linked])
+        try await library.setFavorite(false, for: [moved])
+        try require(library.isFavorite(linked) && !library.isFavorite(moved), "Hard links need independent favorite status")
+        try await library.setFavorite(true, for: [renamed])
+        library.removeFolder(parent)
+        try require(library.favoriteStatus(for: linked) == nil && library.isFavorite(renamed) &&
+                    library.count(in: favorites) == 1, "Removing a root should respect overlapping memberships")
     }
 
     @MainActor static func migration(_ base: URL) async throws {
@@ -320,13 +385,17 @@ struct LibraryChecks {
         lib.addFolders([folder])
         try await waitUntil({ !lib.isIndexing && lib.count(in: nil) == 1 }, "Volume was not indexed.")
         let original = lib.folders.first!.id
+        let photo = lib.page(in: nil, offset: 0, limit: 1)[0].url
+        try await lib.setFavorite(true, for: [photo])
         try diskImage(["detach", mount.path])
         mounted = false
         try await waitUntil({ lib.folders.first?.isAvailable == false && lib.count(in: nil) == 1 }, "Disconnected volume lost its cached index or stayed available.")
+        try require(lib.isFavorite(photo) && lib.count(in: LibraryQuery(favoritesOnly: true)) == 1, "A disconnected mark disappeared")
         try attach()
         mounted = true
         try await waitUntil({ lib.folders.first?.isAvailable == true && lib.count(in: nil) == 1 }, "Volume failed to reconnect at its original mount path.")
         try require(lib.folders.first?.id == original, "Remount replaced the watched folder.")
+        try require(lib.isFavorite(photo), "Reconnect lost a favorite")
         lib.removeFolder(original)
         print("Disk-image detach and same-path remount verified.")
     }
@@ -397,6 +466,7 @@ struct LibraryChecks {
         library!.removeFolder(subID)
         try require(library!.count(in: nil) == 0 && library!.folders.isEmpty, "Last root removed.")
         try await migration(base)
+        try pathOnlyFavorites(base)
         try await queryAndMoves(base)
         try await periodBoundaries(base.appendingPathComponent("periods.sqlite"))
         try largeCatalog(base.appendingPathComponent("large.sqlite"))

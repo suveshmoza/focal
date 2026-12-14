@@ -95,12 +95,12 @@ final class PhotoLibrary: ObservableObject {
         record([]) { try database().urls(in: query, at: indexes) }
     }
 
-    private func read<T: Sendable>(_ work: @escaping @Sendable (LibraryDatabase) throws -> T) async throws -> T {
+    private func withBackgroundDatabase<T: Sendable>(_ work: @escaping @Sendable (LibraryDatabase) throws -> T) async throws -> T {
         let path = databasePath
         let task = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
-            let reader = try LibraryDatabase(path: path, createSchema: false)
-            return try work(reader)
+            let connection = try LibraryDatabase(path: path, createSchema: false)
+            return try work(connection)
         }
         return try await withTaskCancellationHandler {
             try await task.value
@@ -113,21 +113,42 @@ final class PhotoLibrary: ObservableObject {
     // invalidates the result if a scan changed the catalog in the meantime.
     func prepare(_ query: LibraryQuery) async {
         guard !query.search.isEmpty, let db, let stamp = try? db.revision() else { return }
-        guard let ids = try? await read({ try $0.matchIDs(in: query) }), !Task.isCancelled,
+        guard let ids = try? await withBackgroundDatabase({ try $0.matchIDs(in: query) }), !Task.isCancelled,
               (try? db.revision()) == stamp else { return }
         db.cache(ids, for: query, at: stamp)
     }
 
-    func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current) async throws -> [PhotoPeriod] {
-        try await read { try $0.periods(in: folder, by: unit, calendar: calendar) }
+    func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current,
+                 favoritesOnly: Bool = false) async throws -> [PhotoPeriod] {
+        try await withBackgroundDatabase {
+            try $0.periods(in: folder, by: unit, calendar: calendar, favoritesOnly: favoritesOnly)
+        }
     }
 
     func selectedURLs(in query: LibraryQuery, at indexes: IndexSet) async throws -> [URL] {
-        try await read { try $0.urls(in: query, at: indexes) }
+        try await withBackgroundDatabase { try $0.urls(in: query, at: indexes) }
     }
 
     func indexedURLs(of urls: Set<URL>, in query: LibraryQuery) async throws -> [(Int, URL)] {
-        try await read { try $0.indexedURLs(of: urls, in: query) }
+        try await withBackgroundDatabase { try $0.indexedURLs(of: urls, in: query) }
+    }
+
+    func favoriteStatus(for url: URL) -> Bool? {
+        record(nil) { try database().favoriteStatus(at: url.path) }
+    }
+
+    func isFavorite(_ url: URL) -> Bool {
+        favoriteStatus(for: url) == true
+    }
+
+    func allFavorites(_ urls: [URL]) async throws -> Bool {
+        try await withBackgroundDatabase { try $0.allFavorites(urls) }
+    }
+
+    func setFavorite(_ favorite: Bool, for urls: [URL]) async throws {
+        guard !urls.isEmpty else { return }
+        try await withBackgroundDatabase { try $0.setFavorite(favorite, for: urls) }
+        revision += 1
     }
 
     func savedEdit(for url: URL) -> PhotoEdit {
@@ -145,7 +166,7 @@ final class PhotoLibrary: ObservableObject {
     // Unedited photos are absent from this sparse result. Read only matching
     // recipes under a single snapshot, without decoding any image data.
     func savedEdits(for urls: [URL]) async throws -> [URL: PhotoEdit] {
-        try await read { db in
+        try await withBackgroundDatabase { db in
             let wanted = Set(urls)
             let rows = try db.query("SELECT path,recipe,identity FROM edits")
             var edits = [URL: PhotoEdit]()

@@ -25,16 +25,28 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     private var preparing = false
     private var copyTask: Task<Void, Error>?
+    private var favoriteLookup: Task<Void, Never>?
+    private var favoriteGroup: (urls: [URL], revision: Int, all: Bool)?
+    private var favoritePhoto: (url: URL, revision: Int, status: Bool?)?
+    private(set) var isChangingFavorites = false {
+        didSet { model.objectWillChange.send() }
+    }
 
     init(model: Workspace) {
         self.model = model
     }
 
-    var activeURL: URL? {
+    // An offline photo still has a catalog record. Only file actions need
+    // a live folder grant.
+    private var catalogURL: URL? {
         guard !model.isEditing else { return nil }
         if let photo = model.photo { return photo }
-        guard model.libraryView == .allPhotos, model.selectedPhotos.count == 1, let url = model.selection,
-              model.library.accessCovering(url) != nil else { return nil }
+        guard model.libraryView == .allPhotos, model.selectedPhotos.count == 1 else { return nil }
+        return model.selection
+    }
+
+    var activeURL: URL? {
+        guard let url = catalogURL, model.photo != nil || model.library.accessCovering(url) != nil else { return nil }
         return url
     }
 
@@ -49,7 +61,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     var hasSelection: Bool { hasGroup || activeURL != nil }
-    var canModifyFiles: Bool { !model.fileOperations.isBusy && !preparing && !model.isEditing }
+    var hasFavoriteTarget: Bool { hasGroup || catalogURL != nil }
+    var canModifyFiles: Bool { !model.fileOperations.isBusy && !preparing && !model.isEditing && !isChangingFavorites }
 
     private func group() -> Group? {
         guard hasGroup else { return nil }
@@ -58,7 +71,60 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return Group(selection: model.selectedPhotos, access: roots)
     }
 
-    enum Command: Int { case open, edit, info, rotateLeft, rotateRight, copyImage, share, export, reveal, rename, trash }
+    enum Command: Int { case open, edit, info, favorite, rotateLeft, rotateRight, copyImage, share, export, reveal, rename, trash }
+
+    // Avoid a catalog read on every toolbar refresh while zooming or resizing.
+    func favoriteStatus(for url: URL) -> Bool? {
+        let revision = model.library.revision
+        if let cached = favoritePhoto, cached.url == url, cached.revision == revision { return cached.status }
+        let status = model.library.favoriteStatus(for: url)
+        favoritePhoto = (url, revision, status)
+        return status
+    }
+
+    func prepareFavoriteSelection() {
+        let urls = model.selectedPhotos.urls
+        let library = model.library
+        if let group = favoriteGroup, group.revision == library.revision, group.urls == urls { return }
+        favoriteLookup?.cancel()
+        favoriteGroup = nil
+        guard urls.count > 8, !model.favoritesOnly else { return }
+        let revision = library.revision
+        favoriteLookup = Task { [weak self] in
+            guard let all = try? await library.allFavorites(urls), !Task.isCancelled else { return }
+            self?.favoriteGroup = (urls, revision, all)
+        }
+    }
+
+    private func allMarked(_ urls: [URL]) -> Bool? {
+        guard !urls.isEmpty else { return nil }
+        if urls.count == 1 { return favoriteStatus(for: urls[0]) }
+        if model.favoritesOnly { return true }
+        if urls.count <= 8 { return urls.allSatisfy(model.library.isFavorite) }
+        guard let group = favoriteGroup, group.revision == model.library.revision, group.urls == urls else { return nil }
+        return group.all
+    }
+
+    private func toggleFavorites(_ urls: [URL]) {
+        guard canModifyFiles, !urls.isEmpty else { return }
+        let status = allMarked(urls)
+        if urls.count == 1 && status == nil { return }
+        isChangingFavorites = true
+        Task { [model] in
+            defer { isChangingFavorites = false }
+            do {
+                let remove: Bool
+                if let status { remove = status }
+                else { remove = try await model.library.allFavorites(urls) }
+                let removed = remove && model.favoritesOnly ? await Task.detached { Set(urls) }.value : []
+                try await model.library.setFavorite(!remove, for: urls)
+                if !removed.isEmpty { model.didRemoveFavorites(removed) }
+                prepareFavoriteSelection()
+            } catch {
+                model.message("Couldn’t Update Favorites", error.localizedDescription)
+            }
+        }
+    }
 
     func contextMenu(for url: URL) -> NSMenu? {
         guard !model.isEditing else { return nil }
@@ -67,14 +133,19 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         if let group = group(), group.selection.primary == url {
             pinned = group
             add(.open, "Open", "photo", "\r", to: menu, target: group)
+            addFavorite(to: menu, target: group)
             menu.addItem(.separator())
             add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: group)
+        } else if catalogURL == url, activeURL == nil, favoriteStatus(for: url) != nil {
+            addFavorite(to: menu, target: url)
+            return menu
         } else {
             guard let target = snapshot(), target.url == url else { return nil }
             pinned = target
             if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
             add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
             add(.info, model.isShowingInfo ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
+            addFavorite(to: menu, target: target)
             menu.addItem(.separator())
             addRotation(to: menu, target: target)
             menu.addItem(.separator())
@@ -87,6 +158,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         menu.addItem(.separator())
         add(.trash, "Move to Trash", "trash", "\u{8}", to: menu, target: pinned)
         return menu
+    }
+
+    func addFavorite(to menu: NSMenu, target: Any? = nil) {
+        add(.favorite, "Add to Favorites", "heart", "f", to: menu, target: target)
     }
 
     func addRotation(to menu: NSMenu, target: PhotoActionTarget? = nil) {
@@ -111,7 +186,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         item.tag = command.rawValue
         item.representedObject = target
         switch command {
-        case .open, .share, .rename: item.keyEquivalentModifierMask = []
+        case .open, .share, .rename, .favorite: item.keyEquivalentModifierMask = []
         case .export, .rotateRight: item.keyEquivalentModifierMask = [.command, .shift]
         default: item.keyEquivalentModifierMask = .command
         }
@@ -123,6 +198,20 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let single = item.representedObject is PhotoActionTarget || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
         switch command {
+        case .favorite:
+            let pinned = (item.representedObject as? PhotoActionTarget)?.url ?? item.representedObject as? URL
+            let group = (item.representedObject as? Group)?.selection
+            let urls = group?.urls ?? (pinned ?? catalogURL).map { [$0] } ?? (hasGroup ? model.selectedPhotos.urls : [])
+            let status = allMarked(urls)
+            let title = status == true ? "Remove from Favorites" :
+                (urls.count > 1 && status == nil ? "Toggle Favorites" : "Add to Favorites")
+            if item.title != title {
+                item.title = title
+                item.image = NSImage(systemSymbolName: status == true ? "heart.slash" : "heart", accessibilityDescription: nil)
+            }
+            return (urls.count > 1 || status != nil) && canModifyFiles && NSApp.keyWindow?.attachedSheet == nil
+                && !(NSApp.keyWindow?.firstResponder is NSTextView)
+        case .edit: return single && canModifyFiles
         case .trash, .rename, .rotateLeft, .rotateRight:
             guard NSApp.keyWindow?.attachedSheet == nil,
                   !((NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
@@ -135,7 +224,9 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     @objc private func runCommand(_ item: NSMenuItem) {
         guard let command = Command(rawValue: item.tag) else { return }
-        if let pinned = item.representedObject as? Group {
+        if command == .favorite, let url = item.representedObject as? URL {
+            toggleFavorites([url])
+        } else if let pinned = item.representedObject as? Group {
             perform(command, on: pinned)
         } else {
             perform(command, target: item.representedObject as? PhotoActionTarget)
@@ -144,6 +235,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     func perform(_ command: Command, target: PhotoActionTarget? = nil) {
         guard !model.isEditing else { return }
+        if command == .favorite, target == nil, let url = catalogURL {
+            toggleFavorites([url])
+            return
+        }
         if target == nil, let group = group() {
             perform(command, on: group)
             return
@@ -158,6 +253,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         case .rotateLeft, .rotateRight:
             guard canModifyFiles else { return }
             model.fileOperations.rotate(photo, command == .rotateLeft ? .left : .right)
+        case .favorite: toggleFavorites([photo.url])
         case .copyImage: copyImage(photo)
         case .share: share([photo])
         case .export: model.exportCopy(photo)
@@ -169,6 +265,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     private func perform(_ command: Command, on group: Group) {
         guard !model.isEditing, !preparing else { return }
+        if command == .favorite {
+            toggleFavorites(group.selection.urls)
+            return
+        }
         if command == .open, let primary = group.selection.primary {
             model.selectedPhotos = group.selection
             model.openFromGrid(primary)

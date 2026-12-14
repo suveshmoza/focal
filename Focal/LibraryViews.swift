@@ -2,6 +2,7 @@ import SwiftUI
 
 private enum SidebarSource: Hashable {
     case all
+    case favorites
     case folder(UUID)
 }
 
@@ -10,10 +11,11 @@ struct LibrarySidebar: View {
     @ObservedObject var library: PhotoLibrary
 
     private var selected: Binding<SidebarSource?> {
-        Binding(get: { model.folder.map(SidebarSource.folder) ?? .all }, set: { value in
+        Binding(get: { model.favoritesOnly ? .favorites : model.folder.map(SidebarSource.folder) ?? .all }, set: { value in
             guard let value else { return }
             switch value {
             case .all: model.chooseLibraryFolder(nil)
+            case .favorites: model.chooseLibraryFolder(nil, favorites: true)
             case .folder(let id): model.chooseLibraryFolder(id)
             }
         })
@@ -24,6 +26,8 @@ struct LibrarySidebar: View {
             Section("Library") {
                 Label("All Photos", systemImage: "photo.on.rectangle.angled")
                     .tag(SidebarSource.all)
+                Label("Favorites", systemImage: "heart")
+                    .tag(SidebarSource.favorites)
             }
             Section("Folders") {
                 ForEach(library.folders) { item in
@@ -135,12 +139,13 @@ struct FocalContent: View {
                 if model.libraryCount > 0 {
                     if model.libraryView != .allPhotos {
                         PhotoTimeline(
-                            library: library, folder: model.folder, view: model.libraryView,
+                            library: library, folder: model.folder, favoritesOnly: model.favoritesOnly, view: model.libraryView,
                             yearToReveal: model.yearToReveal, cellSize: model.cellSize,
                             onSelect: model.openPeriod
                         )
                         .id(model.libraryView)
                         .id(model.folder)
+                        .id(model.favoritesOnly)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
                     }
                 } else {
@@ -156,6 +161,17 @@ struct FocalContent: View {
                         } else if library.isIndexing {
                             ProgressView().controlSize(.small)
                             Text("Finding photos…").foregroundStyle(.secondary)
+                        } else if model.favoritesOnly {
+                            ContentUnavailableView {
+                                Label("No Favorites Yet", systemImage: "heart")
+                            } description: {
+                                Text("Select a photo in your library and press F, or click the heart in the viewer.")
+                            } actions: {
+                                Button("Browse All Photos") {
+                                    model.chooseLibraryFolder(nil)
+                                    model.changeLibraryView(.allPhotos)
+                                }
+                            }
                         } else {
                             Image(systemName: "photo.on.rectangle")
                                 .font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)

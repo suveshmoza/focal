@@ -28,6 +28,7 @@ private final class GridTileView: NSView {
     let surface = ThumbnailSurface()
     let caption = NSTextField(labelWithString: "")
     let unavailable = NSImageView()
+    private var heart: NSImageView?
     var openPhoto: (() -> Void)?
     var photoMenu: (() -> NSMenu?)?
 
@@ -59,8 +60,26 @@ private final class GridTileView: NSView {
         super.layout()
         let offset = caption.isHidden ? 0 : GridPhotoTile.captionHeight
         surface.frame = NSRect(x: 0, y: offset, width: bounds.width, height: max(1, bounds.height - offset))
+        heart?.frame = NSRect(x: 5, y: offset + 5, width: 20, height: 20)
         unavailable.frame = NSRect(x: surface.frame.midX - 10, y: surface.frame.midY - 10, width: 20, height: 20)
         caption.frame = NSRect(x: 2, y: 1, width: max(0, bounds.width - 4), height: 17)
+    }
+
+    func showFavorite(_ marked: Bool) {
+        if marked && heart == nil {
+            let badge = NSImageView()
+            badge.image = NSImage(systemSymbolName: "heart.fill", accessibilityDescription: nil)
+            badge.symbolConfiguration = .init(pointSize: 11, weight: .medium)
+            badge.contentTintColor = .white
+            badge.wantsLayer = true
+            badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.46).cgColor
+            badge.layer?.cornerRadius = 10
+            badge.setAccessibilityElement(false)
+            addSubview(badge)
+            heart = badge
+            needsLayout = true
+        }
+        heart?.isHidden = !marked
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -129,10 +148,14 @@ final class GridPhotoTile: NSCollectionViewItem {
         let next = Request(url: item.url, modified: item.modified, edit: edit, pixels: pixels)
         tile.openPhoto = open
         tile.photoMenu = menu
+        // Captions and favorite marks can change without a new image request.
         if tile.caption.isHidden == showsFilenames {
             tile.caption.isHidden = !showsFilenames
             tile.needsLayout = true
         }
+        let name = item.url.lastPathComponent
+        tile.showFavorite(item.isFavorite)
+        tile.setAccessibilityLabel(item.isFavorite ? name + ", Favorite" : name)
         guard next != request else { return }
         let samePhoto = request?.url == item.url
         task?.cancel()
@@ -141,10 +164,8 @@ final class GridPhotoTile: NSCollectionViewItem {
             cancelReveal()
             tile.surface.photo = nil
         }
-        let name = item.url.lastPathComponent
         tile.caption.stringValue = name
         tile.toolTip = name
-        tile.setAccessibilityLabel(name)
         tile.setAccessibilityHelp("Open photo")
         tile.unavailable.isHidden = true
         task = Task { [weak self] in
@@ -172,6 +193,7 @@ final class GridPhotoTile: NSCollectionViewItem {
         tile.surface.photo = nil
         tile.openPhoto = nil
         tile.photoMenu = nil
+        tile.showFavorite(false)
         tile.unavailable.isHidden = true
         tile.caption.stringValue = ""
         tile.toolTip = nil

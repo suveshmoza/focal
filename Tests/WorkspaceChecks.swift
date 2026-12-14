@@ -474,6 +474,17 @@ struct WorkspaceChecks {
         resumed.backToLibrary()
         try require(resumed.libraryView == .years && resumed.folder == otherID, "Back reveals the restored folder")
         try await eventually("Offline library indexing timed out.") { !offline.isIndexing }
+        resumed.changeLibraryView(.allPhotos)
+        resumed.selection = otherPhoto
+        let offlineActions = resumed.photoActions
+        let offlineMenu = offlineActions.contextMenu(for: otherPhoto)
+        offlineMenu?.update()
+        try require(offlineActions.activeURL == nil && offlineMenu?.items.map(\.title) == ["Add to Favorites"],
+                    "An offline thumbnail offers only the catalog action")
+        offlineActions.perform(.favorite)
+        try await eventually("Offline favorite did not settle") { !offlineActions.isChangingFavorites }
+        try require(offline.isFavorite(otherPhoto) && offlineActions.activeURL == nil,
+                    "An offline photo can be marked without file access")
         resumed.removeFolder(otherID)
         let remaining = Workspace(library: offline, preferences: prefs)
         try require(remaining.folder == nil && remaining.libraryView == .allPhotos && remaining.libraryCount == 4,
