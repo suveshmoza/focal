@@ -301,13 +301,14 @@ struct WorkspaceChecks {
         work.setSort(.fileSize, ascending: true)
         work.cellSize = 212
         work.showLibrarySidebar = false
-        try require(work.showsFilenames && work.viewerBackground == .system,
+        try require(work.showsFilenames && !work.showsFilmstrip && work.viewerBackground == .system,
                     "The default appearance must match the existing grid and viewer")
         work.showsFilenames = false
+        work.showsFilmstrip = true
         work.viewerBackground = .black
         let restored = Workspace(library: library, preferences: prefs)
-        try require(!restored.showsFilenames && restored.viewerBackground == .black,
-                    "Remember grid captions and viewer background")
+        try require(!restored.showsFilenames && restored.showsFilmstrip && restored.viewerBackground == .black,
+                    "Remember grid captions, filmstrip and viewer background")
         try require(restored.sort == .fileSize && restored.ascending, "Keep sort direction across launches")
         try require(restored.folder == rootID && restored.cellSize == 212 && !restored.showLibrarySidebar,
                     "Restore the sidebar folder, visibility and thumbnail size")
@@ -496,6 +497,7 @@ struct WorkspaceChecks {
         let cleared = Workspace(library: offline, preferences: prefs)
         try require(missing.folder == nil && missing.libraryView == .allPhotos && cleared.folder == nil &&
                     cleared.libraryView == .allPhotos, "Discard a stale folder preference")
+        try await checkFilmstrip()
         print("Workspace navigation and editing checks passed.")
     }
 }

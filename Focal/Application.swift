@@ -127,10 +127,12 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         model.$photo.dropFirst().sink { [weak self] next in
             guard let self else { return }
             self.photoTransition.change(from: self.model.photo, to: next, in: self.window, fromGrid: self.model.browsingGrid,
-                                        background: self.model.viewerBackground.color)
+                                        background: self.model.viewerBackground.color,
+                                        bottomInset: self.model.filmstripVisible ? Filmstrip.height : 0)
         }.store(in: &subscriptions)
         model.$isEditing.filter { $0 }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$isShowingInfo.filter { $0 }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
+        model.$showsFilmstrip.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$viewerBackground.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$zoom.filter { $0 != .fit }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)

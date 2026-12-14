@@ -245,7 +245,10 @@ struct PhotoActionChecks {
         model.search("d.png", immediately: true)
         precondition(model.libraryCount == 0, "Search escaped Favorites")
         model.search("")
+        model.showsFilmstrip = true
         model.openFromGrid(urls[1])
+        let strip = await model.filmstripPage(offset: 0, limit: 16)
+        precondition(strip.map(\.url) == selected && strip.allSatisfy(\.isFavorite))
         model.beginEditing()
         actions.perform(.favorite)
         precondition(!actions.isChangingFavorites && library.isFavorite(urls[1]))

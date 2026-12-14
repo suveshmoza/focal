@@ -54,9 +54,13 @@ final class Workspace: ObservableObject {
     @Published var showsFilenames: Bool {
         didSet { preferences.set(showsFilenames, forKey: "showsFilenames") }
     }
+    @Published var showsFilmstrip: Bool {
+        didSet { preferences.set(showsFilmstrip, forKey: "showsFilmstrip") }
+    }
     @Published var viewerBackground: ViewerBackground {
         didSet { preferences.set(viewerBackground.rawValue, forKey: "viewerBackground") }
     }
+    var filmstripVisible: Bool { showsFilmstrip && total > 1 && !isEditing }
     @Published private(set) var photo: URL?
     @Published private(set) var position = 0
     @Published private(set) var total = 0
@@ -75,7 +79,11 @@ final class Workspace: ObservableObject {
 
     private enum Origin { case grid(LibraryQuery), selected, finder, externalSet }
     private var origin: Origin = .finder
-    private var siblings = [URL]()
+    // Replacing a Finder set can leave the same first photo, index and count.
+    private(set) var filmstripRevision = 0
+    private var siblings = [URL]() {
+        didSet { filmstripRevision += 1 }
+    }
     private var removedFromSet = [URL: Int]()
     private var fileGrants = [URL: ScopedAccess]()
     private var folderGrant: ScopedAccess?
@@ -98,6 +106,7 @@ final class Workspace: ObservableObject {
         cellSize = size > 0 ? min(256, max(100, size)) : 164
         showLibrarySidebar = !preferences.bool(forKey: "hideSidebar")
         showsFilenames = preferences.object(forKey: "showsFilenames") as? Bool ?? true
+        showsFilmstrip = preferences.bool(forKey: "showsFilmstrip")
         viewerBackground = preferences.string(forKey: "viewerBackground").flatMap(ViewerBackground.init) ?? .system
 
         // A disconnected folder still has an entry in the cached catalog.
@@ -483,9 +492,39 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func filmstripPage(offset: Int, limit: Int) async -> [PhotoItem] {
+        guard offset >= 0, offset < total, limit > 0, !isEditing else { return [] }
+        if case .grid(let query) = origin {
+            return library.page(in: query, offset: offset, limit: limit)
+        }
+        // Selected sets and Finder have their own order. Keep grants alive
+        // while reading timestamps for the thumbnail cache off the UI thread.
+        let urls = Array(siblings.dropFirst(offset).prefix(limit))
+        let grants = urls.flatMap(accessForAction)
+        let task = Task.detached(priority: .userInitiated) {
+            defer { withExtendedLifetime(grants) {} }
+            var items = [PhotoItem]()
+            for url in urls {
+                guard !Task.isCancelled else { break }
+                let stamp = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                items.append(PhotoItem(url: url, modified: stamp ?? .distantPast))
+            }
+            return items
+        }
+        var items = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        for i in items.indices { items[i].isFavorite = library.isFavorite(items[i].url) }
+        return items
+    }
+
     func step(_ delta: Int) {
-        guard photo != nil, !isEditing, let next = url(at: position + delta) else { return }
-        position += delta
+        jump(to: position + delta)
+    }
+
+    // A collection scan can reorder rows between drawing and clicking.
+    func jump(to index: Int, matching expectedURL: URL? = nil) {
+        guard photo != nil, !isEditing, index != position, let next = url(at: index),
+              expectedURL == nil || expectedURL == next else { return }
+        position = index
         if case .grid = origin { selection = next }
         show(next)
         prefetchNeighbors()

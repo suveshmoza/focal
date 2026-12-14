@@ -8,7 +8,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private enum Action: Int {
         case open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
         case zoomIn, zoomOut, info, reveal, find
-        case filenames, background
+        case filenames, filmstrip, background
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -73,6 +73,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         sort.submenu = window.libraryControls.sortMenu()
         add(.filenames, "Show Filenames", to: view)
         view.addItem(.separator())
+        add(.filmstrip, "Show Filmstrip", to: view, key: "s", modifiers: [.command, .option])
         let background = NSMenu(title: "Viewer Background")
         for choice in ViewerBackground.allCases {
             add(.background, choice.rawValue, to: background)
@@ -127,6 +128,9 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .filenames:
             item.state = model.showsFilenames ? .on : .off
             return window.libraryControls.available && model.libraryView == .allPhotos
+        case .filmstrip:
+            item.title = model.showsFilmstrip ? "Hide Filmstrip" : "Show Filmstrip"
+            return model.photo != nil && !model.isEditing && (model.total > 1 || model.showsFilmstrip)
         case .background:
             item.state = item.title == model.viewerBackground.rawValue ? .on : .off
             return model.photo != nil && !model.isEditing
@@ -165,6 +169,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         switch action {
         case .find: window.libraryControls.beginSearch()
         case .filenames: model.showsFilenames.toggle()
+        case .filmstrip: model.showsFilmstrip.toggle()
         case .background:
             if let choice = ViewerBackground(rawValue: item.title) { model.viewerBackground = choice }
         case .open: window.present(); model.choosePhoto()

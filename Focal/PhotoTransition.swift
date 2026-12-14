@@ -17,7 +17,7 @@ final class PhotoTransition {
 
     // Called by the photo publisher before the old view is removed.
     func change(from old: URL?, to new: URL?, in window: NSWindow?, fromGrid: Bool,
-                background: NSColor) {
+                background: NSColor, bottomInset: CGFloat) {
         let interrupted = active?.photo.presentation()?.frame
         let previous = active
         cancel()
@@ -49,9 +49,10 @@ final class PhotoTransition {
             host.addSublayer(overlay.container)
             active = overlay
             let size = CGSize(width: image.width, height: image.height)
-            let scale = min(viewport.width / size.width, viewport.height / size.height)
+            let height = max(1, viewport.height - bottomInset)
+            let scale = min(viewport.width / size.width, height / size.height)
             let target = CGRect(x: (viewport.width - size.width * scale) / 2,
-                                y: (viewport.height - size.height * scale) / 2,
+                                y: (root.isFlipped ? 0 : bottomInset) + (height - size.height * scale) / 2,
                                 width: size.width * scale, height: size.height * scale)
             overlay.animate(from: start, to: target)
         } else if let url = old, new == nil {

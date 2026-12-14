@@ -259,6 +259,8 @@ struct FocalContent: View {
                     if model.isEditing {
                         Divider()
                         EditorStatusBar(model: model)
+                    } else if model.filmstripVisible {
+                        Filmstrip(model: model, library: library)
                     }
                 }
                 if model.isEditing {
