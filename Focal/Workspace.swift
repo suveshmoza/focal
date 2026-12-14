@@ -757,14 +757,18 @@ final class Workspace: ObservableObject {
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.accessoryView = accessory.view
+        Task { [weak accessory] in
+            let size = try? await ImagePipeline.shared.dimensions(url: photo, edit: target.edit)
+            accessory?.showDimensions(size)
+            withExtendedLifetime(target) {}
+        }
         present(panel) { [weak self, accessory] in
-            guard let self, let destination = panel.url else { return }
-            let metadata = accessory.acceptMetadata()
+            guard let self, let destination = panel.url, let options = accessory.acceptOptions() else { return }
             self.isExporting = true
             Task {
                 let outputAccess = ScopedAccess(destination)
                 do {
-                    try await ImagePipeline.shared.export(url: photo, edit: target.edit, to: destination, metadata: metadata)
+                    try await ImagePipeline.shared.export(url: photo, edit: target.edit, to: destination, options: options)
                 } catch { self.message("Couldn’t Export Photo", error.localizedDescription) }
                 withExtendedLifetime((target, outputAccess)) {}
                 self.isExporting = false
@@ -790,46 +794,148 @@ final class Workspace: ObservableObject {
 }
 
 @MainActor
-final class ExportAccessory: NSObject {
-    let view: NSStackView
+final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate {
+    let view: NSGridView
+    let format = NSPopUpButton()
+    let quality = NSSlider(value: 94, minValue: 1, maxValue: 100, target: nil, action: nil)
+    let sizePicker = NSPopUpButton()
+    let longEdge = NSTextField(string: "2048")
+    let dimensions = NSTextField(labelWithString: "Reading dimensions…")
+    let camera = NSButton(checkboxWithTitle: "Include camera details", target: nil, action: nil)
+    let location = NSButton(checkboxWithTitle: "Include location information", target: nil, action: nil)
+    private let percentage = NSTextField(labelWithString: "")
+    private let pixels = NSTextField(labelWithString: "px")
     private weak var panel: NSSavePanel?
     private let preferences: UserDefaults
-    private let popup = NSPopUpButton()
-    private let camera = NSButton(checkboxWithTitle: "Include camera details", target: nil, action: nil)
-    private let location = NSButton(checkboxWithTitle: "Include location information", target: nil, action: nil)
+    private var editedSize: CGSize?
 
     init(panel: NSSavePanel, preferences: UserDefaults) {
         self.panel = panel
         self.preferences = preferences
-        let format = NSStackView(views: [NSTextField(labelWithString: "Format"), popup])
-        view = NSStackView(views: [format, camera, location])
+        let qualityRow = NSStackView(views: [quality, percentage])
+        let sizeRow = NSStackView(views: [sizePicker, longEdge, pixels])
+        view = NSGridView(views: [
+            [NSTextField(labelWithString: "Format"), format],
+            [NSTextField(labelWithString: "Quality"), qualityRow],
+            [NSTextField(labelWithString: "Size"), sizeRow],
+            [NSGridCell.emptyContentView, dimensions],
+            [NSGridCell.emptyContentView, camera],
+            [NSGridCell.emptyContentView, location]
+        ])
         super.init()
-        format.spacing = 12
-        view.orientation = .vertical
-        view.alignment = .leading
-        view.spacing = 8
-        view.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        panel.delegate = self
+        view.yPlacement = .center
+        view.columnSpacing = 12
+        view.rowSpacing = 8
+        view.column(at: 0).xPlacement = .trailing
+        view.column(at: 0).leadingPadding = 16
+        view.column(at: 1).trailingPadding = 16
+        view.row(at: 0).topPadding = 8
+        view.row(at: 5).bottomPadding = 8
+
+        format.addItems(withTitles: ["JPEG", "PNG"])
+        format.setAccessibilityLabel("Export format")
+        format.target = self
+        format.action = #selector(changeFormat)
+
+        let savedQuality = preferences.integer(forKey: "exportJPEGQuality")
+        if (1...100).contains(savedQuality) { quality.integerValue = savedQuality }
+        quality.widthAnchor.constraint(equalToConstant: 162).isActive = true
+        quality.setAccessibilityLabel("JPEG quality")
+        quality.isContinuous = true
+        quality.target = self
+        quality.action = #selector(changeQuality)
+        percentage.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        percentage.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        percentage.alignment = .right
+        changeQuality()
+
+        sizePicker.addItems(withTitles: ["Original Size", "Long Edge"])
+        sizePicker.setAccessibilityLabel("Export size")
+        sizePicker.target = self
+        sizePicker.action = #selector(changeSize)
+        longEdge.setAccessibilityLabel("Maximum long edge in pixels")
+        longEdge.toolTip = "Fit within this length without enlarging the photo."
+        longEdge.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        longEdge.alignment = .right
+        longEdge.delegate = self
+        longEdge.isHidden = true
+        pixels.isHidden = true
+        dimensions.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        dimensions.textColor = .secondaryLabelColor
+        dimensions.setAccessibilityLabel("Export dimensions")
+
         camera.toolTip = "Include the camera model, lens, exposure settings, and capture date when available."
         location.toolTip = "Include GPS coordinates recorded with the photo."
         camera.state = (preferences.object(forKey: "exportIncludeCameraDetails") as? Bool ?? true) ? .on : .off
         location.state = (preferences.object(forKey: "exportIncludeLocation") as? Bool ?? true) ? .on : .off
-        popup.addItems(withTitles: ["JPEG", "PNG"])
-        popup.setAccessibilityLabel("Export format")
-        popup.target = self
-        popup.action = #selector(changeFormat)
         view.setFrameSize(view.fittingSize)
     }
 
-    func acceptMetadata() -> ExportMetadata {
-        let options = ExportMetadata(includeCameraDetails: camera.state == .on, includeLocation: location.state == .on)
+    private var options: ExportOptions? {
+        var edge: Int?
+        if sizePicker.indexOfSelectedItem == 1 {
+            let text = longEdge.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard text.allSatisfy(\.isNumber), let value = Int(text), value > 0 else { return nil }
+            edge = value
+        }
+        return ExportOptions(includeCameraDetails: camera.state == .on, includeLocation: location.state == .on,
+                             jpegQuality: Int(quality.doubleValue.rounded()), maxLongEdge: edge)
+    }
+
+    func acceptOptions() -> ExportOptions? {
+        guard let options else { return nil }
         preferences.set(options.includeCameraDetails, forKey: "exportIncludeCameraDetails")
         preferences.set(options.includeLocation, forKey: "exportIncludeLocation")
+        if format.indexOfSelectedItem == 0 { preferences.set(options.jpegQuality, forKey: "exportJPEGQuality") }
         return options
+    }
+
+    func panel(_ sender: Any, validate url: URL) throws {
+        if options == nil { throw ImagePipeline.Failure.invalidLongEdge }
+    }
+
+    func showDimensions(_ size: CGSize?) {
+        editedSize = size
+        updateDimensions()
+    }
+
+    func controlTextDidChange(_ notification: Notification) { updateDimensions() }
+
+    private func updateDimensions() {
+        guard let options else {
+            dimensions.textColor = .systemRed
+            dimensions.stringValue = "Enter a whole number above zero."
+            return
+        }
+        dimensions.textColor = .secondaryLabelColor
+        guard let editedSize else {
+            dimensions.stringValue = "Dimensions unavailable"
+            return
+        }
+        let size = options.outputSize(for: editedSize)
+        dimensions.stringValue = "\(Int(size.width)) × \(Int(size.height)) pixels"
+    }
+
+    @objc private func changeQuality() {
+        percentage.stringValue = "\(Int(quality.doubleValue.rounded()))%"
+        quality.setAccessibilityValueDescription(percentage.stringValue)
+    }
+
+    @objc private func changeSize() {
+        let original = sizePicker.indexOfSelectedItem == 0
+        longEdge.isHidden = original
+        pixels.isHidden = original
+        updateDimensions()
+        view.setFrameSize(view.fittingSize)
+        if !original { longEdge.selectText(nil) }
     }
 
     @objc private func changeFormat() {
         guard let panel else { return }
-        let png = popup.indexOfSelectedItem == 1
+        let png = format.indexOfSelectedItem == 1
+        view.row(at: 1).isHidden = png
+        view.setFrameSize(view.fittingSize)
         let stem = (panel.nameFieldStringValue as NSString).deletingPathExtension
         panel.allowedContentTypes = [png ? .png : .jpeg]
         panel.nameFieldStringValue = stem + (png ? ".png" : ".jpg")

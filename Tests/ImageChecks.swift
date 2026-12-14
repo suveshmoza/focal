@@ -17,9 +17,11 @@ struct ImageChecks {
     static let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
     static func createPhoto(_ url: URL, type: UTType, width: Int, height: Int,
-                            orientation: CGImagePropertyOrientation = .up, grayscale: Bool = false) throws {
+                            orientation: CGImagePropertyOrientation = .up, grayscale: Bool = false,
+                            alpha: CGFloat = 1) throws {
+        let alphaInfo: CGImageAlphaInfo = alpha < 1 ? .premultipliedLast : .noneSkipLast
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: rgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+                                  space: rgb, bitmapInfo: alphaInfo.rawValue) else {
             throw CheckError(message: "Cannot allocate fixture")
         }
         let hw = CGFloat(width) / 2, hh = CGFloat(height) / 2
@@ -30,7 +32,7 @@ struct ImageChecks {
             (1, 0, 0, 0, hh), (0, 1, 0, hw, hh), (0, 0, 1, 0, 0), (1, 1, 0, hw, 0)
         ]
         for (r, g, b, x, y) in colors {
-            ctx.setFillColor(red: r, green: g, blue: b, alpha: 1)
+            ctx.setFillColor(red: r, green: g, blue: b, alpha: alpha)
             ctx.fill(CGRect(x: x, y: y, width: hw, height: hh))
         }
         guard let image = ctx.makeImage(), let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)
@@ -50,7 +52,7 @@ struct ImageChecks {
         try check(CGImageDestinationFinalize(dest), "Encoding " + type.identifier)
     }
 
-    static func sample(_ image: CGImage, _ x: Double, _ y: Double) throws -> [Int] {
+    static func sample(_ image: CGImage, _ x: Double, _ y: Double, includeAlpha: Bool = false) throws -> [Int] {
         let pixelRect = CGRect(x: floor(x * Double(image.width)), y: floor(y * Double(image.height)), width: 1, height: 1)
         guard let pixel = image.cropping(to: pixelRect) else { throw CheckError(message: "Missing sample") }
         var buffer = [UInt8](repeating: 0, count: 4)
@@ -60,7 +62,7 @@ struct ImageChecks {
             else { throw CheckError(message: "Cannot allocate sample") }
             ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         }
-        return buffer.prefix(3).map(Int.init)
+        return buffer.prefix(includeAlpha ? 4 : 3).map(Int.init)
     }
 
     static func quadrantNames(_ image: CGImage) throws -> String {
@@ -128,15 +130,15 @@ struct ImageChecks {
     static func checkExportMetadata(_ original: URL, pipeline: ImagePipeline) async throws {
         let edit = PhotoEdit(geometry: [.rotateRight])
         let combinations = [
-            ExportMetadata(),
-            ExportMetadata(includeCameraDetails: false),
-            ExportMetadata(includeLocation: false),
-            ExportMetadata(includeCameraDetails: false, includeLocation: false)
+            ExportOptions(),
+            ExportOptions(includeCameraDetails: false),
+            ExportOptions(includeLocation: false),
+            ExportOptions(includeCameraDetails: false, includeLocation: false)
         ]
         for ext in ["jpg", "png"] {
             let copy = original.deletingLastPathComponent().appendingPathComponent("metadata." + ext)
             for options in combinations {
-                try await pipeline.export(url: original, edit: edit, to: copy, metadata: options)
+                try await pipeline.export(url: original, edit: edit, to: copy, options: options)
                 let output = try ImageFile(copy)
                 let tiff = output.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
                 let exif = output.properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
@@ -165,6 +167,45 @@ struct ImageChecks {
                   && gps?[kCGImagePropertyGPSLatitude] as? Double == 12.5, "Export preferences affected sharing")
     }
 
+    static func checkExportSize(_ original: URL, pipeline: ImagePipeline) async throws {
+        let dir = original.deletingLastPathComponent()
+        let jpeg = dir.appendingPathComponent("resized.jpg")
+        let png = dir.appendingPathComponent("resized.png")
+        let reduced = ExportOptions(maxLongEdge: 64)
+        try await pipeline.export(url: original, edit: PhotoEdit(), to: jpeg, options: reduced)
+        try check(try ImageFile(jpeg).uprightSize == CGSize(width: 64, height: 40), "Landscape downsample")
+        let edit = PhotoEdit(geometry: [.rotateRight, .crop(x: 0.5, y: 0, width: 0.5, height: 1), .flipVertical])
+        for copy in [jpeg, png] {
+            try await pipeline.export(url: original, edit: edit, to: copy, options: reduced)
+            let image = try ImageFile(copy)
+            let exif = image.properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            try check(image.uprightSize == CGSize(width: 20, height: 64)
+                      && exif?[kCGImagePropertyExifPixelXDimension] as? Int == 20
+                      && exif?[kCGImagePropertyExifPixelYDimension] as? Int == 64, "Incorrect resized dimensions in metadata")
+            let preview = try await pipeline.preview(url: copy, edit: PhotoEdit(), pixels: 128)
+            try check(try quadrantNames(preview) == "GGRR", "Downsample must follow rotation and crop")
+        }
+        try await pipeline.export(url: original, edit: edit, to: jpeg, options: ExportOptions(maxLongEdge: 2048))
+        try check(try ImageFile(jpeg).uprightSize == CGSize(width: 40, height: 128), "Cannot enlarge a small image")
+        let before = try Data(contentsOf: jpeg)
+        do {
+            try await pipeline.export(url: original, edit: edit, to: jpeg, options: ExportOptions(maxLongEdge: 0))
+            throw CheckError(message: "Accepted an invalid long edge")
+        } catch ImagePipeline.Failure.invalidLongEdge {}
+        try check(try Data(contentsOf: jpeg) == before, "Invalid dimensions overwrote an existing export")
+        try await pipeline.export(url: original, edit: edit, to: jpeg, options: ExportOptions(jpegQuality: 15))
+        try check(try Data(contentsOf: jpeg) != before, "JPEG quality had no effect")
+
+        let transparent = dir.appendingPathComponent("transparent.png")
+        try createPhoto(transparent, type: .png, width: 128, height: 80, alpha: 0.5)
+        try await pipeline.export(url: transparent, edit: PhotoEdit(), to: png, options: ExportOptions(maxLongEdge: 37))
+        let preview = try await pipeline.preview(url: png, edit: PhotoEdit(), pixels: 128)
+        let color = try sample(preview, 0, 0, includeAlpha: true)
+        try check(preview.width == 37 && preview.height == 23 && abs(color[3] - 128) <= 1, "PNG edge transparency")
+        let shared = try await pipeline.shareCopy(url: original, edit: edit, in: dir)
+        try check(try ImageFile(shared).uprightSize == CGSize(width: 40, height: 128), "Share inherited a resize")
+    }
+
     static func main() async throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("Focal-ImageChecks-" + UUID().uuidString, isDirectory: true)
@@ -177,6 +218,7 @@ struct ImageChecks {
         try createPhoto(original, type: .jpeg, width: 128, height: 80)
         let originalBytes = try Data(contentsOf: original)
         try await checkExportMetadata(original, pipeline: pipeline)
+        try await checkExportSize(original, pipeline: pipeline)
         for (type, ext) in [(UTType.jpeg, "jpg"), (.png, "png"), (.tiff, "tiff"), (.heic, "heic"), (.heic, "heif")] {
             let file = dir.appendingPathComponent("input." + ext)
             try createPhoto(file, type: type, width: 128, height: 80)

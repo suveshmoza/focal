@@ -34,26 +34,63 @@ struct WorkspaceChecks {
 
     private static func checkExportAccessory(_ preferences: UserDefaults) throws {
         let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Test.jpg"
+        func select(_ popup: NSPopUpButton, _ index: Int) {
+            popup.selectItem(at: index)
+            popup.sendAction(popup.action, to: popup.target)
+        }
         let first = ExportAccessory(panel: panel, preferences: preferences)
-        let controls = first.view.arrangedSubviews.compactMap { $0 as? NSButton }
+        let controls = [first.camera, first.location]
         try require(controls.map(\.title) == ["Include camera details", "Include location information"]
                     && controls.allSatisfy { $0.state == .on }, "Export metadata should default to included")
-        controls[0].state = .off
-        let saved = first.acceptMetadata()
-        try require(saved == ExportMetadata(includeCameraDetails: false), "Unexpected camera preference")
+        first.showDimensions(CGSize(width: 1200, height: 1800))
+        try require(first.dimensions.stringValue == "1200 × 1800 pixels" && first.longEdge.isHidden
+                    && first.quality.integerValue == 94, "Export should start at full dimensions with 94% JPEG quality")
+        first.camera.state = .off
+        first.quality.doubleValue = 73.2
+        first.quality.sendAction(first.quality.action, to: first)
+        try require(first.quality.accessibilityValueDescription() == "73%", "Quality percentage should update live")
+        select(first.sizePicker, 1)
+        try require(!first.longEdge.isHidden && first.dimensions.stringValue == "1200 × 1800 pixels",
+                    "A large maximum should not upscale")
+        for invalid in ["", "0", "-8", "12.3", "100px", String(repeating: "9", count: 30)] {
+            first.longEdge.stringValue = invalid
+            first.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            try require(first.acceptOptions() == nil && preferences.object(forKey: "exportJPEGQuality") == nil,
+                        "Invalid sizes must never commit preferences")
+            do {
+                try first.panel(panel, validate: URL(fileURLWithPath: "/tmp/Test.jpg"))
+                throw CatalogError(message: "Save panel accepted an invalid size")
+            } catch ImagePipeline.Failure.invalidLongEdge {}
+        }
+        first.longEdge.stringValue = "800"
+        first.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        try require(first.dimensions.stringValue == "533 × 800 pixels", "Expected a rounded live size preview")
+        let saved = first.acceptOptions()
+        try require(saved == ExportOptions(includeCameraDetails: false, jpegQuality: 73, maxLongEdge: 800),
+                    "Export did not capture the panel choices")
 
         let cancelled = ExportAccessory(panel: panel, preferences: preferences)
-        let draft = cancelled.view.arrangedSubviews.compactMap { $0 as? NSButton }
-        draft[0].state = .on
-        draft[1].state = .off
+        cancelled.camera.state = .on
+        cancelled.location.state = .off
+        cancelled.quality.integerValue = 20
         let next = ExportAccessory(panel: panel, preferences: preferences)
-        try require(next.acceptMetadata() == saved, "Cancelled export changed the remembered options")
-        let buttons = next.view.arrangedSubviews.compactMap { $0 as? NSButton }
-        buttons[1].state = .off
-        let bothOff = next.acceptMetadata()
-        try require(bothOff == ExportMetadata(includeCameraDetails: false, includeLocation: false)
-                    && ExportAccessory(panel: panel, preferences: preferences).acceptMetadata() == bothOff,
-                    "Export should also remember location preferences")
+        try require(next.acceptOptions() == ExportOptions(includeCameraDetails: false, jpegQuality: 73),
+                    "Keep accepted quality and metadata, resetting only the size")
+        select(next.sizePicker, 1)
+        next.longEdge.stringValue = ""
+        select(next.sizePicker, 0)
+        next.quality.integerValue = 25
+        next.location.state = .off
+        select(next.format, 1)
+        try require(next.view.row(at: 1).isHidden && panel.nameFieldStringValue == "Test.png",
+                    "PNG should hide JPEG controls and update the extension")
+        try require(next.acceptOptions()?.includeLocation == false, "PNG should ignore a hidden size field")
+        select(next.format, 0)
+        try require(!next.view.row(at: 1).isHidden && panel.nameFieldStringValue == "Test.jpg", "JPEG controls missing")
+        let final = ExportAccessory(panel: panel, preferences: preferences)
+        try require(final.acceptOptions() == ExportOptions(includeCameraDetails: false, includeLocation: false, jpegQuality: 73),
+                    "PNG should remember metadata choices without replacing JPEG quality")
     }
 
     static func main() async throws {

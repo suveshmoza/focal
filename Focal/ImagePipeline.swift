@@ -77,9 +77,28 @@ extension PhotoEdit {
     }
 }
 
-struct ExportMetadata: Equatable, Sendable {
-    var includeCameraDetails = true
-    var includeLocation = true
+struct ExportOptions: Equatable, Sendable {
+    let includeCameraDetails: Bool
+    let includeLocation: Bool
+    let jpegQuality: Int
+    let maxLongEdge: Int?
+
+    init(includeCameraDetails: Bool = true, includeLocation: Bool = true,
+         jpegQuality: Int = 94, maxLongEdge: Int? = nil) {
+        self.includeCameraDetails = includeCameraDetails
+        self.includeLocation = includeLocation
+        self.jpegQuality = min(100, max(1, jpegQuality))
+        self.maxLongEdge = maxLongEdge
+    }
+
+    // Use the same pixel rounding for the save panel and the final render.
+    func outputSize(for editedSize: CGSize) -> CGSize {
+        let longEdge = max(editedSize.width, editedSize.height)
+        guard let maxLongEdge, maxLongEdge > 0, CGFloat(maxLongEdge) < longEdge else { return editedSize }
+        let scale = CGFloat(maxLongEdge) / longEdge
+        return CGSize(width: max(1, (editedSize.width * scale).rounded()),
+                      height: max(1, (editedSize.height * scale).rounded()))
+    }
 }
 
 struct ImageFile {
@@ -236,11 +255,12 @@ final class ImagePipeline: @unchecked Sendable {
         .appendingPathComponent("Focal/Thumbnails-v1", isDirectory: true))
 
     enum Failure: LocalizedError {
-        case unreadable, unsupportedExport, originalDestination, writing
+        case unreadable, unsupportedExport, invalidLongEdge, originalDestination, writing
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Focal couldn’t read this image. Check that the file is available and readable."
             case .unsupportedExport: return "Choose JPEG or PNG as the export format."
+            case .invalidLongEdge: return "Enter a whole number of pixels greater than zero."
             case .originalDestination: return "Choose a different filename to preserve the original photo."
             case .writing: return "The edited photo couldn’t be saved to this location."
             }
@@ -397,8 +417,16 @@ final class ImagePipeline: @unchecked Sendable {
         return try render(edit, image: CIImage(cgImage: input), space: input.colorSpace)
     }
 
-    private func render(_ edit: PhotoEdit, image: CIImage, space: CGColorSpace?) throws -> CGImage {
-        let output = transformed(edit, input: image)
+    private func render(_ edit: PhotoEdit, image: CIImage, space: CGColorSpace?,
+                        export: ExportOptions? = nil) throws -> CGImage {
+        var output = transformed(edit, input: image)
+        let original = output.extent.size
+        if let size = export?.outputSize(for: original), size != original {
+            // Clamp the crop boundary so the resampler won't blend in transparent edges.
+            let scale = CGAffineTransform(scaleX: size.width / original.width, y: size.height / original.height)
+            output = output.clampedToExtent().transformed(by: scale, highQualityDownsample: true)
+                .cropped(to: CGRect(origin: .zero, size: size))
+        }
         let rgb = space?.model == .rgb ? space : CGColorSpace(name: CGColorSpace.sRGB)
         guard let cg = context.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: rgb) else {
             throw Failure.unreadable
@@ -406,15 +434,15 @@ final class ImagePipeline: @unchecked Sendable {
         return cg
     }
 
-    private func fullResolution(_ file: ImageFile, edit: PhotoEdit) throws -> CGImage {
+    private func renderOriginal(_ file: ImageFile, edit: PhotoEdit, export: ExportOptions? = nil) throws -> CGImage {
         guard let raw = CGImageSourceCreateImageAtIndex(file.source, file.index, nil) else { throw Failure.unreadable }
         let upright = CIImage(cgImage: raw).oriented(file.orientation)
-        return try render(edit, image: upright, space: raw.colorSpace)
+        return try render(edit, image: upright, space: raw.colorSpace, export: export)
     }
 
     func clipboardPNG(url: URL, edit: PhotoEdit) async throws -> Data {
         try await perform(priority: .high) { token in
-            let image = try self.fullResolution(ImageFile(url), edit: edit)
+            let image = try self.renderOriginal(ImageFile(url), edit: edit)
             try token.check()
             let data = NSMutableData()
             guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
@@ -426,13 +454,13 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     private func encode(_ result: CGImage, source file: ImageFile, type: UTType, to destination: URL,
-                        export: ExportMetadata? = nil) throws {
+                        export: ExportOptions? = nil) throws {
         guard let out = CGImageDestinationCreateWithURL(destination as CFURL, type.identifier as CFString, 1, nil) else {
             throw Failure.writing
         }
-        var metadata: [CFString: Any] = [kCGImagePropertyOrientation: 1, kCGImageDestinationLossyCompressionQuality: 0.94]
+        var metadata: [CFString: Any] = [kCGImagePropertyOrientation: 1]
         // Sharing keeps its EXIF and GPS policy independent of the export panel.
-        let options = export ?? ExportMetadata()
+        let options = export ?? ExportOptions()
         if options.includeCameraDetails {
             if var exif = file.properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
                 exif[kCGImagePropertyExifPixelXDimension] = result.width
@@ -448,7 +476,10 @@ final class ImagePipeline: @unchecked Sendable {
         if options.includeLocation {
             metadata[kCGImagePropertyGPSDictionary] = file.properties[kCGImagePropertyGPSDictionary]
         }
-        if type == .jpeg { metadata[kCGImageDestinationBackgroundColor] = CGColor(gray: 1, alpha: 1) }
+        if type == .jpeg {
+            metadata[kCGImageDestinationLossyCompressionQuality] = Double(options.jpegQuality) / 100
+            metadata[kCGImageDestinationBackgroundColor] = CGColor(gray: 1, alpha: 1)
+        }
         CGImageDestinationAddImage(out, result, metadata as CFDictionary)
         guard CGImageDestinationFinalize(out) else { throw Failure.writing }
     }
@@ -456,7 +487,7 @@ final class ImagePipeline: @unchecked Sendable {
     func shareCopy(url: URL, edit: PhotoEdit, in directory: URL) async throws -> URL {
         try await perform(priority: .high) { token in
             let file = try ImageFile(url)
-            let image = try self.fullResolution(file, edit: edit)
+            let image = try self.renderOriginal(file, edit: edit)
             try token.check()
             // A render always has an alpha channel, even for JPEG. Test the cropped pixels.
             let transparent = file.properties[kCGImagePropertyHasAlpha] as? Bool != false
@@ -478,7 +509,7 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func export(url: URL, edit: PhotoEdit, to destination: URL,
-                metadata: ExportMetadata = ExportMetadata()) async throws {
+                options: ExportOptions = ExportOptions()) async throws {
         try await perform(priority: .high) { token in
             let fm = FileManager.default
             let sourcePath = url.standardizedFileURL.resolvingSymlinksInPath()
@@ -490,8 +521,9 @@ final class ImagePipeline: @unchecked Sendable {
 
             guard let type = UTType(filenameExtension: destination.pathExtension),
                   [UTType.jpeg, .png].contains(type) else { throw Failure.unsupportedExport }
+            if let edge = options.maxLongEdge, edge <= 0 { throw Failure.invalidLongEdge }
             let file = try ImageFile(url)
-            let result = try self.fullResolution(file, edit: edit)
+            let result = try self.renderOriginal(file, edit: edit, export: options)
             try token.check()
 
             // Stage the encode on the destination volume so a failed export leaves an existing file intact.
@@ -499,7 +531,7 @@ final class ImagePipeline: @unchecked Sendable {
                                      appropriateFor: destination, create: true)
             defer { try? fm.removeItem(at: staging) }
             let temp = staging.appendingPathComponent(destination.lastPathComponent)
-            try self.encode(result, source: file, type: type, to: temp, export: metadata)
+            try self.encode(result, source: file, type: type, to: temp, export: options)
             try token.check()
             if fm.fileExists(atPath: destination.path) {
                 _ = try fm.replaceItemAt(destination, withItemAt: temp)
