@@ -194,7 +194,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard !model.isEditing, let command = Command(rawValue: item.tag) else { return false }
+        guard !model.isEditing, !(NSApp.keyWindow?.windowController is SettingsWindow),
+              let command = Command(rawValue: item.tag) else { return false }
         let single = item.representedObject is PhotoActionTarget || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
         switch command {

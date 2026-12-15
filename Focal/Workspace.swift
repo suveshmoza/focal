@@ -39,7 +39,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var searchInput = ""
     @Published private(set) var searchText = ""
     private var pendingSearch: Task<Void, Never>?
-    private let preferences: UserDefaults
+    let preferences: UserDefaults
     var query: LibraryQuery {
         LibraryQuery(folder: folder, search: searchText, sort: sort, ascending: ascending, favoritesOnly: favoritesOnly)
     }
@@ -910,7 +910,7 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
         format.target = self
         format.action = #selector(changeFormat)
 
-        let savedQuality = preferences.integer(forKey: "exportJPEGQuality")
+        let savedQuality = preferences.integer(forKey: ExportPreferenceKey.quality)
         if (1...100).contains(savedQuality) { quality.integerValue = savedQuality }
         quality.widthAnchor.constraint(equalToConstant: 162).isActive = true
         quality.setAccessibilityLabel("JPEG quality")
@@ -939,8 +939,8 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
 
         camera.toolTip = "Include the camera model, lens, exposure settings, and capture date when available."
         location.toolTip = "Include GPS coordinates recorded with the photo."
-        camera.state = (preferences.object(forKey: "exportIncludeCameraDetails") as? Bool ?? true) ? .on : .off
-        location.state = (preferences.object(forKey: "exportIncludeLocation") as? Bool ?? true) ? .on : .off
+        camera.state = (preferences.object(forKey: ExportPreferenceKey.camera) as? Bool ?? true) ? .on : .off
+        location.state = (preferences.object(forKey: ExportPreferenceKey.location) as? Bool ?? true) ? .on : .off
         view.setFrameSize(view.fittingSize)
     }
 
@@ -957,9 +957,9 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
 
     func acceptOptions() -> ExportOptions? {
         guard let options else { return nil }
-        preferences.set(options.includeCameraDetails, forKey: "exportIncludeCameraDetails")
-        preferences.set(options.includeLocation, forKey: "exportIncludeLocation")
-        if format.indexOfSelectedItem == 0 { preferences.set(options.jpegQuality, forKey: "exportJPEGQuality") }
+        preferences.set(options.includeCameraDetails, forKey: ExportPreferenceKey.camera)
+        preferences.set(options.includeLocation, forKey: ExportPreferenceKey.location)
+        if format.indexOfSelectedItem == 0 { preferences.set(options.jpegQuality, forKey: ExportPreferenceKey.quality) }
         return options
     }
 

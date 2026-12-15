@@ -1,0 +1,71 @@
+import AppKit
+
+@MainActor
+func checkSettings() async throws {
+    let name = "Focal-Settings-" + UUID().uuidString
+    let preferences = UserDefaults(suiteName: name)!
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    defer {
+        preferences.removePersistentDomain(forName: name)
+        try? FileManager.default.removeItem(at: folder)
+    }
+    let library = PhotoLibrary(databaseURL: folder.appendingPathComponent("Catalog.sqlite"), watchChanges: false)
+    let model = Workspace(library: library, preferences: preferences)
+    let settings = SettingsWindow(model: model)
+    guard let window = settings.window, let root = window.contentView else {
+        throw CatalogError(message: "Missing settings window")
+    }
+    defer { settings.close() }
+    window.orderBack(nil)
+    precondition(window.windowController === settings && window.styleMask.contains(.closable))
+    precondition(window.collectionBehavior.contains(.fullScreenAuxiliary))
+
+    // Exercise the actual form controls, even with no library folder enrolled.
+    func switches(_ view: NSView) -> [NSSwitch] {
+        if let control = view as? NSSwitch { return [control] }
+        return view.subviews.flatMap(switches)
+    }
+    func controls() -> [NSSwitch] {
+        switches(root).sorted {
+            $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY
+        }
+    }
+    func expectSwitches(_ states: [NSControl.StateValue]) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        repeat {
+            root.layoutSubtreeIfNeeded()
+            if controls().map(\.state) == states { return }
+            try await Task.sleep(for: .milliseconds(10))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        let actual = controls().map(\.state.rawValue)
+        throw CatalogError(message: "Expected settings \(states.map(\.rawValue)), got \(actual)")
+    }
+    try await expectSwitches([.on, .off, .on, .on])
+    // Toggle the filmstrip and camera details in Settings.
+    for control in controls()[1...2] {
+        control.state = control.state == .on ? .off : .on
+        precondition(control.sendAction(control.action, to: control.target))
+    }
+    precondition(model.showsFilmstrip)
+    let panel = NSSavePanel()
+    let export = ExportAccessory(panel: panel, preferences: preferences)
+    precondition(export.camera.state == .off && export.location.state == .on && export.quality.integerValue == 94)
+
+    // View menu changes and an accepted export must update an already open window.
+    model.showsFilenames = false
+    export.location.state = .off
+    export.quality.integerValue = 81
+    precondition(export.acceptOptions()?.jpegQuality == 81)
+    try await expectSwitches([.off, .on, .off, .off])
+    settings.close()
+    model.showsFilenames = true
+    settings.window?.orderBack(nil)
+    precondition(settings.window === window)
+    try await expectSwitches([.on, .on, .off, .off])
+
+    let restored = Workspace(library: library, preferences: preferences)
+    precondition(restored.showsFilenames && restored.showsFilmstrip)
+    let next = ExportAccessory(panel: panel, preferences: restored.preferences)
+    precondition(next.quality.integerValue == 81 && next.camera.state == .off && next.location.state == .off)
+    print("Settings window, live preferences, export defaults and relaunch checks passed.")
+}

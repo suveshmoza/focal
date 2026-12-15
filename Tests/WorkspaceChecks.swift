@@ -131,6 +131,7 @@ struct WorkspaceChecks {
         let history = TestHistory()
         work.recents = RecentPhotos(model: work, controller: history)
         try checkExportAccessory(prefs)
+        try await checkSettings()
 
         // AppKit copies menu items when opening the toolbar overflow.
         let zoom = PhotoZoomItem(model: work, window: nil)

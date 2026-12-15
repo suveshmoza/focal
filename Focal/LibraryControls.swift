@@ -61,7 +61,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        available && model.libraryView == .allPhotos
+        available && model.libraryView == .allPhotos && !(NSApp.keyWindow?.windowController is SettingsWindow)
     }
 
     @objc private func changeSort(_ sender: NSMenuItem) {

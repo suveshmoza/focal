@@ -20,6 +20,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 
 | Feature | How to use it | Shortcut |
 | --- | --- | --- |
+| Settings | Choose **Focal → Settings…** to change thumbnail size, filenames, viewer background, filmstrip visibility, and export defaults. | <kbd>⌘,</kbd> |
 | Photo library | Click **Add Folder…** to include a folder and its subfolders. Focal remembers your last folder, date view, sidebar visibility, and thumbnail size. | <kbd>⇧⌘O</kbd> |
 | Browse by date | Choose **Years** or **Months** to jump to a date. Focal uses the capture date when available and the modification date otherwise. | — |
 | Sort photos | In **All Photos**, choose **View → Sort By** to order by date taken, date modified, filename, or file size. Focal remembers the order. | — |

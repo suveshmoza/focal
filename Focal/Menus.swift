@@ -4,11 +4,12 @@ import AppKit
 final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let model: Workspace
     private let window: FocalWindow
+    private lazy var settings = SettingsWindow(model: model)
 
     private enum Action: Int {
         case open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
         case zoomIn, zoomOut, info, reveal, find
-        case filenames, filmstrip, background
+        case filenames, filmstrip, background, settings
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -27,6 +28,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
         let app = menu("Focal")
         app.addItem(withTitle: "About Focal", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        add(.settings, "Settings…", to: app, key: ",")
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Focal", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h").keyEquivalentModifierMask = [.option, .command]
@@ -122,8 +125,10 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = Action(rawValue: item.tag) else { return true }
+        if action == .settings { return NSApp.modalWindow == nil && window.window?.attachedSheet == nil }
+        if NSApp.keyWindow?.windowController is SettingsWindow { return action == .open || action == .add }
         switch action {
-        case .open, .add: return true
+        case .open, .add, .settings: return true
         case .find: return window.libraryControls.available
         case .filenames:
             item.state = model.showsFilenames ? .on : .off
@@ -167,6 +172,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func performCommand(_ item: NSMenuItem) {
         guard let action = Action(rawValue: item.tag) else { return }
         switch action {
+        case .settings: settings.present()
         case .find: window.libraryControls.beginSearch()
         case .filenames: model.showsFilenames.toggle()
         case .filmstrip: model.showsFilmstrip.toggle()
