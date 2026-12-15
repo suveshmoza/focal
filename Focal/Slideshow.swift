@@ -306,11 +306,12 @@ private struct SlideshowScreen: View {
         .contentShape(Rectangle())
         .onTapGesture { player.togglePlayback() }
         .overlay(alignment: .bottom) {
-            if player.controlsVisible {
-                SlideshowControls(player: player)
-                    .padding(.bottom, 32)
-                    .transition(.opacity)
-            }
+            // Keep the icon alive so Space can morph it as the controls reappear.
+            SlideshowControls(player: player)
+                .padding(.bottom, 32)
+                .opacity(player.controlsVisible ? 1 : 0)
+                .allowsHitTesting(player.controlsVisible)
+                .accessibilityHidden(!player.controlsVisible)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: player.controlsVisible)
         .environment(\.colorScheme, .dark)
@@ -357,11 +358,7 @@ struct SlideshowControls: View {
             mode("Shuffle", "shuffle", active: player.shuffled, action: player.toggleShuffle)
             button("Previous Photo", "backward.fill") { player.step(-1) }
                 .disabled(!player.canGoBack)
-            button(player.finished ? "Replay" : player.paused ? "Play" : "Pause",
-                   player.finished ? "arrow.counterclockwise" : player.paused ? "play.fill" : "pause.fill",
-                   action: player.togglePlayback)
-                .font(.title.weight(.medium))
-                .disabled(player.order.isEmpty)
+            playbackButton
             button("Next Photo", "forward.fill") { player.step(1) }
                 .disabled(!player.canGoForward)
             mode("Repeat", "repeat", active: player.repeating, action: player.toggleRepeat)
@@ -372,6 +369,24 @@ struct SlideshowControls: View {
         .font(.title3)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    private var playbackButton: some View {
+        let title = player.finished ? "Replay" : player.paused ? "Play" : "Pause"
+        return Button(action: player.togglePlayback) {
+            if player.finished {
+                Image(systemName: "arrow.counterclockwise")
+            } else {
+                PlayPauseGlyph(progress: player.paused ? 0 : 1)
+                    .fill(.white)
+                    .frame(width: 18, height: 18)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: player.paused)
+            }
+        }
+        .font(.title.weight(.medium))
+        .disabled(player.order.isEmpty)
+        .accessibilityLabel(title)
+        .help(title)
     }
 
     // Reserve equal space for the longest counter and the timing menu so
@@ -456,5 +471,37 @@ private struct SlideshowButtonStyle: ButtonStyle {
             .opacity(isEnabled ? 1 : 0.4)
             .animation(reduceMotion || configuration.isPressed ? nil : .easeOut(duration: 0.18),
                        value: configuration.isPressed)
+    }
+}
+
+// SF Symbols replaces play.fill and pause.fill by scaling them. Two joined
+// halves of the triangle can instead open directly into the pause bars.
+struct PlayPauseGlyph: Shape {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let t = min(1, max(0, progress))
+        let radius = rect.height / 15
+        let rect = rect.insetBy(dx: radius, dy: radius)
+        let half = rect.height / 2
+        let gap = rect.width * 0.18 * t
+        let center = rect.midX + (1 - t) * rect.width * 0.07
+        let inner = half * (1 + t) / 2
+        var path = Path()
+        func bar(_ left: CGFloat, _ right: CGFloat, _ leftHeight: CGFloat, _ rightHeight: CGFloat) {
+            path.move(to: CGPoint(x: left, y: rect.midY - leftHeight))
+            path.addLine(to: CGPoint(x: right, y: rect.midY - rightHeight))
+            path.addLine(to: CGPoint(x: right, y: rect.midY + rightHeight))
+            path.addLine(to: CGPoint(x: left, y: rect.midY + leftHeight))
+            path.closeSubpath()
+        }
+        bar(center - rect.width / 2, center - gap, half, inner)
+        bar(center + gap, center + rect.width / 2, inner, half * t)
+        let corners = path.strokedPath(StrokeStyle(lineWidth: radius * 2, lineJoin: .round))
+        return path.union(corners)
     }
 }

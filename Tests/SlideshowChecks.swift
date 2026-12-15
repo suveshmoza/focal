@@ -115,6 +115,20 @@ func checkSlideshow() async throws {
 
 @MainActor
 private func checkSlideshowControls(_ model: Workspace, photo: URL) {
+    // A single filled triangle opens into two distinct bars without shrinking away.
+    let bounds = CGRect(x: 0, y: 0, width: 18, height: 18)
+    var glyph = PlayPauseGlyph(progress: 0)
+    let triangle = glyph.path(in: bounds)
+    precondition(triangle.contains(CGPoint(x: 9, y: 9)) && !triangle.contains(CGPoint(x: 15, y: 2)))
+    glyph.animatableData = 0.75
+    let partial = glyph.path(in: bounds)
+    precondition(partial.contains(CGPoint(x: 3, y: 9)) && partial.contains(CGPoint(x: 15, y: 9)))
+    glyph.animatableData = 1
+    let pause = glyph.path(in: bounds)
+    precondition(!pause.contains(CGPoint(x: 9, y: 9)) && pause.contains(CGPoint(x: 15, y: 2)))
+    glyph.animatableData = 0
+    precondition(glyph.path(in: bounds) == triangle)
+
     let player = Slideshow(model: model)
     let originalInterval = player.seconds
     defer {
