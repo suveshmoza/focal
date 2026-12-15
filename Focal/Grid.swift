@@ -473,7 +473,7 @@ struct PhotoGrid: NSViewRepresentable {
             }
             // Suppress actions against the previous selection until the new
             // URL snapshot is ready. Never issue one query per selected tile.
-            publish(PhotoSelection())
+            publish(.resolving)
             let query = parent.query
             let library = parent.library
             selectionTask = Task { [weak self] in

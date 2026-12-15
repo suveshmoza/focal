@@ -99,6 +99,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.actual, "Actual Size", to: view, key: "1")
         view.addItem(.separator())
         add(.immersive, "Enter Immersive Mode", to: view, key: "\t", modifiers: [])
+        model.photoActions.addSlideshow(to: view)
         view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.control,.command]
 
         let windows = menu("Window")
@@ -110,7 +111,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        model.photoActions.openWith.updateAvailability(in: menu, enabled: window.window?.isKeyWindow == true)
+        model.photoActions.openWith.updateAvailability(in: menu, enabled: model.slideshow == nil && window.window?.isKeyWindow == true)
         let copy = #selector(NSText.copy(_:))
         if let item = menu.items.first(where: { $0.action == copy }) {
             let image = NSApp.target(forAction: copy) is FocalWindow && model.photoActions.activeURL != nil
@@ -132,6 +133,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = Action(rawValue: item.tag) else { return true }
+        guard model.slideshow == nil else { return false }
         if action == .settings { return NSApp.modalWindow == nil && window.window?.attachedSheet == nil }
         if NSApp.keyWindow?.windowController is SettingsWindow { return action == .open || action == .add }
         switch action {

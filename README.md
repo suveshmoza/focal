@@ -32,6 +32,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
 | Filmstrip | Choose **View → Show Filmstrip**. Scroll over the strip or click a thumbnail to bring that photo to the center. | <kbd>⌥⌘S</kbd> |
 | Immersive mode | Press Tab in the viewer to hide the controls. Browse with the arrow keys and zoom as usual. Press Tab or Escape to restore the previous layout. | <kbd>Tab</kbd> |
+| Slideshow | Choose **View → Play Slideshow** to play selected photos or the current view in full screen. Move the pointer to change the timing, shuffle, or repeat. | <kbd>⌥⌘P</kbd> starts · <kbd>Space</kbd> pauses or resumes · <kbd>Esc</kbd> exits |
 | Viewer background | Choose **View → Viewer Background** to use the system color, black, gray, or white behind a photo. | — |
 | Open photos | Open several files to browse just those photos in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |
 | Open With | Right-click one photo and choose **Open With**. Open the original in another app or save a full-resolution PNG with your edits and open that copy. | — |

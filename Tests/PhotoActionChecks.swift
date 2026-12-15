@@ -83,7 +83,10 @@ struct PhotoActionChecks {
         let menu = actions.contextMenu(for: second)!
         menu.update()
         precondition(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-                     == ["Open", "Add to Favorites", "Share…", "Export 2 Photos…", "Reveal in Finder", "Move to Trash"])
+                     == ["Open", "Play Slideshow", "Add to Favorites", "Share…", "Export 2 Photos…", "Reveal in Finder", "Move to Trash"])
+        let slideshow = menu.item(withTitle: "Play Slideshow")!
+        precondition(slideshow.keyEquivalent == "p" && slideshow.keyEquivalentModifierMask == [.command, .option])
+        precondition(slideshow.representedObject as? PhotoSelection == group)
         precondition(menu.item(withTitle: "Export 2 Photos…")?.keyEquivalentModifierMask == [.command, .shift])
         precondition(menu.item(withTitle: "Move to Trash")?.keyEquivalentModifierMask == .command)
         sharingMenu.update()

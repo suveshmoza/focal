@@ -21,6 +21,7 @@ final class Workspace: ObservableObject {
     lazy var photoActions = PhotoActions(model: self)
     lazy var fileOperations = PhotoFileOperations(model: self)
     lazy var recents = RecentPhotos(model: self)
+    private(set) var slideshow: Slideshow?
     private var didRecordVisit = false
     @Published private(set) var folder: UUID?
     @Published private(set) var favoritesOnly = false
@@ -207,6 +208,41 @@ final class Workspace: ObservableObject {
         isImmersive.toggle()
     }
 
+    var canPlaySlideshow: Bool {
+        guard !isEditing, !isExporting, !fileOperations.isBusy else { return false }
+        if photo != nil { return total > 1 }
+        // An empty selection normally plays the whole grid. Do not fall back
+        // to it while a narrower selection or query is still being resolved.
+        guard !selectedPhotos.isResolving, !isPreparingFilters,
+              searchInput.trimmingCharacters(in: .whitespacesAndNewlines) == searchText else { return false }
+        return libraryCount > 1
+    }
+
+    // Snapshot the displayed order, leaving the grid selection, scroll position,
+    // zoom and any temporary Finder grants untouched underneath the player.
+    func slideshowSource(selection pinned: PhotoSelection? = nil) -> SlideshowSource {
+        if let photo {
+            if case .grid(let query) = origin { return .library(query, count: total, start: photo) }
+            return .files(siblings, start: photo)
+        }
+        let selected = libraryView == .allPhotos ? (pinned ?? selectedPhotos) : PhotoSelection()
+        if selected.count > 1 { return .files(selected.urls, start: nil) }
+        return .library(query, count: libraryCount, start: selected.primary)
+    }
+
+    func startSlideshow(selection: PhotoSelection? = nil) {
+        guard canPlaySlideshow, slideshow == nil, let screen = NSApp.mainWindow?.screen ?? NSScreen.main else { return }
+        let player = Slideshow(model: self)
+        slideshow = player
+        player.present(slideshowSource(selection: selection), on: screen)
+    }
+
+    func endSlideshow() {
+        guard let player = slideshow else { return }
+        slideshow = nil
+        player.stop()
+    }
+
     func updateFitScale(for url: URL, scale: CGFloat?) {
         guard photo == url, scale != fitScale else { return }
         fitScale = scale
@@ -260,7 +296,7 @@ final class Workspace: ObservableObject {
     }
 
     func setFilters(_ value: LibraryFilters) {
-        guard photo == nil else { return }
+        guard photo == nil, slideshow == nil else { return }
         var next = value
         if favoritesOnly { next.favoritesOnly = false }
         guard filters != next else { return }
@@ -496,6 +532,7 @@ final class Workspace: ObservableObject {
     }
 
     private func clearNavigation() {
+        endSlideshow()
         if isImmersive { isImmersive = false }
         pendingSearch?.cancel()
         if searchInput != searchText { searchInput = searchText }

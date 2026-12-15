@@ -172,6 +172,7 @@ struct WorkspaceChecks {
         work.recents = RecentPhotos(model: work, controller: history)
         try checkExportAccessory(prefs)
         try checkImmersive(library, photos: [two, ten])
+        try await checkSlideshow()
         try await checkFilters()
         try await checkSettings()
 

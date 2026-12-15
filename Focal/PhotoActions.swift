@@ -137,6 +137,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         if let group = group(), group.selection.primary == url {
             pinned = group
             add(.open, "Open", "photo", "\r", to: menu, target: group)
+            addSlideshow(to: menu, selection: group.selection)
             addFavorite(to: menu, target: group)
             menu.addItem(.separator())
             add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: group)
@@ -149,6 +150,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             pinned = target
             if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
             openWith.add(to: menu, target: target)
+            if model.canPlaySlideshow { addSlideshow(to: menu, selection: PhotoSelection(url)) }
             add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
             add(.info, model.infoVisible ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
             addFavorite(to: menu, target: target)
@@ -169,6 +171,20 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     func addFavorite(to menu: NSMenu, target: Any? = nil) {
         add(.favorite, "Add to Favorites", "heart", "f", to: menu, target: target)
+    }
+
+    // The View menu can start playback even when no photo is selected.
+    func addSlideshow(to menu: NSMenu, selection: PhotoSelection? = nil) {
+        let item = menu.addItem(withTitle: "Play Slideshow", action: #selector(toggleSlideshow(_:)), keyEquivalent: "p")
+        item.target = self
+        item.representedObject = selection
+        item.keyEquivalentModifierMask = [.command, .option]
+        item.image = NSImage(systemSymbolName: "play.rectangle", accessibilityDescription: nil)
+    }
+
+    @objc private func toggleSlideshow(_ item: NSMenuItem) {
+        if model.slideshow != nil { model.endSlideshow() }
+        else { model.startSlideshow(selection: item.representedObject as? PhotoSelection) }
     }
 
     private func exportTitle(count: Int) -> String {
@@ -209,8 +225,12 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard !model.isEditing, !(NSApp.keyWindow?.windowController is SettingsWindow),
-              let command = Command(rawValue: item.tag) else { return false }
+        guard !model.isEditing, !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
+        if item.action == #selector(toggleSlideshow(_:)) {
+            item.title = model.slideshow == nil ? "Play Slideshow" : "End Slideshow"
+            return model.slideshow != nil || (model.canPlaySlideshow && !preparing && NSApp.keyWindow?.attachedSheet == nil)
+        }
+        guard model.slideshow == nil, let command = Command(rawValue: item.tag) else { return false }
         let single = item.representedObject is PhotoActionTarget || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
         switch command {

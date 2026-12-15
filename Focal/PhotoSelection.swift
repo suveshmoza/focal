@@ -6,7 +6,14 @@ struct PhotoSelection: Equatable, Sendable {
     let urls: [URL]
     let primary: URL?
     let anchor: URL?
+    private(set) var isResolving = false
     var count: Int { urls.count }
+
+    static let resolving: PhotoSelection = {
+        var selection = PhotoSelection()
+        selection.isResolving = true
+        return selection
+    }()
 
     init(_ url: URL? = nil) {
         self.init(urls: url.map { [$0] } ?? [])

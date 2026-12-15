@@ -90,7 +90,7 @@ func checkFilters() async throws {
     model.search("Trip", immediately: true)
     model.selection = twelve
     for option in ["Favorites", "Edited", "JPEG", "Portrait"] { pick(option) }
-    precondition(model.filters.isEmpty && model.isPreparingFilters)
+    precondition(model.filters.isEmpty && model.isPreparingFilters && !model.canPlaySlideshow)
     precondition(menu.item(withTitle: "Edited")?.state == .on && menu.item(withTitle: "Portrait")?.state == .on)
     try await waitForFilters()
     precondition(model.filters == filters && model.selection == nil && model.libraryCount == 2)

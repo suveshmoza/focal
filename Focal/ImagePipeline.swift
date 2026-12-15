@@ -349,7 +349,11 @@ final class ImagePipeline: @unchecked Sendable {
     private func previewSource(url: URL, edit: PhotoEdit, pixels: Int, token: WorkCancellation) throws -> CGImage {
         var geometryOnly = PhotoEdit()
         geometryOnly.geometry = edit.geometry
-        let date = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
+        // A slide may disappear or change between prefetch and display. A URL
+        // can cache resource values for the entire lifetime of a browsing set.
+        var source = url
+        source.removeCachedResourceValue(forKey: .contentModificationDateKey)
+        let date = try source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
         let key = ImageCacheKey(ThumbnailKey(url: url, date: date, edit: geometryOnly, pixels: 0))
         let wanted = max(1, pixels)
         // A nearby prefetched decode can serve a smaller viewport immediately.

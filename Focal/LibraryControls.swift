@@ -39,7 +39,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         invalidateOnChange(model.$filters)
     }
 
-    var available: Bool { model.photo == nil && !model.library.folders.isEmpty }
+    var available: Bool { model.photo == nil && model.slideshow == nil && !model.library.folders.isEmpty }
 
     private enum FilterAction {
         case favorites, edits(LibraryFilters.Edits), format(LibraryFilters.Format)

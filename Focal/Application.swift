@@ -43,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        model.finishEditingBeforeLeaving() ? .terminateNow : .terminateCancel
+        model.endSlideshow()
+        return model.finishEditingBeforeLeaving() ? .terminateNow : .terminateCancel
     }
 }
 
@@ -199,6 +200,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
     func present() {
+        model.endSlideshow()
         refresh()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
