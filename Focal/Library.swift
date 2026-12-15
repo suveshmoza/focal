@@ -112,16 +112,16 @@ final class PhotoLibrary: ObservableObject {
     // Warm the debounced search on a separate reader. A revision mismatch
     // invalidates the result if a scan changed the catalog in the meantime.
     func prepare(_ query: LibraryQuery) async {
-        guard !query.search.isEmpty, let db, let stamp = try? db.revision() else { return }
+        guard !query.search.isEmpty || !query.filters.isEmpty, let db, let stamp = try? db.revision() else { return }
         guard let ids = try? await withBackgroundDatabase({ try $0.matchIDs(in: query) }), !Task.isCancelled,
               (try? db.revision()) == stamp else { return }
         db.cache(ids, for: query, at: stamp)
     }
 
     func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current,
-                 favoritesOnly: Bool = false) async throws -> [PhotoPeriod] {
+                 favoritesOnly: Bool = false, filters: LibraryFilters = LibraryFilters()) async throws -> [PhotoPeriod] {
         try await withBackgroundDatabase {
-            try $0.periods(in: folder, by: unit, calendar: calendar, favoritesOnly: favoritesOnly)
+            try $0.periods(in: folder, by: unit, calendar: calendar, favoritesOnly: favoritesOnly, filters: filters)
         }
     }
 
@@ -185,13 +185,22 @@ final class PhotoLibrary: ObservableObject {
         let db = try database()
         let target = canonical(url)
         let path = CatalogValue.text(target.path)
-        if edit == PhotoEdit() {
-            try db.run("DELETE FROM edits WHERE path=?", [path])
-        } else {
-            let file = CatalogFile(target)
-            try db.run("INSERT OR REPLACE INTO edits(path,recipe,identity,movable) VALUES(?,?,?,?)",
-                       [path, .data(try JSONEncoder().encode(edit)), file?.identity.map(CatalogValue.text) ?? .null,
-                        .integer(file?.movable == true ? 1 : 0)])
+        let file = edit == PhotoEdit() ? nil : CatalogFile(target)
+        try db.transaction {
+            if edit == PhotoEdit() {
+                try db.run("DELETE FROM edits WHERE path=?", [path])
+            } else {
+                try db.run("INSERT OR REPLACE INTO edits(path,recipe,identity,movable) VALUES(?,?,?,?)",
+                           [path, .data(try JSONEncoder().encode(edit)), file?.identity.map(CatalogValue.text) ?? .null,
+                            .integer(file?.movable == true ? 1 : 0)])
+            }
+            // Use the upright source dimensions, so reverting or changing a
+            // crop doesn't require another synchronous read of the image.
+            let size = try db.query("SELECT pixelWidth,pixelHeight FROM photos WHERE path=?", [path])
+            if try size.step(), size.integer(0) > 0, size.integer(1) > 0 {
+                let output = edit.outputSize(for: CGSize(width: size.integer(0), height: size.integer(1)))
+                try db.run("UPDATE photos SET orientation=? WHERE path=?", [LibraryFilters.Orientation.value(for: output), path])
+            }
         }
         revision += 1
     }

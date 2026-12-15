@@ -78,6 +78,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.sidebar, "Toggle Sidebar", to: view, key: "s", modifiers: [.control,.command])
         let sort = view.addItem(withTitle: "Sort By", action: nil, keyEquivalent: "")
         sort.submenu = window.libraryControls.sortMenu()
+        view.addItem(withTitle: "Filter", action: nil, keyEquivalent: "").submenu = window.libraryControls.filterMenu()
         add(.filenames, "Show Filenames", to: view)
         view.addItem(.separator())
         add(.filmstrip, "Show Filmstrip", to: view, key: "s", modifiers: [.command, .option])

@@ -26,17 +26,68 @@ enum LibrarySort: String, CaseIterable, Sendable {
     }
 }
 
+struct LibraryFilters: Hashable, Sendable {
+    enum Edits: String, CaseIterable, Sendable {
+        case edited = "Edited"
+        case unedited = "Unedited"
+    }
+
+    enum Format: String, CaseIterable, Sendable {
+        case jpeg = "JPEG"
+        case heif = "HEIC / HEIF"
+        case png = "PNG"
+        case tiff = "TIFF"
+        case webP = "WebP"
+
+        var extensions: [String] {
+            switch self {
+            case .jpeg: return ["jpg", "jpeg", "jpe"]
+            case .heif: return ["heic", "heif"]
+            case .png: return ["png"]
+            case .tiff: return ["tif", "tiff"]
+            case .webP: return ["webp"]
+            }
+        }
+    }
+
+    enum Orientation: String, CaseIterable, Sendable {
+        case landscape = "Landscape"
+        case portrait = "Portrait"
+        case square = "Square"
+
+        static func value(for size: CGSize) -> CatalogValue {
+            guard size.width > 0, size.height > 0 else { return .null }
+            if size.width == size.height { return .text(square.rawValue) }
+            return .text(size.width > size.height ? landscape.rawValue : portrait.rawValue)
+        }
+    }
+
+    var favoritesOnly = false
+    var edits: Edits?
+    var format: Format?
+    var orientation: Orientation?
+
+    var isEmpty: Bool { self == LibraryFilters() }
+    var summary: String {
+        [favoritesOnly ? "Favorites" : nil, edits?.rawValue, format?.rawValue, orientation?.rawValue]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 struct LibraryQuery: Hashable, Sendable {
     var folder: UUID? = nil
     var search = ""
     var sort: LibrarySort = .dateTaken
     var ascending = false
     var favoritesOnly = false
+    var filters = LibraryFilters()
 
     // Removable volumes don't always supply a stable inode and volume UUID.
     // Such marks are path-local and expire when the file's signature changes.
     static let favoriteIdentity = "coalesce(photos.identity,printf('local:%!.17g:%d',photos.modified,photos.bytes))"
-    static let isFavorite = "(photos.path,\(favoriteIdentity)) IN (SELECT path,identity FROM favorites)"
+    // In a SELECT column a tuple IN may scan every favorite to check for NULL
+    // on a miss. Use an indexed lookup for each visible photo instead.
+    static let isFavorite = "EXISTS (SELECT 1 FROM favorites WHERE favorites.path=photos.path AND favorites.identity=\(favoriteIdentity))"
 
     static func normalized(_ name: String) -> String {
         if name.utf8.allSatisfy({ $0 < 128 }) { return name.lowercased() }
@@ -78,7 +129,28 @@ struct LibraryQuery: Hashable, Sendable {
     var filter: (sql: String, values: [CatalogValue]) {
         var predicates: [String] = []
         var values: [CatalogValue] = []
-        if favoritesOnly { predicates.append(Self.isFavorite) }
+        if favoritesOnly || filters.favoritesOnly {
+            // In WHERE, tuple membership lets SQLite start with the smaller favorites table.
+            predicates.append("(photos.path,\(Self.favoriteIdentity)) IN (SELECT path,identity FROM favorites)")
+        }
+        if let edits = filters.edits {
+            let edited = """
+                photos.rowid IN (
+                    SELECT p.rowid FROM edits JOIN photos p ON p.path=edits.path
+                    WHERE edits.identity IS NULL OR edits.identity=p.identity
+                )
+                """
+            predicates.append(edits == .edited ? edited : "NOT " + edited)
+        }
+        if let format = filters.format {
+            let clauses = format.extensions.map { _ in "coalesce(filename, lower(path)) GLOB ?" }
+            predicates.append("(" + clauses.joined(separator: " OR ") + ")")
+            values.append(contentsOf: format.extensions.map { .text("*." + $0) })
+        }
+        if let orientation = filters.orientation {
+            predicates.append("orientation=?")
+            values.append(.text(orientation.rawValue))
+        }
         if let folder {
             predicates.append("EXISTS (SELECT 1 FROM entries WHERE folder=? AND entries.path=photos.path)")
             values.append(.text(folder.uuidString))

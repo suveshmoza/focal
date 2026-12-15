@@ -139,18 +139,31 @@ struct FocalContent: View {
                 if model.libraryCount > 0 {
                     if model.libraryView != .allPhotos {
                         PhotoTimeline(
-                            library: library, folder: model.folder, favoritesOnly: model.favoritesOnly, view: model.libraryView,
+                            library: library, folder: model.folder, favoritesOnly: model.favoritesOnly,
+                            filters: model.filters, view: model.libraryView,
                             yearToReveal: model.yearToReveal, cellSize: model.cellSize,
                             onSelect: model.openPeriod
                         )
                         .id(model.libraryView)
                         .id(model.folder)
                         .id(model.favoritesOnly)
+                        .id(model.filters)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
                     }
                 } else {
                     VStack(spacing: 10) {
-                        if !model.searchText.isEmpty {
+                        if !model.filters.isEmpty {
+                            ContentUnavailableView {
+                                Label("No Matching Photos", systemImage: "line.3.horizontal.decrease.circle")
+                            } description: {
+                                Text(model.filters.summary)
+                            } actions: {
+                                Button("Clear Filters") { model.setFilters(LibraryFilters()) }
+                                if !model.searchText.isEmpty {
+                                    Button("Clear Search") { model.search("") }
+                                }
+                            }
+                        } else if !model.searchText.isEmpty {
                             ContentUnavailableView {
                                 Label("No Results", systemImage: "magnifyingglass")
                             } description: {

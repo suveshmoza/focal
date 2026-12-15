@@ -1,18 +1,126 @@
 import AppKit
+import Combine
 
 /// Both the toolbar and the View menu reflect the same ordering.
 @MainActor
 final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NSMenuItemValidation {
     private unowned let model: Workspace
     private weak var searchItem: NSSearchToolbarItem?
+    private weak var filterButton: NSMenuToolbarItem?
     private let focusGrid: () -> Void
+    private var filterTask: Task<Void, Never>?
+    private var subscriptions = Set<AnyCancellable>()
+    private var pendingFilters: LibraryFilters? {
+        didSet {
+            model.isPreparingFilters = pendingFilters != nil
+            refreshFilterButton()
+        }
+    }
 
     init(model: Workspace, focusGrid: @escaping () -> Void = {}) {
         self.model = model
         self.focusGrid = focusGrid
+        super.init()
+        // Invalidate even a brief trip to another view before the pending
+        // catalog read finishes. Never apply the old menu choice there.
+        func invalidateOnChange<Value: Equatable>(_ publisher: Published<Value>.Publisher) {
+            publisher.removeDuplicates().dropFirst().sink { [weak self] _ in
+                self?.cancelFilterPreparation()
+            }.store(in: &subscriptions)
+        }
+        invalidateOnChange(model.$folder)
+        invalidateOnChange(model.$favoritesOnly)
+        invalidateOnChange(model.$libraryView)
+        invalidateOnChange(model.$photo)
+        invalidateOnChange(model.$sort)
+        invalidateOnChange(model.$ascending)
+        invalidateOnChange(model.$searchInput)
+        invalidateOnChange(model.$searchText)
+        invalidateOnChange(model.$filters)
     }
 
     var available: Bool { model.photo == nil && !model.library.folders.isEmpty }
+
+    private enum FilterAction {
+        case favorites, edits(LibraryFilters.Edits), format(LibraryFilters.Format)
+        case orientation(LibraryFilters.Orientation), clear
+    }
+
+    func filterItem(_ id: NSToolbarItem.Identifier) -> NSMenuToolbarItem {
+        let item = NSMenuToolbarItem(itemIdentifier: id)
+        item.label = "Filter Photos"
+        item.menu = filterMenu()
+        item.showsIndicator = false
+        item.isBordered = true
+        item.autovalidates = false
+        filterButton = item
+        refreshFilterButton()
+        return item
+    }
+
+    private func refreshFilterButton() {
+        guard let item = filterButton else { return }
+        let filters = pendingFilters ?? model.filters
+        let title = filters.isEmpty ? "Filter Photos" : "Filter Photos — " + filters.summary
+        guard item.toolTip != title else { return }
+        let symbol = "line.3.horizontal.decrease.circle" + (filters.isEmpty ? "" : ".fill")
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        item.toolTip = title
+    }
+
+    func filterMenu() -> NSMenu {
+        let menu = NSMenu(title: "Filter Photos")
+        menu.delegate = self
+        func add(_ title: String, _ option: FilterAction) {
+            let item = menu.addItem(withTitle: title, action: #selector(changeFilter(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option
+        }
+        menu.addItem(.sectionHeader(title: "Status"))
+        add("Favorites", .favorites)
+        for status in LibraryFilters.Edits.allCases { add(status.rawValue, .edits(status)) }
+        menu.addItem(.sectionHeader(title: "File Format"))
+        for format in LibraryFilters.Format.allCases { add(format.rawValue, .format(format)) }
+        menu.addItem(.sectionHeader(title: "Orientation"))
+        for orientation in LibraryFilters.Orientation.allCases { add(orientation.rawValue, .orientation(orientation)) }
+        menu.addItem(.separator())
+        add("Clear Filters", .clear)
+        return menu
+    }
+
+    @objc private func changeFilter(_ sender: NSMenuItem) {
+        guard available, let action = sender.representedObject as? FilterAction else { return }
+        // Checkmarks follow rapid choices immediately. The grid keeps its
+        // current query until a background reader has prepared the new IDs.
+        var filters = pendingFilters ?? model.filters
+        switch action {
+        case .favorites: filters.favoritesOnly.toggle()
+        case .edits(let value): filters.edits = filters.edits == value ? nil : value
+        case .format(let value): filters.format = filters.format == value ? nil : value
+        case .orientation(let value): filters.orientation = filters.orientation == value ? nil : value
+        case .clear: filters = LibraryFilters()
+        }
+        guard filters != model.filters else { cancelFilterPreparation(); return }
+        filterTask?.cancel()
+        pendingFilters = filters
+        var request = model.query
+        request.filters = filters
+        filterTask = Task { [weak self, library = model.library] in
+            guard !Task.isCancelled else { return }
+            await library.prepare(request)
+            guard !Task.isCancelled, let self else { return }
+            filterTask = nil
+            if available { model.setFilters(request.filters) }
+            pendingFilters = nil
+        }
+    }
+
+    private func cancelFilterPreparation() {
+        guard let filterTask else { return }
+        filterTask.cancel()
+        self.filterTask = nil
+        pendingFilters = nil
+    }
 
     func sortItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem {
         let item = NSMenuToolbarItem(itemIdentifier: id)
@@ -46,6 +154,11 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         for item in menu.items where !item.isSeparatorItem {
+            if item.isSectionHeader { continue }
+            if let filter = item.representedObject as? FilterAction {
+                if case .favorites = filter { item.isHidden = model.favoritesOnly }
+                continue
+            }
             if let raw = item.representedObject as? String {
                 item.state = raw == model.sort.rawValue ? .on : .off
             } else {
@@ -61,7 +174,17 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        available && model.libraryView == .allPhotos && !(NSApp.keyWindow?.windowController is SettingsWindow)
+        guard available, !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
+        guard let action = menuItem.representedObject as? FilterAction else { return model.libraryView == .allPhotos }
+        let filters = pendingFilters ?? model.filters
+        switch action {
+        case .favorites: menuItem.state = filters.favoritesOnly ? .on : .off
+        case .edits(let value): menuItem.state = filters.edits == value ? .on : .off
+        case .format(let value): menuItem.state = filters.format == value ? .on : .off
+        case .orientation(let value): menuItem.state = filters.orientation == value ? .on : .off
+        case .clear: return !filters.isEmpty
+        }
+        return true
     }
 
     @objc private func changeSort(_ sender: NSMenuItem) {
@@ -102,6 +225,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     }
 
     func refresh() {
+        refreshFilterButton()
         guard let field = searchItem?.searchField, field.stringValue != model.searchInput else { return }
         field.stringValue = model.searchInput
     }

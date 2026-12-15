@@ -295,7 +295,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             switch current {
             case "library":
                 // Keep the toggle against the sidebar divider as it moves.
-                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize", "gap", "sort", "search"]
+                ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize", "gap", "sort", "filter", "search"]
             case "viewer":
                 ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "favorite", "edit", "share", "info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
@@ -363,7 +363,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","sort","search","editMode","back","zoom","photoTitle","previous","next","favorite","edit","share","info","cancel","done","undo","redo"]
+        ["sidebar","libraryView","thumbnailSize","sort","filter","search","editMode","back","zoom","photoTitle","previous","next","favorite","edit","share","info","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .space, .sidebarTrackingSeparator]
     }
 
@@ -373,6 +373,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             return ViewerToolbar.shareItem(actions: model.photoActions)
         }
         if id.rawValue == "sort" { return libraryControls.sortItem(id) }
+        if id.rawValue == "filter" { return libraryControls.filterItem(id) }
         if id.rawValue == "search" { return libraryControls.searchItem(id) }
         if id.rawValue == "thumbnailSize" {
             return ThumbnailSizeItem(model: model, window: window)

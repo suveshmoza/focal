@@ -38,6 +38,7 @@ struct CatalogMetadata {
     let filename: String
     let order: String
     let taken: CatalogValue
+    let uprightSize: CGSize
 }
 
 // This object belongs to one scanner. All filesystem and Image I/O work
@@ -58,15 +59,17 @@ final class CatalogIndexer {
     private let recover: CatalogStatement
     private let forget: CatalogStatement
     private let parser = DateFormatter()
-    private var dates: [String: (Double, Int, CatalogValue)] = [:]
+    private var properties: [String: (modified: Double, bytes: Int, taken: CatalogValue, size: CGSize)] = [:]
     private var volumes: [dev_t: String] = [:]
 
     init(_ db: LibraryDatabase) throws {
-        known = try db.query("SELECT modified,bytes,identity,filename IS NOT NULL FROM photos WHERE path=?")
+        known = try db.query("SELECT modified,bytes,identity,filename IS NOT NULL AND pixelWidth IS NOT NULL FROM photos WHERE path=?")
         update = try db.query("""
-            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken) VALUES(?,?,?,?,?,?,?)
+            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(path) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,identity=excluded.identity,
-                filename=excluded.filename,nameOrder=excluded.nameOrder,taken=excluded.taken
+                filename=excluded.filename,nameOrder=excluded.nameOrder,taken=excluded.taken,
+                pixelWidth=excluded.pixelWidth,pixelHeight=excluded.pixelHeight,orientation=excluded.orientation
             """)
         editsExist = try db.query("SELECT EXISTS(SELECT 1 FROM edits) OR EXISTS(SELECT 1 FROM displaced_edits)")
         favoritesExist = try db.query("SELECT EXISTS(SELECT 1 FROM favorites)")
@@ -76,7 +79,7 @@ final class CatalogIndexer {
             """)
         pinFavorite = try db.query("UPDATE favorites SET movable=0 WHERE identity=? AND movable=1")
         attach = try db.query("UPDATE edits SET identity=?,movable=? WHERE path=? AND identity IS NULL")
-        occupant = try db.query("SELECT identity FROM edits WHERE path=?")
+        occupant = try db.query("SELECT identity,recipe FROM edits WHERE path=?")
         displace = try db.query("""
             INSERT OR REPLACE INTO displaced_edits(identity,recipe)
             SELECT identity,recipe FROM edits WHERE path=? AND movable=1 AND identity IS NOT NULL
@@ -127,31 +130,36 @@ final class CatalogIndexer {
             try known.step() // Release the read snapshot before BEGIN IMMEDIATE.
             if current { return nil }
         }
+        return readMetadata(for: file)
+    }
+
+    func readMetadata(for file: CatalogFile) -> CatalogMetadata {
         let start = file.path.lastIndex(of: "/").map { file.path.index(after: $0) } ?? file.path.startIndex
         let name = LibraryQuery.normalized(String(file.path[start...]))
         let date: CatalogValue
-        if let key = file.identity, let cached = dates[key], cached.0 == file.modified, cached.1 == file.bytes {
-            date = cached.2
+        let size: CGSize
+        if let key = file.identity, let cached = properties[key], cached.modified == file.modified, cached.bytes == file.bytes {
+            date = cached.taken
+            size = cached.size
         } else {
-            date = autoreleasepool { captureDate(file) }
+            (date, size) = autoreleasepool { readProperties(file) }
             if let key = file.identity {
-                if dates.count >= 1024 { dates.removeAll(keepingCapacity: true) }
-                dates[key] = (file.modified, file.bytes, date)
+                if properties.count >= 1024 { properties.removeAll(keepingCapacity: true) }
+                properties[key] = (file.modified, file.bytes, date, size)
             }
         }
-        return CatalogMetadata(filename: name, order: LibraryQuery.nameOrder(name), taken: date)
+        return CatalogMetadata(filename: name, order: LibraryQuery.nameOrder(name), taken: date, uprightSize: size)
     }
 
-    private func captureDate(_ file: CatalogFile) -> CatalogValue {
+    private func readProperties(_ file: CatalogFile) -> (CatalogValue, CGSize) {
         let url = URL(fileURLWithPath: file.path, isDirectory: false)
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
-              CGImageSourceGetCount(source) > 0,
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
-              let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
+        // ImageFile reads primary-image metadata only. Zero distinguishes an
+        // unreadable source from an older row still awaiting its first scan.
+        guard let image = try? ImageFile(url) else { return (.null, .zero) }
+        guard let exif = image.properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
               let raw = exif[kCGImagePropertyExifDateTimeOriginal] as? String,
-              let date = parser.date(from: raw) else { return .null }
-        return .number(date.timeIntervalSince1970)
+              let date = parser.date(from: raw) else { return (.null, image.uprightSize) }
+        return (.number(date.timeIntervalSince1970), image.uprightSize)
     }
 
     // Trash and Finder can reuse a path while the previous photo's recipe
@@ -171,13 +179,35 @@ final class CatalogIndexer {
     func write(_ metadata: CatalogMetadata, for file: CatalogFile, reconcileEdits: Bool = true,
                reconcileFavorites: Bool = true) throws {
         let path = CatalogValue.text(file.path)
+        if let identity = file.identity {
+            try reconcile(path, identity: identity, movable: file.movable, reconcileEdits: reconcileEdits,
+                          reconcileFavorites: reconcileFavorites)
+        }
+        // A rename or volume reconnect may just have recovered an existing
+        // recipe. Classify the rendered photo, keeping the original size too.
+        var size = metadata.uprightSize
+        if reconcileEdits && size != .zero {
+            try occupant.bind([path])
+            if try occupant.step() {
+                if occupant.isNull(0) || file.identity == occupant.string(0),
+                   let edit = try? JSONDecoder().decode(PhotoEdit.self, from: occupant.data(1)) {
+                    size = edit.outputSize(for: size)
+                }
+                try occupant.step()
+            }
+        }
         try update.bind([path, .number(file.modified), .integer(file.bytes), file.identity.map(CatalogValue.text) ?? .null,
-                         .text(metadata.filename), .text(metadata.order), metadata.taken])
+                         .text(metadata.filename), .text(metadata.order), metadata.taken,
+                         .integer(Int(metadata.uprightSize.width)), .integer(Int(metadata.uprightSize.height)),
+                         LibraryFilters.Orientation.value(for: size)])
         try update.step()
-        guard let identity = file.identity else { return }
+    }
+
+    private func reconcile(_ path: CatalogValue, identity: String, movable: Bool,
+                           reconcileEdits: Bool, reconcileFavorites: Bool) throws {
         let key = CatalogValue.text(identity)
         if reconcileFavorites {
-            if file.movable {
+            if movable {
                 try moveFavorite.bind([path, key, path, key])
                 try moveFavorite.step()
             } else {
@@ -187,9 +217,9 @@ final class CatalogIndexer {
         }
         guard reconcileEdits else { return }
         try vacate(path, keeping: identity, allowLegacy: true)
-        try attach.bind([key, .integer(file.movable ? 1 : 0), path])
+        try attach.bind([key, .integer(movable ? 1 : 0), path])
         try attach.step()
-        if file.movable {
+        if movable {
             try move.bind([path, key, path, key])
             try move.step()
             try recover.bind([path, key, key])
@@ -230,14 +260,16 @@ extension LibraryDatabase {
     // is required to retain the recipe for a later restoration.
     func recordMoves(_ changes: [URL: URL], roots: [LibraryFolder], trashing: Bool) throws {
         let indexer = try CatalogIndexer(self)
-        var restored: [(CatalogFile, CatalogMetadata?)] = []
+        var restored: [(CatalogFile, CatalogMetadata)] = []
         var identities = [URL: String]()
         if !trashing {
             for destination in changes.values {
                 guard let file = indexer.file(at: destination) else { continue }
                 identities[destination] = file.identity
                 if roots.contains(where: { pathIsWithin(destination.path, directory: $0.url.path) }) {
-                    restored.append((file, try indexer.metadata(for: file)))
+                    // A filesystem event can index this path before the move
+                    // transaction transfers its saved crop or rotation.
+                    restored.append((file, indexer.readMetadata(for: file)))
                 }
             }
         }
@@ -272,7 +304,7 @@ extension LibraryDatabase {
                     try add.bind([.text(folder.id.uuidString), .text(file.path), .number(file.modified)])
                     try add.step()
                 }
-                if let metadata { try indexer.write(metadata, for: file) }
+                try indexer.write(metadata, for: file)
             }
         }
     }

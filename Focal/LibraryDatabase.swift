@@ -22,7 +22,7 @@ struct LibraryFolder: Identifiable, Equatable {
 }
 
 struct SupportedPhotoFiles {
-    static let extensions: Set<String> = ["jpg", "jpeg", "jpe", "png", "heic", "heif", "tif", "tiff", "webp"]
+    static let extensions = Set(LibraryFilters.Format.allCases.flatMap(\.extensions))
 
     static func contains(_ url: URL) -> Bool {
         extensions.contains(url.pathExtension.lowercased())
@@ -159,7 +159,7 @@ final class LibraryDatabase {
         let version = try query("PRAGMA user_version")
         guard try version.step() else { return }
         let source = version.integer(0)
-        guard source < 2 else { return }
+        guard source < 3 else { return }
         try transaction {
             if source < 1 {
                 try exec("""
@@ -183,7 +183,14 @@ final class LibraryDatabase {
                     CREATE INDEX name_order ON photos(nameOrder,path);
                     """)
             }
-            try exec("PRAGMA user_version=2")
+            // Leave existing rows visible. The next background scan fills in
+            // dimensions as each source becomes available, including offline drives.
+            try exec("""
+                ALTER TABLE photos ADD COLUMN pixelWidth INTEGER;
+                ALTER TABLE photos ADD COLUMN pixelHeight INTEGER;
+                ALTER TABLE photos ADD COLUMN orientation TEXT;
+                PRAGMA user_version=3;
+                """)
         }
     }
 
@@ -310,7 +317,8 @@ final class LibraryDatabase {
     // Cache only row IDs for one filtered result. This avoids repeatedly
     // scanning filenames and memberships as a user scrolls or presses arrows.
     private func matches(_ selection: LibraryQuery) throws -> [Int]? {
-        guard selection.favoritesOnly || selection.folder != nil || !selection.search.isEmpty else { return nil }
+        guard selection.favoritesOnly || selection.folder != nil || !selection.search.isEmpty ||
+              !selection.filters.isEmpty else { return nil }
         let stamp = try revision()
         if let cache = matchCache, cache.query == selection, cache.revision == stamp { return cache.ids }
         let ids = try matchIDs(in: selection)
@@ -333,7 +341,7 @@ final class LibraryDatabase {
     func page(in selection: LibraryQuery, offset: Int, limit: Int) throws -> [PhotoItem] {
         guard offset >= 0, limit > 0 else { return [] }
         let q: CatalogStatement
-        let fields = "path,modified," + (selection.favoritesOnly ? "1" : LibraryQuery.isFavorite)
+        let fields = "path,modified," + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
         if limit <= 512, let ids = try matches(selection) {
             let page = ids.dropFirst(offset).prefix(limit)
             guard !page.isEmpty else { return [] }
@@ -389,10 +397,10 @@ final class LibraryDatabase {
     }
 
     func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar,
-                 favoritesOnly: Bool = false) throws -> [PhotoPeriod] {
+                 favoritesOnly: Bool = false, filters: LibraryFilters = LibraryFilters()) throws -> [PhotoPeriod] {
         // Stream the grid's covering index in one snapshot. Only the first row
         // in a period needs a URL or a calendar calculation.
-        let rows = try orderedPhotos(LibraryQuery(folder: folder, favoritesOnly: favoritesOnly),
+        let rows = try orderedPhotos(LibraryQuery(folder: folder, favoritesOnly: favoritesOnly, filters: filters),
                                      fields: "path,modified,coalesce(taken,modified)")
         let favorite = try query("SELECT \(LibraryQuery.isFavorite) FROM photos WHERE path=?")
         var result: [PhotoPeriod] = []

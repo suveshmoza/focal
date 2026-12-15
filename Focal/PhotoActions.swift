@@ -92,7 +92,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         if let group = favoriteGroup, group.revision == library.revision, group.urls == urls { return }
         favoriteLookup?.cancel()
         favoriteGroup = nil
-        guard urls.count > 8, !model.favoritesOnly else { return }
+        guard urls.count > 8, !model.showingFavorites else { return }
         let revision = library.revision
         favoriteLookup = Task { [weak self] in
             guard let all = try? await library.allFavorites(urls), !Task.isCancelled else { return }
@@ -103,7 +103,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     private func allMarked(_ urls: [URL]) -> Bool? {
         guard !urls.isEmpty else { return nil }
         if urls.count == 1 { return favoriteStatus(for: urls[0]) }
-        if model.favoritesOnly { return true }
+        if model.showingFavorites { return true }
         if urls.count <= 8 { return urls.allSatisfy(model.library.isFavorite) }
         guard let group = favoriteGroup, group.revision == model.library.revision, group.urls == urls else { return nil }
         return group.all
@@ -120,7 +120,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 let remove: Bool
                 if let status { remove = status }
                 else { remove = try await model.library.allFavorites(urls) }
-                let removed = remove && model.favoritesOnly ? await Task.detached { Set(urls) }.value : []
+                let removed = remove && model.showingFavorites ? await Task.detached { Set(urls) }.value : []
                 try await model.library.setFavorite(!remove, for: urls)
                 if !removed.isEmpty { model.didRemoveFavorites(removed) }
                 prepareFavoriteSelection()

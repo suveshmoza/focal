@@ -24,6 +24,9 @@ final class Workspace: ObservableObject {
     private var didRecordVisit = false
     @Published private(set) var folder: UUID?
     @Published private(set) var favoritesOnly = false
+    @Published private(set) var filters = LibraryFilters()
+    var isPreparingFilters = false
+    var showingFavorites: Bool { favoritesOnly || filters.favoritesOnly }
     @Published var selectedPhotos = PhotoSelection() {
         didSet {
             if oldValue.urls != selectedPhotos.urls { photoActions.prepareFavoriteSelection() }
@@ -41,7 +44,8 @@ final class Workspace: ObservableObject {
     private var pendingSearch: Task<Void, Never>?
     let preferences: UserDefaults
     var query: LibraryQuery {
-        LibraryQuery(folder: folder, search: searchText, sort: sort, ascending: ascending, favoritesOnly: favoritesOnly)
+        LibraryQuery(folder: folder, search: searchText, sort: sort, ascending: ascending,
+                     favoritesOnly: favoritesOnly, filters: filters)
     }
     @Published private(set) var libraryView: LibraryView = .allPhotos
     private(set) var yearToReveal: Date?
@@ -150,11 +154,13 @@ final class Workspace: ObservableObject {
 
     var librarySubtitle: String {
         let count = libraryCount
-        let text = count == 1 ? "1 photo" : "\(count.formatted()) photos"
+        var text = count == 1 ? "1 photo" : "\(count.formatted()) photos"
         if libraryView == .allPhotos, selectedPhotos.count > 0 {
-            return "\(text) · \(selectedPhotos.count.formatted()) selected"
+            text += " · \(selectedPhotos.count.formatted()) selected"
+        } else if library.isIndexing {
+            text += " · Indexing…"
         }
-        return library.isIndexing ? "\(text) · Indexing…" : text
+        return filters.isEmpty ? text : "\(text) · \(filters.summary)"
     }
 
     var browsingGrid: Bool {
@@ -253,10 +259,21 @@ final class Workspace: ObservableObject {
         searchText = text
     }
 
+    func setFilters(_ value: LibraryFilters) {
+        guard photo == nil else { return }
+        var next = value
+        if favoritesOnly { next.favoritesOnly = false }
+        guard filters != next else { return }
+        selection = nil
+        yearToReveal = nil
+        filters = next
+    }
+
     func chooseLibraryFolder(_ id: UUID?, favorites: Bool = false) {
         yearToReveal = nil
         selection = nil
         favoritesOnly = favorites
+        if favorites && filters.favoritesOnly { filters.favoritesOnly = false }
         folder = favorites ? nil : id
         preferences.set(favorites ? "favorites" : id?.uuidString, forKey: "libraryFolder")
     }
@@ -312,6 +329,7 @@ final class Workspace: ObservableObject {
         guard !library.folders.contains(where: { $0.id == id }) else { return }
         if folder == id || library.folders.isEmpty {
             chooseLibraryFolder(nil)
+            if library.folders.isEmpty { setFilters(LibraryFilters()) }
             search("")
             changeLibraryView(.allPhotos)
         }
@@ -633,7 +651,7 @@ final class Workspace: ObservableObject {
     }
 
     func didRemoveFavorites(_ urls: Set<URL>) {
-        guard favoritesOnly else { return }
+        guard showingFavorites else { return }
         // A Finder session opened above the collection has its own ordering.
         guard photo == nil || browsingGrid else { return }
         removeFromBrowsingSet(urls, rememberForUndo: false)
@@ -685,8 +703,15 @@ final class Workspace: ObservableObject {
         prefetchNeighbors()
     }
 
+    private func reconcileEditedPhoto(_ url: URL) {
+        guard filters.edits != nil || filters.orientation != nil,
+              photo == nil || browsingGrid, library.index(of: url, in: query) == nil else { return }
+        removeFromBrowsingSet([url], rememberForUndo: false)
+    }
+
     func saveRotation(_ next: PhotoEdit, for url: URL) throws {
         try library.saveEdit(next, for: url)
+        reconcileEditedPhoto(url)
         guard photo == url else { return }
         edit = next
         initialEdit = next
@@ -796,6 +821,7 @@ final class Workspace: ObservableObject {
             initialEdit = edit
             isEditing = false
             resetHistory()
+            reconcileEditedPhoto(photo)
             return true
         } catch {
             message("Couldn’t Save Adjustments", error.localizedDescription)
@@ -820,6 +846,7 @@ final class Workspace: ObservableObject {
                 fileOperations.discardRotations(for: photo)
                 edit = PhotoEdit()
                 initialEdit = edit
+                reconcileEditedPhoto(photo)
             } catch { message("Couldn’t Revert Photo", error.localizedDescription) }
         }
     }

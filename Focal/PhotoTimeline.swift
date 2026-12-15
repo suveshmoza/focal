@@ -11,6 +11,7 @@ struct PhotoTimeline: View {
     @ObservedObject var library: PhotoLibrary
     let folder: UUID?
     let favoritesOnly: Bool
+    let filters: LibraryFilters
     let view: LibraryView
     let yearToReveal: Date?
     let cellSize: CGFloat
@@ -69,7 +70,7 @@ struct PhotoTimeline: View {
         .task(id: library.revision) {
             do {
                 let result = try await library.periods(in: folder, by: view == .years ? .year : .month,
-                                                       calendar: calendar, favoritesOnly: favoritesOnly)
+                                                       calendar: calendar, favoritesOnly: favoritesOnly, filters: filters)
                 try Task.checkCancellation()
                 periods = result
                 errorMessage = nil
