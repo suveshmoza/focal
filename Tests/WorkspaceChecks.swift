@@ -142,6 +142,7 @@ struct WorkspaceChecks {
             try require(copy.target === item && item.responds(to: action), "Overflow lost its slider action")
         }
         let title = PhotoTitleItem(itemIdentifier: .init("photoTitle"))
+        try require(!title.isBordered, "The viewer should display a plain photo title")
         let longName = String(repeating: "Long filename ", count: 10) + ".jpg"
         title.update(filename: longName, count: "50,001 of 100,000")
         guard let stack = title.view as? NSStackView, let count = stack.arrangedSubviews.last as? NSTextField else {
