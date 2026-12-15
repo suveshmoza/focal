@@ -76,6 +76,8 @@ final class Slideshow: NSObject, ObservableObject, NSWindowDelegate {
         self.window = window
         pixels = ImagePipeline.fitPixelBudget(max(screen.frame.width, screen.frame.height) * screen.backingScaleFactor)
         window.makeKeyAndOrderFront(nil)
+        // Space controls playback until the user explicitly focuses a button.
+        window.makeFirstResponder(nil)
         showControls()
         loading = Task { [weak self, library = model.library] in
             do {
@@ -317,6 +319,7 @@ private struct SlideshowScreen: View {
 
 struct SlideshowControls: View {
     @ObservedObject var player: Slideshow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         panel
@@ -365,7 +368,7 @@ struct SlideshowControls: View {
             Divider().frame(height: 20)
             side { interval }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(SlideshowButtonStyle())
         .font(.title3)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -393,10 +396,17 @@ struct SlideshowControls: View {
                 }
             }.pickerStyle(.inline)
         } label: {
-            Label("\(player.seconds)s", systemImage: "timer")
+            HStack(spacing: 4) {
+                Image(systemName: "timer")
+                Text("\(player.seconds)s").monospacedDigit()
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }
+            .accessibilityElement(children: .combine)
         }
         .font(.body)
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(SlideshowButtonStyle(isMenu: true))
         .fixedSize()
         .help("Time per photo")
         .accessibilityLabel("Time per photo")
@@ -405,7 +415,7 @@ struct SlideshowControls: View {
 
     private func button(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(width: 32, height: 32).contentShape(Circle())
+            Image(systemName: symbol)
         }
         .accessibilityLabel(title)
         .help(title)
@@ -413,10 +423,38 @@ struct SlideshowControls: View {
 
     private func mode(_ title: String, _ symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
         Toggle(isOn: Binding(get: { active }, set: { if $0 != active { action() } })) {
-            Image(systemName: symbol).frame(width: 32, height: 32).contentShape(Circle())
+            Image(systemName: symbol)
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                .symbolEffect(.bounce, options: .speed(1.5), value: !reduceMotion && active)
         }
         .toggleStyle(.button)
         .accessibilityLabel(title)
         .help(title)
+    }
+}
+
+private struct SlideshowButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var isMenu = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .symbolEffect(.scale.down, isActive: !isMenu && configuration.isPressed && !reduceMotion)
+            .frame(width: isMenu ? 76 : 32, height: 32)
+            .contentShape(Capsule())
+            .contentShape(.focusEffect, Capsule())
+            .background {
+                if configuration.isPressed {
+                    if #available(macOS 26, *) {
+                        Color.clear.glassEffect(.regular.tint(.white.opacity(0.15)).interactive(), in: .capsule)
+                    } else {
+                        Capsule().fill(.primary.opacity(0.18))
+                    }
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.4)
+            .animation(reduceMotion || configuration.isPressed ? nil : .easeOut(duration: 0.18),
+                       value: configuration.isPressed)
     }
 }
