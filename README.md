@@ -30,6 +30,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Select photos | Command-click individual photos or Shift-click a range. Open, share, reveal, or move the selection to Trash. | <kbd>⌘A</kbd> selects all results |
 | Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
 | Filmstrip | Choose **View → Show Filmstrip**. Scroll over the strip or click a thumbnail to bring that photo to the center. | <kbd>⌥⌘S</kbd> |
+| Immersive mode | Press Tab in the viewer to hide the controls. Browse with the arrow keys and zoom as usual. Press Tab or Escape to restore the previous layout. | <kbd>Tab</kbd> |
 | Viewer background | Choose **View → Viewer Background** to use the system color, black, gray, or white behind a photo. | — |
 | Open photos | Open several files to browse just those photos in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |
 | Open Recent | Choose **File → Open Recent** to revisit a photo, including one you reached with the arrow keys. | — |

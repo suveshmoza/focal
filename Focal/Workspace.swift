@@ -60,7 +60,11 @@ final class Workspace: ObservableObject {
     @Published var viewerBackground: ViewerBackground {
         didSet { preferences.set(viewerBackground.rawValue, forKey: "viewerBackground") }
     }
-    var filmstripVisible: Bool { showsFilmstrip && total > 1 && !isEditing }
+    // Immersive mode hides the controls for this session without changing their preferences.
+    @Published private(set) var isImmersive = false
+    var filmstripVisible: Bool { showsFilmstrip && total > 1 && !isEditing && !isImmersive }
+    var infoVisible: Bool { isShowingInfo && !isEditing && !isImmersive }
+    var folderPromptVisible: Bool { needsFolderAccess && !isEditing && !isImmersive }
     @Published private(set) var photo: URL?
     @Published private(set) var position = 0
     @Published private(set) var total = 0
@@ -177,7 +181,24 @@ final class Workspace: ObservableObject {
 
     func toggleInfo() {
         guard photo != nil, !isEditing else { return }
-        isShowingInfo.toggle()
+        let show = !infoVisible
+        if isImmersive { isImmersive = false }
+        isShowingInfo = show
+    }
+
+    func toggleFilmstrip() {
+        guard photo != nil, !isEditing else { return }
+        if isImmersive {
+            isImmersive = false
+            showsFilmstrip = true
+        } else {
+            showsFilmstrip.toggle()
+        }
+    }
+
+    func toggleImmersive() {
+        guard photo != nil, !isEditing else { return }
+        isImmersive.toggle()
     }
 
     func updateFitScale(for url: URL, scale: CGFloat?) {
@@ -457,6 +478,7 @@ final class Workspace: ObservableObject {
     }
 
     private func clearNavigation() {
+        if isImmersive { isImmersive = false }
         pendingSearch?.cancel()
         if searchInput != searchText { searchInput = searchText }
         listing?.cancel()
@@ -673,6 +695,7 @@ final class Workspace: ObservableObject {
 
     func beginEditing() {
         guard let photo, photoActions.canModifyFiles else { return }
+        if isImmersive { isImmersive = false }
         initialEdit = edit
         resetHistory()
         isEditing = true

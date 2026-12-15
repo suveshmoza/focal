@@ -9,7 +9,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private enum Action: Int {
         case open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
         case zoomIn, zoomOut, info, reveal, find
-        case filenames, filmstrip, background, settings
+        case filenames, filmstrip, background, immersive, settings
     }
 
     init(model: Workspace, window: FocalWindow) {
@@ -93,6 +93,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.fit, "Zoom to Fit", to: view, key: "0")
         add(.actual, "Actual Size", to: view, key: "1")
         view.addItem(.separator())
+        add(.immersive, "Enter Immersive Mode", to: view, key: "\t", modifiers: [])
         view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.control,.command]
 
         let windows = menu("Window")
@@ -134,8 +135,13 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
             item.state = model.showsFilenames ? .on : .off
             return window.libraryControls.available && model.libraryView == .allPhotos
         case .filmstrip:
-            item.title = model.showsFilmstrip ? "Hide Filmstrip" : "Show Filmstrip"
-            return model.photo != nil && !model.isEditing && (model.total > 1 || model.showsFilmstrip)
+            item.title = model.showsFilmstrip && !model.isImmersive ? "Hide Filmstrip" : "Show Filmstrip"
+            return model.photo != nil && !model.isEditing && (model.total > 1 || (model.showsFilmstrip && !model.isImmersive))
+        case .immersive:
+            item.title = model.isImmersive ? "Exit Immersive Mode" : "Enter Immersive Mode"
+            return model.photo != nil && !model.isEditing && window.window?.isKeyWindow == true
+                && window.window?.attachedSheet == nil && !(window.window?.firstResponder is NSTextView)
+                && !model.photoActions.isSharing && NSApp.modalWindow == nil
         case .background:
             item.state = item.title == model.viewerBackground.rawValue ? .on : .off
             return model.photo != nil && !model.isEditing
@@ -158,7 +164,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .previous: return model.canPrevious
         case .next: return model.canNext
         case .info:
-            item.title = model.isShowingInfo && !model.isEditing ? "Hide Info" : "Show Info"
+            item.title = model.infoVisible ? "Hide Info" : "Show Info"
             return model.photoActions.activeURL != nil
         case .zoomIn, .zoomOut:
             guard let fit = model.fitScale, !model.isCropping else { return false }
@@ -173,9 +179,10 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         guard let action = Action(rawValue: item.tag) else { return }
         switch action {
         case .settings: settings.present()
+        case .immersive: model.toggleImmersive()
         case .find: window.libraryControls.beginSearch()
         case .filenames: model.showsFilenames.toggle()
-        case .filmstrip: model.showsFilmstrip.toggle()
+        case .filmstrip: model.toggleFilmstrip()
         case .background:
             if let choice = ViewerBackground(rawValue: item.title) { model.viewerBackground = choice }
         case .open: window.present(); model.choosePhoto()

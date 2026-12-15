@@ -64,6 +64,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     private var menuTrackingDepth = 0
     private var comparingByKey = false
     private var mode = ""
+    private var immersive = false
     private var pendingRefresh = false
 
     init(model: Workspace) {
@@ -130,6 +131,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         model.$isEditing.filter { $0 }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$isShowingInfo.filter { $0 }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$showsFilmstrip.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
+        model.$isImmersive.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$viewerBackground.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$zoom.filter { $0 != .fit }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
@@ -169,11 +171,14 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 return nil
             }
             switch event.keyCode {
+            case 48 where !self.model.isEditing:
+                if !event.isARepeat { self.model.toggleImmersive() }
             case 53:
                 if event.isARepeat { return nil }
                 if self.model.showingOriginal { self.model.compare(false) }
                 else if self.model.isCropping { self.model.finishCrop(apply: false) }
                 else if self.model.isEditing { self.model.cancelEditing() }
+                else if self.model.isImmersive { self.model.toggleImmersive() }
                 else if self.model.isShowingInfo { self.model.toggleInfo() }
                 else { self.model.backToLibrary() }
             case 36, 76:
@@ -271,6 +276,16 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             window.title = current == "welcome" ? "Focal" : model.libraryTitle
             window.subtitle = current == "library" ? model.librarySubtitle : ""
             window.representedURL = nil
+        }
+        if immersive != model.isImmersive {
+            immersive = model.isImmersive
+            window.makeFirstResponder(nil)
+            toolbar.isVisible = !immersive
+            window.titlebarAppearsTransparent = immersive
+            window.titlebarSeparatorStyle = immersive ? .none : .automatic
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(button)?.isHidden = immersive
+            }
         }
         if mode != current {
             mode = current

@@ -144,7 +144,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             pinned = target
             if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
             add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
-            add(.info, model.isShowingInfo ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
+            add(.info, model.infoVisible ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
             addFavorite(to: menu, target: target)
             menu.addItem(.separator())
             addRotation(to: menu, target: target)

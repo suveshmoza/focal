@@ -93,6 +93,46 @@ struct WorkspaceChecks {
                     "PNG should remember metadata choices without replacing JPEG quality")
     }
 
+    private static func checkImmersive(_ library: PhotoLibrary, photos: [URL]) throws {
+        let name = "Focal-Immersive-" + UUID().uuidString
+        let preferences = UserDefaults(suiteName: name)!
+        defer { preferences.removePersistentDomain(forName: name) }
+        let model = Workspace(library: library, preferences: preferences)
+        model.toggleImmersive()
+        try require(!model.isImmersive, "Tab must stay available for library keyboard focus")
+        model.openExternal(photos)
+        model.showsFilmstrip = true
+        model.toggleInfo()
+        model.zoom = .actual
+        model.toggleImmersive()
+        try require(!model.infoVisible && !model.filmstripVisible && model.zoom == .actual,
+                    "Immersive viewing should hide controls without changing zoom")
+        try require(preferences.bool(forKey: "showsFilmstrip"), "Hiding the filmstrip must preserve its preference")
+        model.step(1)
+        try require(model.isImmersive && model.photo == photos[1], "Navigation must stay immersive")
+        model.toggleImmersive()
+        try require(model.infoVisible && model.filmstripVisible, "Tab should restore both panels")
+        model.toggleImmersive()
+        model.toggleInfo()
+        try require(!model.isImmersive && model.infoVisible, "Show Info should reveal a hidden inspector")
+        model.toggleImmersive()
+        model.toggleFilmstrip()
+        try require(!model.isImmersive && model.filmstripVisible, "Show Filmstrip should reveal a hidden strip")
+        model.toggleImmersive()
+        model.beginEditing()
+        model.toggleImmersive()
+        try require(!model.isImmersive && model.isEditing, "The editor must keep its controls and Tab focus")
+        model.cancelEditing()
+        model.toggleImmersive()
+        model.openExternal(photos[0])
+        try require(!model.isImmersive && model.folderPromptVisible, "New Finder sessions need the folder prompt")
+        model.toggleImmersive()
+        try require(!model.folderPromptVisible && model.needsFolderAccess, "Hide the prompt without granting access")
+        model.backToLibrary()
+        try require(!model.isImmersive && model.photo == nil, "Returning to the library should restore the toolbar")
+        print("Immersive viewing, navigation and layout restoration passed.")
+    }
+
     static func main() async throws {
         _ = NSApplication.shared
         let fm = FileManager.default
@@ -131,6 +171,7 @@ struct WorkspaceChecks {
         let history = TestHistory()
         work.recents = RecentPhotos(model: work, controller: history)
         try checkExportAccessory(prefs)
+        try checkImmersive(library, photos: [two, ten])
         try await checkSettings()
 
         // AppKit copies menu items when opening the toolbar overflow.

@@ -218,7 +218,7 @@ struct FocalContent: View {
 
     private func viewer(_ url: URL) -> some View {
         VStack(spacing: 0) {
-            if model.needsFolderAccess && !model.isEditing {
+            if model.folderPromptVisible {
                 HStack(spacing: 10) {
                     Image(systemName: "folder")
                     Text("Choose the containing folder to browse nearby photos.")
@@ -268,7 +268,7 @@ struct FocalContent: View {
                         .frame(width: 272)
                         .overlay(alignment: .leading) { Divider() }
                         .transition(.move(edge: .trailing))
-                } else if model.isShowingInfo {
+                } else if model.infoVisible {
                     PhotoInfo(url: url, onClose: model.toggleInfo)
                         .frame(width: 280)
                         .overlay(alignment: .leading) { Divider() }
@@ -279,5 +279,6 @@ struct FocalContent: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.isShowingInfo)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .ignoresSafeArea(.container, edges: model.isImmersive ? .top : [])
     }
 }
