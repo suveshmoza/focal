@@ -159,13 +159,17 @@ private struct ViewerHarness: View {
                               styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.titlebarAppearsTransparent = true
+        window.toolbarStyle = .unified
         window.toolbar = NSToolbar(identifier: "BackdropTest")
         window.contentView = host
         window.orderBack(nil)
-        eventually("Missing canvas under a transparent toolbar") {
+        eventually("Missing canvas under the toolbar") {
             host.safeAreaInsets.top > 0 && surface(in: host)?.transitionPhoto?.url == url
         }
+        guard let view = surface(in: host), let fit = view.transitionPhoto else { fatalError("Missing portrait") }
+        let frame = view.convert(fit.rect, to: nil)
+        precondition(abs(frame.maxY - window.contentLayoutRect.maxY) < 1 && abs(frame.minY) < 1,
+                     "Fit must show the entire portrait below the toolbar")
         // Sample the unobstructed margin beside a portrait and the toolbar
         // inset above it. Only the margin should change to the chosen color.
         for dark in [true, false] {

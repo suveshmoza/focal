@@ -5,19 +5,6 @@ extension View {
     func softScrollEdges() -> some View {
         if #available(macOS 26, *) {
             self.scrollEdgeEffectStyle(.soft, for: .vertical)
-                .overlay {
-                    if #available(macOS 27, *) {
-                        GeometryReader { proxy in
-                            let height = proxy.safeAreaInsets.top
-                            if height > 0 {
-                                SoftScrollEdge(edge: .top)
-                                    .frame(height: height + SoftScrollEdge.overhang)
-                                    .offset(y: -height)
-                            }
-                        }
-                        .allowsHitTesting(false)
-                    }
-                }
         } else {
             self
         }
