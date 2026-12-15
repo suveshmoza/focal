@@ -207,13 +207,19 @@ struct FocalContent: View {
             isBrowsingDates: model.libraryView != .allPhotos,
             showsFilenames: model.showsFilenames,
             onRestoredTile: photoTransition.restored,
-            onOpen: model.openFromGrid, photoMenu: model.photoActions.contextMenu(for:)
+            onOpen: model.openFromGrid, photoMenu: model.photoActions.contextMenu(for:),
+            photoDrag: model.dragPhoto
         )
     }
 
     private var viewerMenu: ((URL) -> NSMenu?)? {
         guard !model.isEditing else { return nil }
         return model.photoActions.contextMenu(for:)
+    }
+
+    private var viewerDrag: ((URL) -> NSPasteboardWriting?)? {
+        guard !model.isEditing else { return nil }
+        return model.dragPhoto
     }
 
     private func viewer(_ url: URL) -> some View {
@@ -246,7 +252,7 @@ struct FocalContent: View {
                                     previewImage = image
                                     photoTransition.previewReady(url, image: image)
                                 }, onCrop: model.moveCrop,
-                                photoMenu: viewerMenu)
+                                photoMenu: viewerMenu, photoDrag: viewerDrag)
                         .padding(model.isEditing ? 16 : 0)
                         .overlay(alignment: .top) {
                             if model.showingOriginal {

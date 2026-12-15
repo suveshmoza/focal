@@ -116,6 +116,24 @@ final class GridPhotoTile: NSCollectionViewItem {
     var url: URL? { request?.url }
     var thumbnail: CGImage? { tile.surface.photo }
 
+    // This tile uses a layer for its thumbnail, so AppKit's default imageView
+    // drag component would be empty.
+    override var draggingImageComponents: [NSDraggingImageComponent] {
+        let icon = NSDraggingImageComponent(key: .icon)
+        let area = tile.surface.frame
+        if let thumbnail {
+            let size = CGSize(width: thumbnail.width, height: thumbnail.height)
+            let scale = min(area.width / size.width, area.height / size.height)
+            icon.frame = area.insetBy(dx: (area.width - size.width * scale) / 2,
+                                      dy: (area.height - size.height * scale) / 2)
+            icon.contents = NSImage(cgImage: thumbnail, size: icon.frame.size)
+        } else {
+            icon.frame = area.insetBy(dx: area.width / 3, dy: area.height / 3)
+            icon.contents = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+        }
+        return [icon]
+    }
+
     func thumbnailFrame(in container: NSView) -> CGRect {
         tile.surface.convert(tile.surface.bounds, to: container)
     }

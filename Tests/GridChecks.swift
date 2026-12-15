@@ -34,7 +34,7 @@ private struct GridHarness: View {
         }, onOpen: { interaction.opened = $0 }, photoMenu: { url in
             precondition(interaction.selection == url, "The grid must select the photo before preparing its menu")
             return NSMenu(title: url.lastPathComponent)
-        })
+        }, photoDrag: { $0.lastPathComponent as NSString })
     }
 }
 
@@ -176,6 +176,7 @@ private struct GridHarness: View {
             guard let tile = collection.item(at: anchor) as? GridPhotoTile else { fatalError("Lost the selected tile") }
             let name = url(openedIndex, imageFolder).lastPathComponent
             precondition(tile.view.accessibilityLabel() == name && tile.view.toolTip == name)
+            precondition(tile.draggingImageComponents.first?.contents != nil)
             precondition(tile.view.subviews.compactMap { $0 as? NSTextField }.first?.isHidden == !show)
             precondition(collection.selectionIndexPaths == [anchor] && window.firstResponder === collection)
         }
@@ -215,6 +216,12 @@ private struct GridHarness: View {
         click(openedIndex + 2, modifiers: .shift)
         let range = (openedIndex...openedIndex + 2).map { url($0, imageFolder) }
         precondition(interaction.selectedPhotos.urls == range)
+        func draggedName(_ index: Int) -> String? {
+            let path = IndexPath(item: index, section: 0)
+            return collection.delegate?.collectionView?(collection, pasteboardWriterForItemAt: path) as? String
+        }
+        precondition((openedIndex...openedIndex + 2).compactMap(draggedName) == range.map(\.lastPathComponent))
+        precondition(interaction.selectedPhotos.urls == range, "Preparing promised files collapsed the selection")
         key(123, "\u{F702}", in: collection, window: window, modifiers: .shift)
         precondition(interaction.selectedPhotos.urls == Array(range.prefix(2)))
         key(124, "\u{F703}", in: collection, window: window, modifiers: .shift)
@@ -225,6 +232,7 @@ private struct GridHarness: View {
         precondition(interaction.opened == range.first && interaction.selectedPhotos.urls == range)
         interaction.gridVisible = false
         spin(for: 0.03)
+        precondition(draggedName(openedIndex) == nil, "A hidden grid must not supply drag items")
         interaction.gridVisible = true
         spin(for: 0.04)
         precondition(collection.selectionIndexPaths.count == 3 && interaction.selectedPhotos.urls == range)
@@ -279,6 +287,7 @@ private struct GridHarness: View {
         precondition(scroll.contentInsets.top == insets.top && scroll.contentInsets.bottom == insets.bottom)
         precondition(scroll.isHidden && scroll.isAccessibilityHidden(), "The hidden photo grid should be out of the accessibility tree")
         precondition(menu(at: point) == nil, "Date covers must not expose the underlying photo menu")
+        precondition(draggedName(openedIndex) == nil, "Date covers must not drag a hidden photo")
         let monthStart = 60_000
         interaction.selection = url(monthStart, imageFolder)
         interaction.browsingDates = false
@@ -332,6 +341,7 @@ private struct GridHarness: View {
             spin(for: 0.01)
         }
         precondition(interaction.selectedPhotos.urls == (0..<10).reversed().map { url($0, imageFolder) })
+        precondition(draggedName(0) == url(9, imageFolder).lastPathComponent)
         interaction.selection = nil
         interaction.search = ""
         interaction.ascending = false
@@ -347,6 +357,7 @@ private struct GridHarness: View {
         }
         precondition(interaction.selectedPhotos.urls.first == url(0, imageFolder))
         precondition(interaction.selectedPhotos.urls.last == lastURL)
+        precondition(draggedName(total - 1) == lastURL.lastPathComponent)
         precondition(interaction.opened == interaction.selection, "Return during Select All lost the open request")
         precondition(collection.visibleItems().count < 120, "Select All instantiated off-screen cells")
         print(String(format: "Select All across %d photos: %.2f ms on main, %.3f s to resolve URLs.",

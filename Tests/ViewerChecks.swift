@@ -25,7 +25,8 @@ private struct ViewerHarness: View {
                     isAdjusting: state.adjusting,
                     cropRect: state.cropRect, cropAspect: state.aspect,
                     onCropEnded: { state.cropGestures += 1 }, onCrop: { state.cropRect = $0 },
-                    photoMenu: { NSMenu(title: $0.lastPathComponent) })
+                    photoMenu: { NSMenu(title: $0.lastPathComponent) },
+                    photoDrag: { $0.lastPathComponent as NSString })
     }
 }
 
@@ -68,6 +69,13 @@ private struct ViewerHarness: View {
         let showMenu = #selector(NSView.accessibilityPerformShowMenu)
         precondition(view.isAccessibilitySelectorAllowed(showMenu))
         precondition(menu(240, 10) == nil, "Letterboxing is not part of the photo")
+        let center = CGPoint(x: 240, y: 180)
+        let pointer = CGPoint(x: 300, y: 220)
+        let item = view.dragItem(from: center, to: pointer)
+        precondition(item?.item as? String == wide.lastPathComponent)
+        precondition(item?.draggingFrame.midX == pointer.x && item?.draggingFrame.midY == pointer.y)
+        precondition(view.dragItem(from: CGPoint(x: 240, y: 10), to: pointer) == nil)
+        precondition(view.dragItem(from: center, to: CGPoint(x: 242, y: 180)) == nil)
         precondition(view.layer?.animation(forKey: "transition") == nil, "Initial load should not crossfade")
         eventually("Toolbar and canvas disagree about fit") {
             state.fitScale == 480 * window.backingScaleFactor / 3600
@@ -90,7 +98,19 @@ private struct ViewerHarness: View {
         eventually("Actual size did not settle at one image pixel per display pixel") {
             guard let photo = view.transitionPhoto else { return false }
             return photo.image.width == 3600 && abs(photo.rect.width * window.backingScaleFactor - 3600) < 0.01
+                && imageLayer.animation(forKey: "zoom") == nil
         }
+        precondition(view.dragItem(from: center, to: pointer) == nil, "Zoomed photos should pan")
+        func mouse(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                               timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                               eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let before = view.transitionPhoto!.rect
+        view.mouseDown(with: mouse(.leftMouseDown, center))
+        view.mouseDragged(with: mouse(.leftMouseDragged, pointer))
+        view.mouseUp(with: mouse(.leftMouseUp, pointer))
+        precondition(view.transitionPhoto!.rect.origin != before.origin)
         state.adjusting = true
         state.edit.shadows = 0.3
         eventually("A slider drag kept rendering at full resolution") {
@@ -125,6 +145,7 @@ private struct ViewerHarness: View {
         hosting.layoutSubtreeIfNeeded()
         precondition(surface(in: hosting) === view && view.transitionPhoto == nil && imageLayer.contents != nil)
         precondition(menu(240, 180) == nil, "A stale preview must not offer photo actions")
+        precondition(view.dragItem(from: center, to: pointer) == nil)
         precondition(!view.isAccessibilitySelectorAllowed(showMenu))
         eventually("The portrait did not replace the landscape") { view.transitionPhoto?.url == tall }
         precondition(menu(240, 180)?.title == tall.lastPathComponent)
@@ -192,6 +213,7 @@ private struct ViewerHarness: View {
     private static func checkCropping(_ state: ViewerState, view: ImageSurfaceView, window: NSWindow) {
         state.cropping = true
         eventually("Crop tools did not activate") { view.acceptsFirstResponder }
+        precondition(view.dragItem(from: CGPoint(x: 240, y: 180), to: CGPoint(x: 280, y: 200)) == nil)
         func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
             let image = view.transitionPhoto!.rect
             let point = CGPoint(x: image.minX + x * image.width, y: image.minY + y * image.height)

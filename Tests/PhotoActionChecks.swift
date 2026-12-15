@@ -139,6 +139,7 @@ struct PhotoActionChecks {
         try await checkPrinting(base)
         try await checkOpenWith(base)
         try await checkBatchExport(base)
+        try await checkPhotoDrag(base)
         try await checkFileOperations(base)
         try await checkRotation(base)
         try await checkFavoriteActions(base, png: png)

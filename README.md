@@ -43,6 +43,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Quick Rotate | Select one photo in the grid or viewer. Choose **Edit → Rotate Left** or **Rotate Right**. Use **Undo** to turn it back. | <kbd>⌘L</kbd> left · <kbd>⇧⌘L</kbd> right |
 | Crop and rotate | Choose **Edit → Crop** to reframe, rotate, or flip the photo. | <kbd>⌘K</kbd> |
 | Copy Image | Select a photo and choose **Edit → Copy Image** to copy it at full resolution with saved edits. | <kbd>⌘C</kbd> |
+| Drag photos out | Drag a selection or a photo fitted to the viewer into Finder or another compatible app. Focal copies unedited files as they are and saves edited photos as full-resolution PNGs. | — |
 | Share | Choose **File → Share…** or use the viewer’s **Share** menu. Each photo is shared as its original file or a copy with your saved edits. | — |
 | Export a copy | Choose **File → Export Edited Copy…** for JPEG or PNG. Set JPEG quality, limit the long edge in pixels, and choose whether to include camera details and location. | <kbd>⇧⌘E</kbd> |
 | Batch export | Select several photos and choose **File → Export**. Pick a destination folder and one set of options. Focal numbers duplicate filenames. Cancel to stop and keep completed copies. | <kbd>⇧⌘E</kbd> |
@@ -51,7 +52,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 
 Focal may ask for folder access before renaming or moving files. Removing a folder from the library leaves its files in place. If Undo can’t restore a photo, open Trash in Finder and choose **File → Put Back**.
 
-Each export starts at original size. A long edge limit only reduces larger photos. Focal remembers JPEG quality and both metadata options, which start enabled. **Open With** uses the same metadata options for edited copies. Shared photos can include camera details and GPS location. Focal shares edited photos as JPEG and uses PNG to preserve transparency.
+Each export starts at original size. A long edge limit only reduces larger photos. Focal remembers JPEG quality and both metadata options, which start enabled. Edited copies created by dragging or using **Open With** use the same metadata options. Unedited files you drag out and photos you share can include camera details and GPS location. Focal shares edited photos as JPEG and uses PNG to preserve transparency.
 
 ## Build and test
 

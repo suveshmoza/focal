@@ -77,6 +77,7 @@ struct PhotoCanvas: View {
     var onPreview: ((URL, CGImage) -> Void)?
     let onCrop: (CGRect) -> Void
     var photoMenu: ((URL) -> NSMenu?)? = nil
+    var photoDrag: ((URL) -> NSPasteboardWriting?)? = nil
 
     @Environment(\.displayScale) private var displayScale
     @State private var photo: DisplayPhoto?
@@ -104,7 +105,8 @@ struct PhotoCanvas: View {
                     ImageSurface(photo: photo, url: url, zoom: $zoom, isZooming: isZooming,
                                  cropping: isCropping && ready, cropRect: cropRect, cropAspect: cropAspect,
                                  onCropEnded: onCropEnded, onCrop: onCrop,
-                                 photoMenu: !isCropping && photo.request.edit == edit ? photoMenu : nil)
+                                 photoMenu: !isCropping && photo.request.edit == edit ? photoMenu : nil,
+                                 photoDrag: !isCropping && photo.request.edit == edit ? photoDrag : nil)
                         .allowsHitTesting(current && ready)
                         .accessibilityHidden(!current)
                         .accessibilityLabel(photo.request.url.lastPathComponent)
@@ -196,6 +198,7 @@ private struct ImageSurface: NSViewRepresentable {
     let onCropEnded: (() -> Void)?
     let onCrop: (CGRect) -> Void
     let photoMenu: ((URL) -> NSMenu?)?
+    let photoDrag: ((URL) -> NSPasteboardWriting?)?
 
     func makeNSView(context: Context) -> ImageSurfaceView { ImageSurfaceView() }
 
@@ -205,17 +208,19 @@ private struct ImageSurface: NSViewRepresentable {
         view.onCrop = current ? onCrop : nil
         view.onCropEnded = current ? onCropEnded : nil
         view.photoMenu = current ? photoMenu : nil
+        view.photoDrag = current ? photoDrag : nil
         view.update(photo: photo, url: url, zoom: cropping ? .fit : zoom,
                     cropping: cropping, cropRect: cropRect, cropAspect: cropAspect,
                     reduceMotion: isZooming || context.environment.accessibilityReduceMotion)
     }
 }
 
-final class ImageSurfaceView: NSView {
+final class ImageSurfaceView: NSView, NSDraggingSource {
     var onZoom: ((PhotoZoom) -> Void)?
     var onCrop: ((CGRect) -> Void)?
     var onCropEnded: (() -> Void)?
     var photoMenu: ((URL) -> NSMenu?)?
+    var photoDrag: ((URL) -> NSPasteboardWriting?)?
     private var rendered: CGImage?
     private let imageLayer = CALayer()
     private let shade = CAShapeLayer()
@@ -322,8 +327,9 @@ final class ImageSurfaceView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel(photo.request.url.lastPathComponent)
+        let help = "Pinch to zoom. Scroll or drag to pan a zoomed photo."
         setAccessibilityHelp(cropping ? "Drag to select a crop. Move it from inside or resize it from an edge or corner."
-                             : "Pinch to zoom. Scroll or drag to pan a zoomed photo.")
+                             : photoDrag == nil ? help : help + " Drag a fitted photo to another app to copy it.")
     }
 
     private var backing: CGFloat { max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1) }
@@ -514,8 +520,30 @@ final class ImageSurfaceView: NSView {
             changeZoom(to: zoom == .fit ? .actual : .fit, around: point)
         } else {
             previousPoint = point
-            if imageRect.width > bounds.width || imageRect.height > bounds.height { NSCursor.closedHand.set() }
+            if canPan { NSCursor.closedHand.set() }
         }
+    }
+
+    // A fractional pixel at Fit can come from aspect-ratio rounding.
+    private var canPan: Bool {
+        imageRect.width > bounds.width + 0.5 || imageRect.height > bounds.height + 0.5
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
+
+    func dragItem(from start: CGPoint, to point: CGPoint) -> NSDraggingItem? {
+        guard !cropping, !canPan, hypot(point.x - start.x, point.y - start.y) >= 4,
+              let photo = transitionPhoto, photo.rect.contains(start), let writer = photoDrag?(photo.url) else { return nil }
+        // Keep the spot the user grabbed under the pointer as the preview shrinks.
+        let scale = min(1, 144 / max(photo.rect.width, photo.rect.height))
+        let frame = CGRect(x: point.x - (start.x - photo.rect.minX) * scale,
+                           y: point.y - (start.y - photo.rect.minY) * scale,
+                           width: photo.rect.width * scale, height: photo.rect.height * scale)
+        let item = NSDraggingItem(pasteboardWriter: writer)
+        item.setDraggingFrame(frame, contents: NSImage(cgImage: photo.image, size: frame.size))
+        return item
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -526,6 +554,13 @@ final class ImageSurfaceView: NSView {
             onCrop?(next)
         } else if let previous = previousPoint {
             interruptZoomForPan()
+            if !canPan {
+                if let item = dragItem(from: previous, to: point) {
+                    previousPoint = nil
+                    beginDraggingSession(with: [item], event: event, source: self)
+                }
+                return
+            }
             pan.x += point.x - previous.x
             pan.y += point.y - previous.y
             previousPoint = point

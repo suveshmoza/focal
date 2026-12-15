@@ -131,6 +131,7 @@ struct PhotoGrid: NSViewRepresentable {
     var onRestoredTile: ((GridPhotoTile) -> Void)?
     let onOpen: (URL) -> Void
     var photoMenu: ((URL) -> NSMenu?)? = nil
+    var photoDrag: ((URL) -> NSPasteboardWriting?)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -147,6 +148,8 @@ struct PhotoGrid: NSViewRepresentable {
         collection.isSelectable = true
         collection.allowsEmptySelection = true
         collection.allowsMultipleSelection = true
+        collection.setDraggingSourceOperationMask(.copy, forLocal: false)
+        collection.setDraggingSourceOperationMask([], forLocal: true)
         collection.setAccessibilityLabel("Photo library")
         let coordinator = context.coordinator
         collection.collectionViewLayout = coordinator.layout
@@ -559,6 +562,34 @@ struct PhotoGrid: NSViewRepresentable {
             let tile = collectionView.makeItem(withIdentifier: GridPhotoTile.reuse, for: indexPath) as! GridPhotoTile
             configure(tile, at: indexPath)
             return tile
+        }
+
+        func collectionView(_ collectionView: NSCollectionView, canDragItemsAt paths: Set<IndexPath>,
+                            with event: NSEvent) -> Bool {
+            guard parent.isPresented, !parent.isBrowsingDates, parent.photoDrag != nil, !paths.isEmpty else { return false }
+            // Don't let AppKit drag a previous selection while a bulk lookup is in flight.
+            return paths.count == 1 || (paths.count == selected.count && indexes.count == selected.count)
+        }
+
+        func collectionView(_ collectionView: NSCollectionView,
+                            pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? {
+            guard parent.isPresented, !parent.isBrowsingDates, let drag = parent.photoDrag else { return nil }
+            let url: URL
+            if indexes.contains(path.item) {
+                // Selected URLs are already in grid order, including offscreen photos.
+                guard indexes.count == selected.count else { return nil }
+                url = selected.urls[indexes.count(in: 0..<path.item)]
+            } else {
+                guard let item = photo(at: path.item) else { return nil }
+                url = item.url
+            }
+            if let tile = collectionView.item(at: path) as? GridPhotoTile, tile.url != url { return nil }
+            return drag(url)
+        }
+
+        func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+                            willBeginAt screenPoint: NSPoint, forItemsAt paths: Set<IndexPath>) {
+            if paths.count > 1 { session.draggingFormation = .stack }
         }
 
         func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
