@@ -37,6 +37,13 @@ struct PhotoActionChecks {
         let library = PhotoLibrary(databaseURL: base.appendingPathComponent("db.sqlite"), watchChanges: false)
         let model = Workspace(library: library)
         let actions = model.photoActions
+        let fileMenu = NSMenu(title: "File")
+        actions.addPrint(to: fileMenu)
+        func checkFileActions(enabled: Bool) {
+            fileMenu.update()
+            precondition(fileMenu.item(withTitle: "Print…")?.isEnabled == enabled)
+        }
+        checkFileActions(enabled: false)
         let rotateMenu = NSMenu(title: "Edit")
         actions.addRotation(to: rotateMenu)
         rotateMenu.update()
@@ -56,6 +63,7 @@ struct PhotoActionChecks {
         model.selection = selected
         try library.saveEdit(PhotoEdit(exposure: 0.5), for: selected)
         let grid = actions.snapshot()!
+        checkFileActions(enabled: true)
         precondition(grid.url == selected && grid.edit.exposure == 0.5)
         sharingMenu.update()
         precondition(sharingMenu.items.allSatisfy(\.isEnabled), "A grid photo should allow sharing and export")
@@ -65,6 +73,7 @@ struct PhotoActionChecks {
         try png.write(to: second)
         let group = PhotoSelection(urls: [selected, second], primary: second)
         model.selectedPhotos = group
+        checkFileActions(enabled: false)
         rotateMenu.update()
         precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil && actions.hasSelection)
@@ -99,11 +108,13 @@ struct PhotoActionChecks {
         precondition(rotateMenu.items.allSatisfy(\.isEnabled))
         checkShareAnchor(actions)
         let finder = actions.snapshot()!
+        checkFileActions(enabled: true)
         precondition(finder.url == external.resolvingSymlinksInPath() && model.needsFolderAccess)
         let finderMenu = actions.contextMenu(for: finder.url)!
         finderMenu.update()
         precondition(finderMenu.item(withTitle: "Add to Favorites")?.isEnabled == false)
         model.beginEditing()
+        checkFileActions(enabled: false)
         rotateMenu.update()
         precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil)
@@ -121,6 +132,7 @@ struct PhotoActionChecks {
             preconditionFailure("Missing file should report an error")
         } catch is CatalogError {}
         try await checkSharing(base)
+        try await checkPrinting(base)
         try await checkFileOperations(base)
         try await checkRotation(base)
         try await checkFavoriteActions(base, png: png)
@@ -164,16 +176,17 @@ struct PhotoActionChecks {
         let grid = actions.contextMenu(for: selected)!
         grid.update()
         let commands = grid.items.filter { !$0.isSeparatorItem }
-        precondition(commands.count == 12 && commands.allSatisfy { $0.image != nil && $0.isEnabled })
+        precondition(commands.allSatisfy { $0.image != nil && $0.isEnabled })
         precondition(commands.map(\.title) == ["Open", "Edit", "Show Info", "Add to Favorites", "Rotate Left",
                                                "Rotate Right", "Copy Image", "Share…",
-                                               "Export Edited Copy…", "Rename…", "Reveal in Finder", "Move to Trash"])
+                                               "Export Edited Copy…", "Print…", "Rename…", "Reveal in Finder", "Move to Trash"])
         precondition(grid.items.filter(\.isSeparatorItem).count == 4)
         precondition(commands.allSatisfy {
             guard let photo = $0.representedObject as? PhotoActionTarget else { return false }
             return photo.url == selected && photo.edit.exposure == 0.5
         })
-        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "f", "l", "l", "c", "", "e", "", "r", "\u{8}"])
+        precondition(commands.map(\.keyEquivalent) == ["\r", "e", "i", "f", "l", "l", "c", "", "e", "p", "", "r", "\u{8}"])
+        precondition(grid.item(withTitle: "Print…")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Add to Favorites")?.keyEquivalentModifierMask == [])
         precondition(grid.item(withTitle: "Rotate Left")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Rotate Right")?.keyEquivalentModifierMask == [.command, .shift])
@@ -188,7 +201,8 @@ struct PhotoActionChecks {
         precondition(model.photo == selected && model.isShowingInfo)
         let viewer = actions.contextMenu(for: selected)!
         precondition(viewer.item(withTitle: "Open") == nil)
-        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 11)
+        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 12)
+        precondition(viewer.item(withTitle: "Print…") != nil)
         viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Rotate Right"))
         precondition(model.edit.geometry == [.rotateRight] && model.isShowingInfo)
         model.undo()

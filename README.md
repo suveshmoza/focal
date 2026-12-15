@@ -44,6 +44,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Copy Image | Select a photo and choose **Edit → Copy Image** to copy it at full resolution with saved edits. | <kbd>⌘C</kbd> |
 | Share | Choose **File → Share…** or use the viewer’s **Share** menu. Each photo is shared as its original file or a copy with your saved edits. | — |
 | Export a copy | Choose **File → Export Edited Copy…** for JPEG or PNG. Set JPEG quality, limit the long edge in pixels, and choose whether to include camera details and location. | <kbd>⇧⌘E</kbd> |
+| Print | Select one photo or open it in the viewer. Choose **File → Print…** to preview the photo with saved edits, fitted to one page. | <kbd>⌘P</kbd> |
 | Reveal in Finder | Choose **File → Reveal in Finder** to locate the selected originals. | <kbd>⌘R</kbd> |
 
 Focal may ask for folder access before renaming or moving files. Removing a folder from the library leaves its files in place. If Undo can’t restore a photo, open Trash in Finder and choose **File → Put Back**.

@@ -16,6 +16,7 @@ struct PhotoActionTarget: Sendable {
 @MainActor
 final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, NSMenuItemValidation {
     private unowned let model: Workspace
+    private let printing = PhotoPrinting()
     private var picker: NSSharingServicePicker?
     var isSharing: Bool { picker != nil }
     private struct Group {
@@ -71,7 +72,9 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return Group(selection: model.selectedPhotos, access: roots)
     }
 
-    enum Command: Int { case open, edit, info, favorite, rotateLeft, rotateRight, copyImage, share, export, reveal, rename, trash }
+    enum Command: Int {
+        case open, edit, info, favorite, rotateLeft, rotateRight, copyImage, share, export, printPhoto, reveal, rename, trash
+    }
 
     // Avoid a catalog read on every toolbar refresh while zooming or resizing.
     func favoriteStatus(for url: URL) -> Bool? {
@@ -151,6 +154,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             menu.addItem(.separator())
             add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
             addSharing(to: menu, target: target)
+            addPrint(to: menu, target: target)
             menu.addItem(.separator())
             add(.rename, "Rename…", "pencil", "", to: menu, target: target)
         }
@@ -172,6 +176,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     func addSharing(to menu: NSMenu, target: PhotoActionTarget? = nil) {
         add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: target)
         add(.export, "Export Edited Copy…", "square.and.arrow.down", "e", to: menu, target: target)
+    }
+
+    func addPrint(to menu: NSMenu, target: PhotoActionTarget? = nil) {
+        add(.printPhoto, "Print…", "printer", "p", to: menu, target: target)
     }
 
     func addFileManagement(to menu: NSMenu) {
@@ -219,6 +227,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             return canModifyFiles && (command == .trash ? any : single)
         case .share, .reveal, .open: return any && !preparing
         case .export: return single && !model.isExporting
+        case .printPhoto: return single && !printing.isBusy && NSApp.keyWindow?.attachedSheet == nil && NSApp.modalWindow == nil
         default: return single
         }
     }
@@ -258,6 +267,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         case .copyImage: copyImage(photo)
         case .share: share([photo])
         case .export: model.exportCopy(photo)
+        case .printPhoto: printing.printPhoto(photo, model: model)
         case .reveal: revealInFinder([photo])
         case .rename: model.fileOperations.rename(photo)
         case .trash: model.fileOperations.trash([photo])

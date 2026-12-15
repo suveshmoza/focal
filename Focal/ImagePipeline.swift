@@ -440,6 +440,12 @@ final class ImagePipeline: @unchecked Sendable {
         return try render(edit, image: upright, space: raw.colorSpace, export: export)
     }
 
+    func printImage(url: URL, edit: PhotoEdit) async throws -> CGImage {
+        try await perform(priority: .high) { _ in
+            try self.renderOriginal(ImageFile(url), edit: edit)
+        }
+    }
+
     func clipboardPNG(url: URL, edit: PhotoEdit) async throws -> Data {
         try await perform(priority: .high) { token in
             let image = try self.renderOriginal(ImageFile(url), edit: edit)

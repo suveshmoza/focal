@@ -50,6 +50,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         file.addItem(.separator())
         model.photoActions.addFileManagement(to: file)
         file.addItem(.separator())
+        model.photoActions.addPrint(to: file)
+        file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = menu("Edit")
