@@ -1,0 +1,120 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+@MainActor
+func checkBatchExport(_ base: URL) async throws {
+    let fm = FileManager.default
+    let folder = base.appendingPathComponent("Export", isDirectory: true)
+    let other = folder.appendingPathComponent("Other", isDirectory: true)
+    try fm.createDirectory(at: other, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: folder) }
+
+    let suite = "Focal.BatchExport.\(UUID())"
+    let preferences = UserDefaults(suiteName: suite)!
+    defer { preferences.removePersistentDomain(forName: suite) }
+    preferences.set(80, forKey: ExportPreferenceKey.quality)
+    let panel = NSOpenPanel()
+    let accessory = BatchExport.configure(panel, count: 3, preferences: preferences)
+    precondition(panel.canChooseDirectories && !panel.canChooseFiles && !panel.allowsMultipleSelection)
+    precondition(panel.accessoryView === accessory.view && panel.isAccessoryViewDisclosed)
+    precondition(accessory.quality.integerValue == 80 && accessory.longEdge.isHidden)
+    func choose(_ popup: NSPopUpButton, _ index: Int) {
+        popup.selectItem(at: index)
+        popup.sendAction(popup.action, to: popup.target)
+    }
+    choose(accessory.format, 1)
+    precondition(accessory.view.row(at: 1).isHidden && panel.allowedContentTypes.isEmpty)
+    choose(accessory.format, 0)
+    choose(accessory.sizePicker, 1)
+    accessory.longEdge.stringValue = "0"
+    precondition(accessory.acceptOptions() == nil)
+    do {
+        try accessory.panel(panel, validate: folder)
+        preconditionFailure("Invalid pixel limit was accepted")
+    } catch ImagePipeline.Failure.invalidLongEdge {}
+    accessory.longEdge.stringValue = "64"
+    accessory.quality.integerValue = 72
+    accessory.camera.state = .off
+    accessory.location.state = .off
+    let options = accessory.acceptOptions()!
+    precondition(options == ExportOptions(includeCameraDetails: false, includeLocation: false,
+                                          jpegQuality: 72, maxLongEdge: 64))
+    precondition(preferences.integer(forKey: ExportPreferenceKey.quality) == 72)
+
+    let first = folder.appendingPathComponent("Lake.jpg")
+    let second = other.appendingPathComponent("Lake.jpg")
+    let existing = folder.appendingPathComponent("Lake 2.jpg")
+    let unavailable = folder.appendingPathComponent("Missing.jpg")
+    let image = CGContext(data: nil, width: 128, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    image.setFillColor(red: 0, green: 0.5, blue: 1, alpha: 1)
+    image.fill(CGRect(x: 0, y: 0, width: 128, height: 80))
+    let output = CGImageDestinationCreateWithURL(first as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+    let metadata: [CFString: Any] = [
+        kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:12:16 01:15:00"],
+        kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 12, kCGImagePropertyGPSLatitudeRef: "N",
+                                        kCGImagePropertyGPSLongitude: 24, kCGImagePropertyGPSLongitudeRef: "E"] as [CFString: Any]
+    ]
+    CGImageDestinationAddImage(output, image.makeImage()!, metadata as CFDictionary)
+    precondition(CGImageDestinationFinalize(output))
+    let bytes = try Data(contentsOf: first)
+    try bytes.write(to: second)
+    let sentinel = Data("Already present".utf8)
+    try sentinel.write(to: existing)
+    var edit = PhotoEdit(geometry: [.rotateLeft])
+    edit.crop(to: CGRect(x: 0, y: 0, width: 0.5, height: 1))
+    let targets = [PhotoActionTarget(url: first, edit: edit), PhotoActionTarget(url: second, edit: PhotoEdit())]
+
+    // A destination created during a render must never get replaced.
+    do {
+        try await ImagePipeline.shared.export(url: first, edit: edit, to: existing, replaceExisting: false)
+        preconditionFailure("The exclusive write replaced an existing file")
+    } catch CocoaError.fileWriteFileExists {}
+
+    let missing = PhotoActionTarget(url: unavailable, edit: PhotoEdit())
+    let report = await BatchExport.run([targets[0], missing, targets[1]], to: folder, format: .jpeg, options: options)
+    precondition(!report.cancelled && report.saved == 2 && report.failures.count == 1)
+    precondition(report.failures[0].contains(unavailable.lastPathComponent))
+    let cropped = try ImageFile(folder.appendingPathComponent("Lake 3.jpg"))
+    let full = try ImageFile(folder.appendingPathComponent("Lake 4.jpg"))
+    precondition(cropped.uprightSize == CGSize(width: 20, height: 64))
+    precondition(full.uprightSize == CGSize(width: 64, height: 40))
+    for file in [cropped, full] {
+        precondition(file.properties[kCGImagePropertyGPSDictionary] == nil)
+        let exif = file.properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        precondition(exif?[kCGImagePropertyExifDateTimeOriginal] == nil)
+    }
+
+    // Cancel on the second image. Completed files stay in place.
+    let job = Task {
+        await BatchExport.run(targets, to: folder, format: .png, options: ExportOptions()) { index, _ in
+            if index == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+    }
+    let stopped = await job.value
+    precondition(stopped.cancelled && stopped.saved == 1 && stopped.failures.isEmpty)
+    let png = try ImageFile(folder.appendingPathComponent("Lake.png"))
+    precondition(png.uprightSize == CGSize(width: 40, height: 128))
+    precondition(png.properties[kCGImagePropertyGPSDictionary] != nil)
+    precondition(!fm.fileExists(atPath: folder.appendingPathComponent("Lake 2.png").path))
+    // A missing selection must not become a copy of another same-named photo.
+    let empty = folder.appendingPathComponent("Empty", isDirectory: true)
+    let reserved = empty.appendingPathComponent("Lake.jpg")
+    let absent = PhotoActionTarget(url: reserved, edit: PhotoEdit())
+    let offline = await BatchExport.run(targets, to: empty, format: .jpeg, options: options)
+    precondition(offline.interrupted != nil && offline.saved == 0 && offline.failed == 1)
+    try fm.createDirectory(at: empty, withIntermediateDirectories: true)
+    let mixed = await BatchExport.run([targets[0], absent], to: empty, format: .jpeg, options: options)
+    precondition(mixed.saved == 1 && mixed.failed == 1 && !fm.fileExists(atPath: reserved.path))
+    precondition(fm.fileExists(atPath: empty.appendingPathComponent("Lake 2.jpg").path))
+    let differentCase = empty.appendingPathComponent("LAKE.JPG")
+    let otherCase = PhotoActionTarget(url: differentCase, edit: PhotoEdit())
+    let folded = await BatchExport.run([targets[0], otherCase], to: empty, format: .jpeg, options: options)
+    precondition(folded.saved == 1 && folded.failed == 1 && !fm.fileExists(atPath: differentCase.path))
+    let failures = await BatchExport.run(Array(repeating: missing, count: 60), to: empty, format: .jpeg, options: options)
+    precondition(failures.failed == 60 && failures.failures.count == 50)
+    precondition((try? Data(contentsOf: first)) == bytes && (try? Data(contentsOf: second)) == bytes)
+    precondition((try? Data(contentsOf: existing)) == sentinel)
+    print("Batch export preferences, collision handling, partial failures, cancellation and saved edits passed.")
+}

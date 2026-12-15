@@ -515,7 +515,7 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func export(url: URL, edit: PhotoEdit, to destination: URL,
-                options: ExportOptions = ExportOptions()) async throws {
+                options: ExportOptions = ExportOptions(), replaceExisting: Bool = true) async throws {
         try await perform(priority: .high) { token in
             let fm = FileManager.default
             let sourcePath = url.standardizedFileURL.resolvingSymlinksInPath()
@@ -539,7 +539,15 @@ final class ImagePipeline: @unchecked Sendable {
             let temp = staging.appendingPathComponent(destination.lastPathComponent)
             try self.encode(result, source: file, type: type, to: temp, export: options)
             try token.check()
-            if fm.fileExists(atPath: destination.path) {
+            if !replaceExisting {
+                // Batch exports and file promises have no overwrite confirmation.
+                // An unrelated file can appear between choosing a name and finishing the render.
+                guard renamex_np(temp.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                    let code = errno
+                    if code == EEXIST { throw CocoaError(.fileWriteFileExists) }
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+                }
+            } else if fm.fileExists(atPath: destination.path) {
                 _ = try fm.replaceItemAt(destination, withItemAt: temp)
             } else {
                 try fm.moveItem(at: temp, to: destination)

@@ -27,7 +27,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Search filenames | Search **Favorites**, a folder and its subfolders, or the entire library from **All Photos**. | <kbd>⌘F</kbd> |
 | Favorites | Select one or more library photos and press F, or click the heart in the viewer. Choose **Favorites** in the sidebar to see your picks. | <kbd>F</kbd> |
 | Thumbnail names | Toggle **View → Show Filenames**. Hover over any thumbnail to see its name. | — |
-| Select photos | Command-click individual photos or Shift-click a range. Open, share, reveal, or move the selection to Trash. | <kbd>⌘A</kbd> selects all results |
+| Select photos | Command-click individual photos or Shift-click a range. | <kbd>⌘A</kbd> selects all results |
 | Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
 | Filmstrip | Choose **View → Show Filmstrip**. Scroll over the strip or click a thumbnail to bring that photo to the center. | <kbd>⌥⌘S</kbd> |
 | Immersive mode | Press Tab in the viewer to hide the controls. Browse with the arrow keys and zoom as usual. Press Tab or Escape to restore the previous layout. | <kbd>Tab</kbd> |
@@ -45,6 +45,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Copy Image | Select a photo and choose **Edit → Copy Image** to copy it at full resolution with saved edits. | <kbd>⌘C</kbd> |
 | Share | Choose **File → Share…** or use the viewer’s **Share** menu. Each photo is shared as its original file or a copy with your saved edits. | — |
 | Export a copy | Choose **File → Export Edited Copy…** for JPEG or PNG. Set JPEG quality, limit the long edge in pixels, and choose whether to include camera details and location. | <kbd>⇧⌘E</kbd> |
+| Batch export | Select several photos and choose **File → Export**. Pick a destination folder and one set of options. Focal numbers duplicate filenames. Cancel to stop and keep completed copies. | <kbd>⇧⌘E</kbd> |
 | Print | Select one photo or open it in the viewer. Choose **File → Print…** to preview the photo with saved edits, fitted to one page. | <kbd>⌘P</kbd> |
 | Reveal in Finder | Choose **File → Reveal in Finder** to locate the selected originals. | <kbd>⌘R</kbd> |
 

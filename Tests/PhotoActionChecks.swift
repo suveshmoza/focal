@@ -83,10 +83,11 @@ struct PhotoActionChecks {
         let menu = actions.contextMenu(for: second)!
         menu.update()
         precondition(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-                     == ["Open", "Add to Favorites", "Share…", "Reveal in Finder", "Move to Trash"])
+                     == ["Open", "Add to Favorites", "Share…", "Export 2 Photos…", "Reveal in Finder", "Move to Trash"])
+        precondition(menu.item(withTitle: "Export 2 Photos…")?.keyEquivalentModifierMask == [.command, .shift])
         precondition(menu.item(withTitle: "Move to Trash")?.keyEquivalentModifierMask == .command)
         sharingMenu.update()
-        precondition(sharingMenu.items[0].isEnabled && !sharingMenu.items[1].isEnabled)
+        precondition(sharingMenu.items.allSatisfy(\.isEnabled) && sharingMenu.items[1].title == "Export 2 Photos…")
         let batch = try await actions.targets(for: group, access: model.accessForAction(at: selected))
         model.selection = selected
         precondition(batch.map(\.url) == [selected, second])
@@ -137,6 +138,7 @@ struct PhotoActionChecks {
         try await checkSharing(base)
         try await checkPrinting(base)
         try await checkOpenWith(base)
+        try await checkBatchExport(base)
         try await checkFileOperations(base)
         try await checkRotation(base)
         try await checkFavoriteActions(base, png: png)

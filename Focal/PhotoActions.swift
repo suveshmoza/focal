@@ -140,6 +140,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             addFavorite(to: menu, target: group)
             menu.addItem(.separator())
             add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: group)
+            add(.export, exportTitle(count: group.selection.count), "square.and.arrow.down", "e", to: menu, target: group)
         } else if catalogURL == url, activeURL == nil, favoriteStatus(for: url) != nil {
             addFavorite(to: menu, target: url)
             return menu
@@ -168,6 +169,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     func addFavorite(to menu: NSMenu, target: Any? = nil) {
         add(.favorite, "Add to Favorites", "heart", "f", to: menu, target: target)
+    }
+
+    private func exportTitle(count: Int) -> String {
+        count > 1 ? "Export \(count.formatted()) Photos…" : "Export Edited Copy…"
     }
 
     func addRotation(to menu: NSMenu, target: PhotoActionTarget? = nil) {
@@ -228,7 +233,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                   !((NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
             return canModifyFiles && (command == .trash ? any : single)
         case .share, .reveal, .open: return any && !preparing
-        case .export: return single && !model.isExporting
+        case .export:
+            let count = (item.representedObject as? Group)?.selection.count ?? (single ? 1 : model.selectedPhotos.count)
+            item.title = exportTitle(count: count)
+            return any && !model.isExporting && !preparing
         case .printPhoto: return single && !printing.isBusy && NSApp.keyWindow?.attachedSheet == nil && NSApp.modalWindow == nil
         default: return single
         }
@@ -287,7 +295,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             model.openFromGrid(primary)
             return
         }
-        guard [.share, .reveal, .trash].contains(command) else { return }
+        guard [.share, .export, .reveal, .trash].contains(command) else { return }
         preparing = true
         Task { [model] in
             defer { preparing = false }
@@ -296,6 +304,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 guard !model.isEditing else { return }
                 switch command {
                 case .share: share(targets)
+                case .export: await model.exportCopies(targets)
                 case .reveal: revealInFinder(targets)
                 case .trash: model.fileOperations.trash(targets)
                 default: break

@@ -840,6 +840,13 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func exportCopies(_ targets: [PhotoActionTarget]) async {
+        guard !isEditing, !isExporting, !targets.isEmpty else { return }
+        isExporting = true
+        defer { isExporting = false }
+        await BatchExport.present(targets, preferences: preferences)
+    }
+
     func exportCopy(_ target: PhotoActionTarget) {
         guard !isEditing, !isExporting else { return }
         let photo = target.url
@@ -964,6 +971,7 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
         location.toolTip = "Include GPS coordinates recorded with the photo."
         camera.state = (preferences.object(forKey: ExportPreferenceKey.camera) as? Bool ?? true) ? .on : .off
         location.state = (preferences.object(forKey: ExportPreferenceKey.location) as? Bool ?? true) ? .on : .off
+        if panel is NSOpenPanel { updateDimensions() }
         view.setFrameSize(view.fittingSize)
     }
 
@@ -1004,6 +1012,12 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
             return
         }
         dimensions.textColor = .secondaryLabelColor
+        if panel is NSOpenPanel {
+            dimensions.stringValue = options.maxLongEdge == nil
+                ? "Each photo includes its saved edits."
+                : "Smaller photos keep their original size."
+            return
+        }
         guard let editedSize else {
             dimensions.stringValue = "Dimensions unavailable"
             return
@@ -1031,6 +1045,7 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
         let png = format.indexOfSelectedItem == 1
         view.row(at: 1).isHidden = png
         view.setFrameSize(view.fittingSize)
+        guard !(panel is NSOpenPanel) else { return }
         let stem = (panel.nameFieldStringValue as NSString).deletingPathExtension
         panel.allowedContentTypes = [png ? .png : .jpeg]
         panel.nameFieldStringValue = stem + (png ? ".png" : ".jpg")
