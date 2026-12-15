@@ -69,23 +69,65 @@ func checkFilmstrip() async throws {
     func tile(_ i: Int) -> GridPhotoTile? { strip.item(at: IndexPath(item: i, section: 0)) as? GridPhotoTile }
     func selected(_ i: Int) -> Bool {
         guard strip.selectionIndexes == IndexSet(integer: i), let tile = tile(i), tile.thumbnail != nil else { return false }
-        return tile.url == model.photo && tile.view.isAccessibilitySelected() && strip.visibleRect.contains(tile.view.frame)
+        return tile.url == model.photo && tile.view.isAccessibilitySelected()
+            && abs(strip.visibleRect.midX - tile.view.frame.midX) < 1
+            && tile.view.frame.width > 60 && tile.view.alphaValue > 0.99
     }
     try await wait("Missing first filmstrip thumbnail") { selected(0) }
     precondition(window.makeFirstResponder(strip) && strip.accessibilityLabel() == "Filmstrip")
     precondition(tile(0)?.thumbnail?.width == 16 && tile(0)?.thumbnail?.height == 32)
     precondition(strip.numberOfItems(inSection: 0) == count && strip.visibleItems().count < 30)
-    model.zoom = .actual
     let scroll = strip.enclosingScrollView!
-    scroll.contentView.scroll(to: CGPoint(x: strip.frame.width - scroll.contentSize.width, y: 0))
-    scroll.reflectScrolledClipView(scroll.contentView)
-    try await wait("Manual scrolling didn't load the far end") { tile(count - 10)?.thumbnail != nil }
-    precondition(model.photo == url(0) && model.zoom == .actual)
-    precondition(tile(count - 10)!.view.accessibilityPerformPress())
-    try await wait("Filmstrip press didn't move the selection") { selected(count - 10) }
+    func wheel(_ vertical: Int32, horizontal: Int32 = 0, phase: CGScrollPhase? = nil) {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: phase == nil ? .line : .pixel, wheelCount: 2,
+                            wheel1: vertical, wheel2: horizontal, wheel3: 0)!
+        if let phase {
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        }
+        scroll.scrollWheel(with: NSEvent(cgEvent: event)!)
+    }
+    model.zoom = .actual
+    wheel(1)
+    precondition(model.position == 0 && model.zoom == .actual)
+    wheel(-1)
+    try await wait("A mouse wheel step should center the next photo") { selected(1) }
+    precondition(model.photo == url(1) && model.zoom == .fit)
+    precondition(tile(4)!.view.accessibilityPerformPress())
+    try await wait("Filmstrip press didn't move the selection") { selected(4) }
+    let neighbor = tile(3)!.view
+    let distant = tile(1)!.view
+    precondition(neighbor.alphaValue < 0.8 && distant.alphaValue < 0.8)
+    precondition(distant.frame.width < neighbor.frame.width && neighbor.frame.width < tile(4)!.view.frame.width)
+    precondition(neighbor.frame.maxX < tile(4)!.view.frame.minX)
+    wheel(0, horizontal: 1)
+    try await wait("Reversing direction should center the previous photo") { selected(3) }
+    let restingX = scroll.contentView.bounds.minX
+    wheel(0, horizontal: -12, phase: .began)
+    precondition(model.position == 3, "A partial scroll changed the displayed photo too early")
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        precondition(scroll.contentView.bounds.minX > restingX, "Trackpad motion should follow the gesture")
+    }
+    wheel(0, horizontal: -18, phase: .changed)
+    precondition(model.position == 4, "Trackpad deltas should accumulate")
+    try await wait("Trackpad selection fell out of sync") { strip.selectionIndexes == IndexSet(integer: 4) }
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        try await wait("Magnification should pass smoothly between adjacent thumbnails") {
+            guard let left = tile(3)?.view, let right = tile(4)?.view, let outer = tile(2)?.view else { return false }
+            return left.frame.width > outer.frame.width && right.frame.width > left.frame.width &&
+                left.frame.maxX < right.frame.minX && left.alphaValue < right.alphaValue && right.alphaValue < 1
+        }
+    }
+    wheel(0, horizontal: 36, phase: .changed)
+    wheel(0, phase: .ended)
+    try await wait("Trackpad reversal should settle at the nearest photo") { selected(3) }
+    model.jump(to: count - 10)
+    try await wait("A distant jump didn't center its thumbnail") { selected(count - 10) }
     for _ in 0..<16 { model.step(1) }
     try await wait("Rapid navigation missed the last thumbnail") { selected(count - 1) }
     precondition(model.selection == url(count - 1) && strip.visibleItems().count < 30)
+    wheel(-1)
+    precondition(model.position == count - 1 && selected(count - 1), "Scrolling should stop at the last photo")
     window.setContentSize(NSSize(width: 280, height: Filmstrip.height))
     try await wait("Resizing hid the selected thumbnail") { strip.visibleRect.width <= 280 && selected(count - 1) }
     model.jump(to: 0, matching: url(1))
@@ -128,6 +170,8 @@ func checkFilmstrip() async throws {
                  "A recycled thumbnail kept the previous photo's heart")
     model.openExternal([url(6), url(2)])
     try await wait("Same-size Finder replacement left a stale thumbnail") { selected(0) && tile(1)?.url == url(6) }
+    wheel(-1)
+    try await wait("The last photo in a short strip should be centered") { selected(1) && model.photo == url(6) }
     model.openExternal(url(0))
     precondition(!model.filmstripVisible, "An unauthorized folder should show only the opened photo")
     precondition(history.recentDocumentURLs.isEmpty, "Thumbnails polluted Open Recent")

@@ -33,13 +33,75 @@ private struct StripContent: NSViewRepresentable {
     }
 }
 
+// Each photo has a fixed scroll destination. Expanding the space between
+// thumbnail boundaries keeps gaps and hit targets aligned at every scale.
+private final class StripLayout: NSCollectionViewLayout {
+    static let pitch: CGFloat = 48
+    private static let gap: CGFloat = 5
+    private var count = 0
+    private var viewport = CGSize.zero
+    private var focus: CGFloat = 0
+
+    override func prepare() {
+        super.prepare()
+        guard let collectionView, let scroll = collectionView.enclosingScrollView else { return }
+        count = collectionView.numberOfSections > 0 ? collectionView.numberOfItems(inSection: 0) : 0
+        viewport = scroll.contentSize
+        focus = scroll.contentView.bounds.minX / Self.pitch
+    }
+
+    override var collectionViewContentSize: NSSize {
+        NSSize(width: viewport.width + CGFloat(max(0, count - 1)) * Self.pitch, height: viewport.height)
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
+        newBounds.size != viewport || newBounds.minX / Self.pitch != focus
+    }
+
+    // A cosine falloff across two neighbors on each side. Outside this range
+    // the offset is constant, so faraway thumbnails keep their normal size.
+    private func spread(_ distance: CGFloat) -> CGFloat {
+        let t = min(1, max(-1, distance / 2.5))
+        return 26 * (t + sin(.pi * t) / .pi)
+    }
+
+    override func layoutAttributesForItem(at path: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        guard path.section == 0, path.item >= 0, path.item < count else { return nil }
+        let distance = CGFloat(path.item) - focus
+        let left = spread(distance - 0.5)
+        let right = spread(distance + 0.5)
+        let side = Self.pitch - Self.gap + right - left
+        let center = viewport.width / 2 + CGFloat(path.item) * Self.pitch + (left + right) / 2
+        let attributes = NSCollectionViewLayoutAttributes(forItemWith: path)
+        attributes.frame = CGRect(x: center - side / 2, y: (viewport.height - side) / 2, width: side, height: side)
+        attributes.alpha = 0.5 + 0.5 * max(0, 1 - abs(distance))
+        return attributes
+    }
+
+    override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
+        let visible = rect.intersection(NSRect(origin: .zero, size: collectionViewContentSize))
+        guard !visible.isEmpty else { return [] }
+        let first = max(0, Int(floor((visible.minX - viewport.width / 2) / Self.pitch)) - 1)
+        let end = min(count, Int(ceil((visible.maxX - viewport.width / 2) / Self.pitch)) + 2)
+        guard first < end else { return [] }
+        return (first..<end).compactMap { index in
+            let attributes = layoutAttributesForItem(at: IndexPath(item: index, section: 0))
+            return attributes?.frame.intersects(rect) == true ? attributes : nil
+        }
+    }
+}
+
 private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, NSCollectionViewDelegate {
     private let model: Workspace
     private let strip = NSCollectionView()
-    private let row = NSCollectionViewFlowLayout()
-    private let side: CGFloat = 56
-    private let gap: CGFloat = 6
-    private var pitch: CGFloat { side + gap }
+    private let row = StripLayout()
+    private var movement: CADisplayLink?
+    private var startX: CGFloat = 0
+    private var started: CFTimeInterval = 0
+    private var wheelPosition: CGFloat?
+    private var isScrubbing = false
+    private static let easing = UnitCurve.bezier(startControlPoint: .init(x: 0.23, y: 1),
+                                                 endControlPoint: .init(x: 0.32, y: 1))
     private var source: StripContent?
     private var viewport = CGSize.zero
     private let pageSize = 32
@@ -49,8 +111,7 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
     init(model: Workspace) {
         self.model = model
         super.init(frame: .zero)
-        hasHorizontalScroller = true
-        autohidesScrollers = true
+        horizontalScrollElasticity = .none
         drawsBackground = false
         automaticallyAdjustsContentInsets = false
         verticalScrollElasticity = .none
@@ -59,10 +120,6 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         strip.isSelectable = true
         strip.allowsEmptySelection = false
         strip.setAccessibilityLabel("Filmstrip")
-        row.scrollDirection = .horizontal
-        row.itemSize = CGSize(width: side, height: side)
-        row.minimumLineSpacing = gap
-        row.minimumInteritemSpacing = gap
         strip.collectionViewLayout = row
         strip.register(GridPhotoTile.self, forItemWithIdentifier: GridPhotoTile.reuse)
         strip.dataSource = self
@@ -81,15 +138,19 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
             resetPages()
             if replace {
                 strip.reloadData()
-                updateInsets()
+                row.invalidateLayout()
             } else {
                 configureVisible()
             }
         }
         if reveal {
+            let wheel = !replace && wheelPosition?.rounded() == CGFloat(next.position)
+            if !wheel { resetWheel() }
             strip.selectionIndexes = IndexSet(integer: next.position)
             strip.layoutSubtreeIfNeeded()
-            revealSelection()
+            if !isScrubbing {
+                centerSelection(animated: !replace && (wheel || NSApp.currentEvent?.type != .keyDown))
+            }
         }
     }
 
@@ -97,45 +158,94 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         super.layout()
         guard contentSize != viewport else { return }
         viewport = contentSize
-        updateInsets()
-        strip.layoutSubtreeIfNeeded()
-        revealSelection()
-    }
-
-    // Fixed sizes let AppKit lay out a long sequence without asking us
-    // to size individual items. Center sets that fit within the window.
-    private func updateInsets() {
-        let width = CGFloat(source?.count ?? 0) * pitch - gap
-        let x = max(12, floor((viewport.width - width) / 2))
-        let y = max(0, floor((viewport.height - side) / 2))
-        row.sectionInset = NSEdgeInsets(top: y, left: x, bottom: y, right: x)
+        resetWheel()
         row.invalidateLayout()
+        strip.layoutSubtreeIfNeeded()
+        centerSelection(animated: false)
     }
 
-    // A normal scroll explores the strip without changing the displayed
-    // photo. Reveal only on navigation or a change in the available width.
-    private func revealSelection() {
-        guard let source, viewport.width > 0,
-              let cell = row.layoutAttributesForItem(at: IndexPath(item: source.position, section: 0))?.frame
-        else { return }
-        let visible = contentView.documentVisibleRect
-        let frame = cell.insetBy(dx: -10, dy: 0)
-        guard !visible.contains(frame) else { return }
-        let x = frame.minX < visible.minX ? frame.minX : frame.maxX - visible.width
-        contentView.scroll(to: CGPoint(x: max(0, x), y: 0))
+    private func centerSelection(animated: Bool) {
+        guard source != nil, viewport.width > 0 else { return }
+        let target = CGFloat(model.position) * StripLayout.pitch
+        startX = contentView.bounds.minX
+        let travel = abs(target - startX)
+        guard animated, travel > 0, travel <= viewport.width / 2, window?.occlusionState.contains(.visible) == true,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            stopMovement()
+            scrollStrip(to: target)
+            return
+        }
+        // Retarget the current motion instead of queueing one per photo.
+        started = CACurrentMediaTime()
+        guard movement == nil else { return }
+        let link = displayLink(target: self, selector: #selector(advance(_:)))
+        movement = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func advance(_ link: CADisplayLink) {
+        let target = CGFloat(model.position) * StripLayout.pitch
+        let progress = max(0, (link.targetTimestamp - started) / 0.16)
+        if progress >= 1 {
+            stopMovement()
+            scrollStrip(to: target)
+        } else {
+            scrollStrip(to: startX + (target - startX) * Self.easing.value(at: progress))
+        }
+    }
+
+    private func scrollStrip(to x: CGFloat) {
+        contentView.scroll(to: NSPoint(x: x, y: 0))
         reflectScrolledClipView(contentView)
+    }
+
+    private func stopMovement() {
+        movement?.invalidate()
+        movement = nil
+    }
+
+    private func resetWheel() {
+        wheelPosition = nil
+        isScrubbing = false
     }
 
     override func scrollWheel(with event: NSEvent) {
-        // Map a single-axis mouse wheel to the strip. Trackpad scrolling
-        // remains native, including momentum and direction changes.
-        guard !event.hasPreciseScrollingDeltas, event.scrollingDeltaX == 0 else {
-            super.scrollWheel(with: event)
-            return
+        guard model.filmstripVisible, source?.session == model.filmstripRevision,
+              source?.count == model.total else { return }
+        let momentum = !event.momentumPhase.isEmpty
+        let phase = momentum ? event.momentumPhase : event.phase
+        if wheelPosition?.rounded() != CGFloat(model.position) || event.phase == .began { resetWheel() }
+        // Don't let an old gesture continue after a click, key press or change of session.
+        if momentum && wheelPosition == nil { return }
+        let dx = event.scrollingDeltaX
+        let dy = event.scrollingDeltaY
+        let delta = abs(dx) >= abs(dy) ? dx : dy
+        let ended = phase == .ended || phase == .cancelled
+        guard delta != 0 || ended else { return }
+        let change = event.hasPreciseScrollingDeltas ? -delta / StripLayout.pitch : -delta
+        let precise = event.hasPreciseScrollingDeltas && !phase.isEmpty
+        let start = wheelPosition ?? CGFloat(model.position)
+        let position = min(CGFloat(model.total - 1), max(0, start + change))
+        let index = Int(position.rounded())
+        wheelPosition = position
+        // Track fingers and momentum directly. Only a change of nearest photo
+        // should load a preview, even if a single event spans several items.
+        isScrubbing = precise && !ended && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if index != model.position {
+            model.jump(to: index)
+            if model.position != index {
+                resetWheel()
+                centerSelection(animated: false)
+                return
+            }
         }
-        let x = contentView.bounds.minX - event.scrollingDeltaY * pitch
-        contentView.scroll(to: CGPoint(x: x, y: 0))
-        reflectScrolledClipView(contentView)
+        if isScrubbing {
+            stopMovement()
+            scrollStrip(to: position * StripLayout.pitch)
+        } else if ended {
+            centerSelection(animated: true)
+            if momentum || phase == .cancelled { resetWheel() }
+        }
     }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
@@ -174,7 +284,8 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         guard let items = pages[page] else { load(page); return }
         guard items.indices.contains(index % pageSize) else { tile.clear(); return }
         let item = items[index % pageSize]
-        tile.display(item, edit: model.library.savedEdit(for: item.url), pixels: 128, pipeline: .shared,
+        // Decode once for the largest, aspect-filled thumbnail, including on Retina.
+        tile.display(item, edit: model.library.savedEdit(for: item.url), pixels: 192, pipeline: .shared,
                      showsFilenames: false) { [weak model] in
             model?.jump(to: index, matching: item.url)
         }
@@ -182,7 +293,7 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
 
     private func load(_ page: Int) {
         guard requests[page] == nil else { return }
-        let radius = 1 + Int(ceil(viewport.width / (CGFloat(pageSize) * pitch)))
+        let radius = 1 + Int(ceil(viewport.width / (CGFloat(pageSize) * StripLayout.pitch)))
         for key in pages.keys where abs(key - page) > radius { pages[key] = nil }
         for key in requests.keys where abs(key - page) > radius {
             requests.removeValue(forKey: key)?.cancel()
@@ -204,6 +315,7 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
     }
 
     func stop() {
+        stopMovement()
         resetPages()
         for case let tile as GridPhotoTile in strip.visibleItems() { tile.clear() }
     }
