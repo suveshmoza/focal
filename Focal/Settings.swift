@@ -84,7 +84,7 @@ private struct SettingsForm: View {
             } header: {
                 Text("Export")
             } footer: {
-                Text("Metadata options apply to exports. Shared photos may still include location.")
+                Text("Metadata options apply to exports and edited copies saved with Open With. Shared photos may still include location.")
             }
         }
         .formStyle(.grouped)

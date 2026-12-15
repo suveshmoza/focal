@@ -38,9 +38,11 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         app.addItem(withTitle: "Quit Focal", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = menu("File")
+        file.delegate = self
         add(.open, "Open Photos…", to: file, key: "o")
         let recent = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
         recent.submenu = model.recents.menu { [weak window] in window?.present() }
+        model.photoActions.openWith.add(to: file)
         add(.add, "Add Folder…", to: file, key: "o", modifiers: [.command,.shift])
         add(.browse, "Browse This Folder…", to: file)
         add(.remove, "Remove Folder from Library", to: file)
@@ -107,6 +109,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        model.photoActions.openWith.updateAvailability(in: menu, enabled: window.window?.isKeyWindow == true)
         let copy = #selector(NSText.copy(_:))
         if let item = menu.items.first(where: { $0.action == copy }) {
             let image = NSApp.target(forAction: copy) is FocalWindow && model.photoActions.activeURL != nil

@@ -33,6 +33,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Immersive mode | Press Tab in the viewer to hide the controls. Browse with the arrow keys and zoom as usual. Press Tab or Escape to restore the previous layout. | <kbd>Tab</kbd> |
 | Viewer background | Choose **View → Viewer Background** to use the system color, black, gray, or white behind a photo. | — |
 | Open photos | Open several files to browse just those photos in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |
+| Open With | Right-click one photo and choose **Open With**. Open the original in another app or save a full-resolution PNG with your edits and open that copy. | — |
 | Open Recent | Choose **File → Open Recent** to revisit a photo, including one you reached with the arrow keys. | — |
 | Rename | Choose **File → Rename…** and enter a new name. Focal keeps the extension and your edits. | — |
 | Move to Trash | Confirm the selected originals, or cancel to leave them in place. Use Undo to restore them during the same session. | <kbd>⌘⌫</kbd> · <kbd>⌘Z</kbd> |
@@ -49,7 +50,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 
 Focal may ask for folder access before renaming or moving files. Removing a folder from the library leaves its files in place. If Undo can’t restore a photo, open Trash in Finder and choose **File → Put Back**.
 
-Each export starts at original size. A long edge limit only reduces larger photos. Focal remembers JPEG quality and both metadata options, which start enabled. Shared photos can include camera details and GPS location. Focal shares edited photos as JPEG and uses PNG to preserve transparency.
+Each export starts at original size. A long edge limit only reduces larger photos. Focal remembers JPEG quality and both metadata options, which start enabled. **Open With** uses the same metadata options for edited copies. Shared photos can include camera details and GPS location. Focal shares edited photos as JPEG and uses PNG to preserve transparency.
 
 ## Build and test
 

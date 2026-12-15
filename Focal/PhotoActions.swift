@@ -17,6 +17,7 @@ struct PhotoActionTarget: Sendable {
 final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, NSMenuItemValidation {
     private unowned let model: Workspace
     private let printing = PhotoPrinting()
+    lazy var openWith = PhotoOpenWith(model: model)
     private var picker: NSSharingServicePicker?
     var isSharing: Bool { picker != nil }
     private struct Group {
@@ -146,6 +147,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             guard let target = snapshot(), target.url == url else { return nil }
             pinned = target
             if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
+            openWith.add(to: menu, target: target)
             add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
             add(.info, model.infoVisible ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
             addFavorite(to: menu, target: target)
