@@ -83,7 +83,7 @@ struct PhotoActionChecks {
         let menu = actions.contextMenu(for: second)!
         menu.update()
         precondition(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-                     == ["Open", "Play Slideshow", "Add to Favorites", "Share…", "Export 2 Photos…", "Reveal in Finder", "Move to Trash"])
+                     == ["Open", "Play Slideshow", "Add to Favorites", "Add to Album", "Share…", "Export 2 Photos…", "Reveal in Finder", "Move to Trash"])
         let slideshow = menu.item(withTitle: "Play Slideshow")!
         precondition(slideshow.keyEquivalent == "p" && slideshow.keyEquivalentModifierMask == [.command, .option])
         precondition(slideshow.representedObject as? PhotoSelection == group)
@@ -147,6 +147,7 @@ struct PhotoActionChecks {
         try await checkFileOperations(base)
         try await checkRotation(base)
         try await checkFavoriteActions(base, png: png)
+        try await checkAlbumActions(base, png: png)
         print("Photo action checks passed.")
     }
 
@@ -188,15 +189,16 @@ struct PhotoActionChecks {
         grid.update()
         let commands = grid.items.filter { !$0.isSeparatorItem }
         precondition(commands.allSatisfy { $0.image != nil && $0.isEnabled })
-        precondition(commands.map(\.title) == ["Open", "Open With", "Edit", "Show Info", "Add to Favorites", "Rotate Left",
+        precondition(commands.map(\.title) == ["Open", "Open With", "Edit", "Show Info", "Add to Favorites", "Add to Album", "Rotate Left",
                                                "Rotate Right", "Copy Image", "Share…",
                                                "Export Edited Copy…", "Print…", "Rename…", "Reveal in Finder", "Move to Trash"])
         precondition(grid.items.filter(\.isSeparatorItem).count == 4)
         precondition(commands.allSatisfy {
+            if $0.title == "Add to Album" { return $0.representedObject as? [URL] == [selected] }
             guard let photo = $0.representedObject as? PhotoActionTarget else { return false }
             return photo.url == selected && photo.edit.exposure == 0.5
         })
-        precondition(commands.map(\.keyEquivalent) == ["\r", "", "e", "i", "f", "l", "l", "c", "", "e", "p", "", "r", "\u{8}"])
+        precondition(commands.map(\.keyEquivalent) == ["\r", "", "e", "i", "f", "", "l", "l", "c", "", "e", "p", "", "r", "\u{8}"])
         precondition(grid.item(withTitle: "Print…")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Add to Favorites")?.keyEquivalentModifierMask == [])
         precondition(grid.item(withTitle: "Rotate Left")?.keyEquivalentModifierMask == .command)
@@ -212,7 +214,7 @@ struct PhotoActionChecks {
         precondition(model.photo == selected && model.isShowingInfo)
         let viewer = actions.contextMenu(for: selected)!
         precondition(viewer.item(withTitle: "Open") == nil)
-        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 13)
+        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 14)
         precondition(viewer.item(withTitle: "Open With")?.submenu != nil && viewer.item(withTitle: "Print…") != nil)
         viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Rotate Right"))
         precondition(model.edit.geometry == [.rotateRight] && model.isShowingInfo)

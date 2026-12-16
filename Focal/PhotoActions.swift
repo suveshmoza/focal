@@ -86,7 +86,9 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     var hasSelection: Bool { hasGroup || activeURL != nil }
     var hasFavoriteTarget: Bool { hasGroup || catalogURL != nil }
-    var canModifyFiles: Bool { !model.fileOperations.isBusy && !preparing && !model.isEditing && !isChangingFavorites }
+    var canModifyFiles: Bool {
+        !model.fileOperations.isBusy && !preparing && !model.isEditing && !isChangingFavorites && !model.albumActions.isUpdating
+    }
 
     private func group() -> Group? {
         guard hasGroup else { return nil }
@@ -161,11 +163,13 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             add(.open, "Open", "photo", "\r", to: menu, target: group)
             addSlideshow(to: menu, selection: group.selection)
             addFavorite(to: menu, target: group)
+            model.albumActions.addCommands(to: menu, photos: group.selection.urls)
             menu.addItem(.separator())
             add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: group)
             add(.export, exportTitle(count: group.selection.count), "square.and.arrow.down", "e", to: menu, target: group)
         } else if catalogURL == url, activeURL == nil, favoriteStatus(for: url) != nil {
             addFavorite(to: menu, target: url)
+            model.albumActions.addCommands(to: menu, photos: [url])
             return menu
         } else {
             guard let target = snapshot(), target.url == url else { return nil }
@@ -177,6 +181,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 "slider.horizontal.3", "e", to: menu, target: target)
             add(.info, model.infoVisible ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
             addFavorite(to: menu, target: target)
+            model.albumActions.addCommands(to: menu, photos: [url])
             menu.addItem(.separator())
             addRotation(to: menu, target: target)
             menu.addItem(.separator())
@@ -248,7 +253,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard !model.isEditing, !model.showingMetadataSearch,
+        guard !model.isEditing, !model.showingLibrarySheet,
               !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
         if item.action == #selector(toggleSlideshow(_:)) {
             item.title = model.slideshow == nil ? "Play Slideshow" : "End Slideshow"

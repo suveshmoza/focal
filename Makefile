@@ -12,6 +12,7 @@ GRID := Focal/Grid.swift Focal/GridLayout.swift Focal/GridTile.swift
 WORKSPACE += Focal/GridTile.swift Focal/Filmstrip.swift
 WORKSPACE += Focal/Settings.swift Focal/PhotoPrinting.swift Focal/PhotoOpenWith.swift
 WORKSPACE += Focal/Slideshow.swift Focal/BatchExport.swift Focal/PhotoDrag.swift
+WORKSPACE += Focal/AlbumActions.swift
 
 .PHONY: app check benchmark volume-check
 
@@ -56,7 +57,7 @@ $(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift Tests/AlbumChec
 $(CHECKS)/workspace: $(WORKSPACE) Tests/WorkspaceChecks.swift Tests/FilmstripChecks.swift Tests/SettingsChecks.swift Tests/SlideshowChecks.swift Tests/FilterChecks.swift Tests/StraightenChecks.swift Tests/FormatChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift Tests/SharingChecks.swift Tests/FileOperationChecks.swift Tests/PrintingChecks.swift Tests/OpenWithChecks.swift Tests/BatchExportChecks.swift Tests/DragChecks.swift Tests/AnimationFixture.swift Tests/FrameActionChecks.swift | $(CHECKS)
+$(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift Tests/SharingChecks.swift Tests/FileOperationChecks.swift Tests/PrintingChecks.swift Tests/OpenWithChecks.swift Tests/BatchExportChecks.swift Tests/DragChecks.swift Tests/AlbumActionChecks.swift Tests/RawFixture.swift Tests/AnimationFixture.swift Tests/FrameActionChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift Tests/AnimationFixture.swift | $(CHECKS)

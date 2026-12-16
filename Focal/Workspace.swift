@@ -19,6 +19,7 @@ enum LibraryView: Int, CaseIterable {
 final class Workspace: ObservableObject {
     let library: PhotoLibrary
     lazy var photoActions = PhotoActions(model: self)
+    lazy var albumActions = AlbumActions(model: self)
     lazy var fileOperations = PhotoFileOperations(model: self)
     lazy var recents = RecentPhotos(model: self)
     let playback = ImagePlaybackController()
@@ -30,9 +31,13 @@ final class Workspace: ObservableObject {
     private(set) var slideshow: Slideshow?
     private var didRecordVisit = false
     @Published private(set) var folder: UUID?
+    @Published private(set) var album: UUID?
+    @Published var albumRequest: AlbumRequest?
+    @Published var albumNotice: String?
     @Published private(set) var favoritesOnly = false
     @Published private(set) var filters = LibraryFilters()
     @Published var showingMetadataSearch = false
+    var showingLibrarySheet: Bool { showingMetadataSearch || albumRequest != nil }
     var isPreparingFilters = false
     var showingFavorites: Bool { favoritesOnly || filters.favoritesOnly }
     @Published var selectedPhotos = PhotoSelection() {
@@ -52,7 +57,7 @@ final class Workspace: ObservableObject {
     private var pendingSearch: Task<Void, Never>?
     let preferences: UserDefaults
     var query: LibraryQuery {
-        LibraryQuery(folder: folder, search: searchText, sort: sort, ascending: ascending,
+        LibraryQuery(folder: folder, album: album, search: searchText, sort: sort, ascending: ascending,
                      favoritesOnly: favoritesOnly, filters: filters)
     }
     @Published private(set) var libraryView: LibraryView = .allPhotos
@@ -128,7 +133,9 @@ final class Workspace: ObservableObject {
         // A disconnected folder still has an entry in the cached catalog.
         let savedFolder = preferences.string(forKey: "libraryFolder")
         folder = library.folders.first { $0.id.uuidString == savedFolder }?.id
-        if library.folders.isEmpty || (savedFolder != nil && savedFolder != "favorites" && folder == nil) {
+        album = library.albums.first { "album:" + $0.id.uuidString == savedFolder }?.id
+        if library.folders.isEmpty || (savedFolder != nil && savedFolder != "favorites" && folder == nil && album == nil) {
+            album = nil
             preferences.removeObject(forKey: "libraryFolder")
             preferences.removeObject(forKey: "libraryView")
         } else {
@@ -147,7 +154,10 @@ final class Workspace: ObservableObject {
     }
 
     var selectedFolder: LibraryFolder? { library.folders.first { $0.id == folder } }
-    var libraryTitle: String { favoritesOnly ? "Favorites" : selectedFolder?.url.lastPathComponent ?? "All Photos" }
+    var selectedAlbum: LibraryAlbum? { library.albums.first { $0.id == album } }
+    var libraryTitle: String {
+        favoritesOnly ? "Favorites" : selectedAlbum?.name ?? selectedFolder?.url.lastPathComponent ?? "All Photos"
+    }
 
     // The grid and toolbar update continuously as the thumbnail slider moves.
     // Only recount when the user changes folders or the catalog changes.
@@ -327,12 +337,25 @@ final class Workspace: ObservableObject {
     }
 
     func chooseLibraryFolder(_ id: UUID?, favorites: Bool = false) {
+        album = nil
+        albumNotice = nil
         yearToReveal = nil
         selection = nil
         favoritesOnly = favorites
         if favorites && filters.favoritesOnly { filters.favoritesOnly = false }
         folder = favorites ? nil : id
         preferences.set(favorites ? "favorites" : id?.uuidString, forKey: "libraryFolder")
+    }
+
+    func chooseAlbum(_ id: UUID) {
+        guard photo == nil, library.albums.contains(where: { $0.id == id }) else { return }
+        yearToReveal = nil
+        selection = nil
+        folder = nil
+        favoritesOnly = false
+        albumNotice = nil
+        album = id
+        preferences.set("album:" + id.uuidString, forKey: "libraryFolder")
     }
 
     func changeLibraryView(_ view: LibraryView, remember: Bool = true) {
@@ -579,6 +602,7 @@ final class Workspace: ObservableObject {
         animationControlFocused = false
         playback.stop()
         if playingOriginal { playingOriginal = false }
+        albumNotice = nil
         didRecordVisit = false
         if photo != url { fitScale = nil }
         isZooming = false
@@ -721,6 +745,11 @@ final class Workspace: ObservableObject {
         guard showingFavorites else { return }
         // A Finder session opened above the collection has its own ordering.
         guard photo == nil || browsingGrid else { return }
+        removeFromBrowsingSet(urls, rememberForUndo: false)
+    }
+
+    func didRemoveFromAlbum(_ id: UUID, urls: Set<URL>) {
+        guard album == id, photo == nil || browsingGrid else { return }
         removeFromBrowsingSet(urls, rememberForUndo: false)
     }
 

@@ -10,6 +10,7 @@ import SwiftUI
 struct PhotoTimeline: View {
     @ObservedObject var library: PhotoLibrary
     let folder: UUID?
+    let album: UUID?
     let favoritesOnly: Bool
     let filters: LibraryFilters
     let view: LibraryView
@@ -70,7 +71,8 @@ struct PhotoTimeline: View {
         .task(id: library.revision) {
             do {
                 let result = try await library.periods(in: folder, by: view == .years ? .year : .month,
-                                                       calendar: calendar, favoritesOnly: favoritesOnly, filters: filters)
+                                                       calendar: calendar, favoritesOnly: favoritesOnly, filters: filters,
+                                                       album: album)
                 try Task.checkCancellation()
                 periods = result
                 errorMessage = nil

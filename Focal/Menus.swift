@@ -47,6 +47,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.browse, "Browse This Folder…", to: file)
         add(.remove, "Remove Folder from Library", to: file)
         file.addItem(.separator())
+        model.albumActions.addCommands(to: file)
+        file.addItem(.separator())
         add(.reveal, "Reveal in Finder", to: file, key: "r")
         model.photoActions.addSharing(to: file)
         file.addItem(.separator())
@@ -114,8 +116,9 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        model.albumActions.updateAvailability(in: menu)
         model.photoActions.openWith.updateAvailability(in: menu, enabled: model.slideshow == nil &&
-                                                       !model.showingMetadataSearch && window.window?.isKeyWindow == true)
+                                                       !model.showingLibrarySheet && window.window?.isKeyWindow == true)
         let copy = #selector(NSText.copy(_:))
         if let item = menu.items.first(where: { $0.action == copy }) {
             let image = NSApp.target(forAction: copy) is FocalWindow && model.photoActions.activeURL != nil
@@ -138,7 +141,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = Action(rawValue: item.tag) else { return true }
         guard model.slideshow == nil else { return false }
-        if model.showingMetadataSearch && !([.undo, .redo].contains(action) && editingText != nil) { return false }
+        if model.showingLibrarySheet && !([.undo, .redo].contains(action) && editingText != nil) { return false }
         if action == .settings { return NSApp.modalWindow == nil && window.window?.attachedSheet == nil }
         if NSApp.keyWindow?.windowController is SettingsWindow { return action == .open || action == .add }
         switch action {

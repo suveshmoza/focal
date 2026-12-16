@@ -592,8 +592,8 @@ struct WorkspaceChecks {
         let offlineActions = resumed.photoActions
         let offlineMenu = offlineActions.contextMenu(for: otherPhoto)
         offlineMenu?.update()
-        try require(offlineActions.activeURL == nil && offlineMenu?.items.map(\.title) == ["Add to Favorites"],
-                    "An offline thumbnail offers only the catalog action")
+        try require(offlineActions.activeURL == nil && offlineMenu?.items.map(\.title) == ["Add to Favorites", "Add to Album"],
+                    "An offline thumbnail offers only catalog actions")
         offlineActions.perform(.favorite)
         try await eventually("Offline favorite did not settle") { !offlineActions.isChangingFavorites }
         try require(offline.isFavorite(otherPhoto) && offlineActions.activeURL == nil,

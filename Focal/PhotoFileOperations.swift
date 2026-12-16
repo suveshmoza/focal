@@ -93,16 +93,18 @@ final class PhotoFileOperations {
     private enum UndoStep {
         case rotation(Rotation)
         case trash(PhotoTrashBatch)
+        case albumRemoval(UUID, [AlbumMember])
     }
 
     private unowned let model: Workspace
     private var undoStack = [UndoStep]()
     private(set) var isBusy = false
-    var canUndo: Bool { !isBusy && !model.isEditing && !undoStack.isEmpty }
+    var canUndo: Bool { !isBusy && !model.isEditing && !model.albumActions.isUpdating && !undoStack.isEmpty }
     var undoTitle: String {
         guard canUndo, let step = undoStack.last else { return "Undo" }
         switch step {
         case .trash: return "Undo Move to Trash"
+        case .albumRemoval: return "Undo Remove from Album"
         case .rotation(let rotation): return rotation.direction == .left ? "Undo Rotate Left" : "Undo Rotate Right"
         }
     }
@@ -139,6 +141,17 @@ final class PhotoFileOperations {
         undoStack.removeAll {
             guard case .rotation(let rotation) = $0 else { return false }
             return rotation.target.url == url && rotation.file.matches(current)
+        }
+    }
+
+    func recordAlbumRemoval(_ members: [AlbumMember], from album: UUID) {
+        undoStack.append(.albumRemoval(album, members))
+    }
+
+    func discardAlbumRemovals(for album: UUID) {
+        undoStack.removeAll { step in
+            if case .albumRemoval(let id, _) = step { return id == album }
+            return false
         }
     }
 
@@ -245,6 +258,21 @@ final class PhotoFileOperations {
             }
             try model.saveRotation(target.edit, for: target.url)
         case .trash(let batch): restore(batch)
+        case .albumRemoval(let album, let members):
+            isBusy = true
+            model.albumNotice = nil
+            Task { [model] in
+                defer { isBusy = false }
+                do {
+                    let restored = try await model.library.restorePhotos(members, to: album)
+                    if restored != members.count {
+                        model.message("Some Photos Were Skipped", "Focal could only restore photos it could still identify in the library.")
+                    }
+                } catch {
+                    undoStack.append(step)
+                    model.message("Couldn’t Restore Photos to Album", error.localizedDescription)
+                }
+            }
         }
         undoStack.removeLast()
     }

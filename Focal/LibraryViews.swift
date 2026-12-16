@@ -3,7 +3,26 @@ import SwiftUI
 private enum SidebarSource: Hashable {
     case all
     case favorites
+    case album(UUID)
     case folder(UUID)
+}
+
+private struct AlbumRow: View {
+    let album: LibraryAlbum
+    let actions: AlbumActions
+
+    var body: some View {
+        Label(album.name, systemImage: "rectangle.stack")
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .help(album.name)
+            .contextMenu {
+                Button("Rename Album…", systemImage: "pencil") { actions.rename(album) }
+                Divider()
+                Button("Delete Album…", systemImage: "trash", role: .destructive) { actions.confirmDelete(album) }
+            }
+    }
 }
 
 struct LibrarySidebar: View {
@@ -11,11 +30,15 @@ struct LibrarySidebar: View {
     @ObservedObject var library: PhotoLibrary
 
     private var selected: Binding<SidebarSource?> {
-        Binding(get: { model.favoritesOnly ? .favorites : model.folder.map(SidebarSource.folder) ?? .all }, set: { value in
+        Binding(get: {
+            if let album = model.album { return .album(album) }
+            return model.favoritesOnly ? .favorites : model.folder.map(SidebarSource.folder) ?? .all
+        }, set: { value in
             guard let value else { return }
             switch value {
             case .all: model.chooseLibraryFolder(nil)
             case .favorites: model.chooseLibraryFolder(nil, favorites: true)
+            case .album(let id): model.chooseAlbum(id)
             case .folder(let id): model.chooseLibraryFolder(id)
             }
         })
@@ -28,6 +51,31 @@ struct LibrarySidebar: View {
                     .tag(SidebarSource.all)
                 Label("Favorites", systemImage: "heart")
                     .tag(SidebarSource.favorites)
+            }
+            Section {
+                ForEach(library.albums) { album in
+                    AlbumRow(album: album, actions: model.albumActions)
+                        .tag(SidebarSource.album(album.id))
+                }
+                if library.albums.isEmpty {
+                    Button("New Album…", systemImage: "plus", action: createAlbum)
+                        .buttonStyle(.plain)
+                        .disabled(model.selectedPhotos.isResolving || model.albumActions.isUpdating)
+                }
+            } header: {
+                HStack {
+                    Text("Albums")
+                    Spacer()
+                    if !library.albums.isEmpty {
+                        Button(action: createAlbum) {
+                            Image(systemName: "plus").frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(model.selectedPhotos.isResolving || model.albumActions.isUpdating)
+                        .help("New Album (⌘N)")
+                        .accessibilityLabel("New Album")
+                    }
+                }
             }
             Section("Folders") {
                 ForEach(library.folders) { item in
@@ -61,6 +109,10 @@ struct LibrarySidebar: View {
             .padding(.vertical, 7)
         }
         .frame(minWidth: 168)
+    }
+
+    private func createAlbum() {
+        model.albumActions.newAlbum(photos: model.libraryView == .allPhotos ? model.selectedPhotos.urls : [])
     }
 
     private func sidebarAction(_ title: LocalizedStringKey, systemImage: String,
@@ -97,11 +149,24 @@ struct FocalContent: View {
         .onChange(of: model.photo) {
             previewImage = nil
             if model.photo != nil { model.showingMetadataSearch = false }
+            model.albumRequest = nil
         }
         .sheet(isPresented: $model.showingMetadataSearch) {
             MetadataSearchSheet(model: model)
         }
+        .sheet(item: $model.albumRequest) { request in
+            AlbumNameSheet(request: request, actions: model.albumActions, library: library)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            if let notice = model.albumNotice {
+                Label(notice, systemImage: "checkmark.circle.fill")
+                    .lineLimit(1).font(.callout.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding().allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
         .overlay {
             if dropTarget {
@@ -143,13 +208,14 @@ struct FocalContent: View {
                 if model.libraryCount > 0 {
                     if model.libraryView != .allPhotos {
                         PhotoTimeline(
-                            library: library, folder: model.folder, favoritesOnly: model.favoritesOnly,
+                            library: library, folder: model.folder, album: model.album, favoritesOnly: model.favoritesOnly,
                             filters: model.filters, view: model.libraryView,
                             yearToReveal: model.yearToReveal, cellSize: model.cellSize,
                             onSelect: model.openPeriod
                         )
                         .id(model.libraryView)
                         .id(model.folder)
+                        .id(model.album)
                         .id(model.favoritesOnly)
                         .id(model.filters)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
@@ -181,6 +247,17 @@ struct FocalContent: View {
                         } else if library.isIndexing {
                             ProgressView().controlSize(.small)
                             Text("Finding photos…").foregroundStyle(.secondary)
+                        } else if model.album != nil {
+                            ContentUnavailableView {
+                                Label("Empty Album", systemImage: "rectangle.stack")
+                            } description: {
+                                Text("Select photos and choose File → Add to Album.")
+                            } actions: {
+                                Button("Browse All Photos") {
+                                    model.chooseLibraryFolder(nil)
+                                    model.changeLibraryView(.allPhotos)
+                                }
+                            }
                         } else if model.favoritesOnly {
                             ContentUnavailableView {
                                 Label("No Favorites Yet", systemImage: "heart")

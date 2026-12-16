@@ -29,6 +29,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
             }.store(in: &subscriptions)
         }
         invalidateOnChange(model.$folder)
+        invalidateOnChange(model.$album)
         invalidateOnChange(model.$favoritesOnly)
         invalidateOnChange(model.$libraryView)
         invalidateOnChange(model.$photo)
@@ -172,7 +173,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         for item in menu.items where !item.isSeparatorItem {
             if item.isSectionHeader { continue }
             if item.hasSubmenu {
-                item.isEnabled = available && !model.showingMetadataSearch && !(NSApp.keyWindow?.windowController is SettingsWindow)
+                item.isEnabled = available && !model.showingLibrarySheet && !(NSApp.keyWindow?.windowController is SettingsWindow)
                 item.state = (pendingFilters ?? model.filters).format == nil ? .off : .on
                 continue
             }
@@ -196,7 +197,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard available, !model.showingMetadataSearch, !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
+        guard available, !model.showingLibrarySheet, !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
         guard let action = menuItem.representedObject as? FilterAction else { return model.libraryView == .allPhotos }
         let filters = pendingFilters ?? model.filters
         switch action {

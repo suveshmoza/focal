@@ -54,7 +54,7 @@ final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        !model.showingMetadataSearch && (item.action != #selector(clear(_:)) || !controller.recentDocumentURLs.isEmpty)
+        !model.showingLibrarySheet && (item.action != #selector(clear(_:)) || !controller.recentDocumentURLs.isEmpty)
     }
 
     @objc private func open(_ item: NSMenuItem) {

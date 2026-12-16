@@ -249,7 +249,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(NSText.copy(_:)) { return !model.showingMetadataSearch && model.photoActions.activeURL != nil }
+        if item.action == #selector(NSText.copy(_:)) { return !model.showingLibrarySheet && model.photoActions.activeURL != nil }
         return true
     }
 
