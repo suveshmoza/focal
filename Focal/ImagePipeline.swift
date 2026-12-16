@@ -204,22 +204,45 @@ struct ImageFile {
         }
     }
 
+    // Query Image I/O once. The installed macOS version determines which
+    // camera containers can be read. Some old Canon RAW files use ".tif",
+    // which still belongs in the TIFF filter when matching by filename.
+    private static let rawTypes = (CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
+        .compactMap { UTType($0) }.filter { $0.conforms(to: .rawImage) }
+    static let rawExtensions: [String] = {
+        let tags = rawTypes.flatMap { $0.tags[.filenameExtension] ?? [] }
+        // Launch Services may be unavailable in a restricted process.
+        if tags.isEmpty {
+            return ["3fr", "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "fff", "iiq", "mos", "mrw",
+                    "nef", "nrw", "orf", "pef", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw"]
+        }
+        return Set(tags.map { $0.lowercased() }).subtracting(["tif", "tiff"]).sorted()
+    }()
+    private static let rawIdentifiers = Set(rawTypes.map(\.identifier))
+
     let source: CGImageSource
     let index: Int
     let properties: [CFString: Any]
     let uprightSize: CGSize
     let orientation: CGImagePropertyOrientation
+    let isRAW: Bool
 
     init(_ url: URL) throws {
-        guard let src = Self.openSource(url) else {
+        guard let src = Self.openSource(url),
+              let identifier = CGImageSourceGetType(src) else {
+            if Self.rawExtensions.contains(url.pathExtension.lowercased()), FileManager.default.isReadableFile(atPath: url.path) {
+                throw ImagePipeline.Failure.unsupportedRAW
+            }
             throw ImagePipeline.Failure.unreadable
         }
         let idx = CGImageSourceGetPrimaryImageIndex(src)
+        isRAW = Self.rawIdentifiers.isEmpty ? Self.rawExtensions.contains(url.pathExtension.lowercased())
+            : Self.rawIdentifiers.contains(identifier as String)
         guard idx < CGImageSourceGetCount(src),
               let props = CGImageSourceCopyPropertiesAtIndex(src, idx, nil) as? [CFString: Any],
               let w = props[kCGImagePropertyPixelWidth] as? Int, w > 0,
               let h = props[kCGImagePropertyPixelHeight] as? Int, h > 0 else {
-            throw ImagePipeline.Failure.unreadable
+            throw isRAW ? ImagePipeline.Failure.unsupportedRAW : ImagePipeline.Failure.unreadable
         }
         source = src
         index = idx
@@ -244,14 +267,24 @@ struct ImageFile {
             }
             throw ImagePipeline.Failure.unreadable
         }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
+        var options: [CFString: Any] = [
             kCGImageSourceThumbnailMaxPixelSize: target,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true
         ]
+        // Camera previews are cheap but can be tiny or have their own
+        // processing. Develop the sensor for zooming and all saved edits.
+        if thumbnail, isRAW, edit == PhotoEdit() {
+            options[kCGImageSourceCreateThumbnailFromImageIfAbsent] = true
+            if let embedded = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary),
+               max(embedded.width, embedded.height) * 2 >= target {
+                return embedded
+            }
+            options[kCGImageSourceCreateThumbnailFromImageIfAbsent] = nil
+        }
+        options[kCGImageSourceCreateThumbnailFromImageAlways] = true
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else {
-            throw ImagePipeline.Failure.unreadable
+            throw isRAW ? ImagePipeline.Failure.unsupportedRAW : ImagePipeline.Failure.unreadable
         }
         return image
     }
@@ -371,10 +404,11 @@ final class ImagePipeline: @unchecked Sendable {
         .appendingPathComponent("Focal/Thumbnails-v1", isDirectory: true))
 
     enum Failure: LocalizedError {
-        case unreadable, unsupportedExport, invalidLongEdge, webPSize, originalDestination, writing
+        case unreadable, unsupportedRAW, unsupportedExport, invalidLongEdge, webPSize, originalDestination, writing
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Focal couldn’t read this image. Check that the file is available and readable."
+            case .unsupportedRAW: return "macOS couldn’t decode this RAW photo. Check that the file is complete and your camera is supported."
             case .unsupportedExport: return "Choose JPEG, PNG, HEIC, TIFF, or WebP as the export format."
             case .invalidLongEdge: return "Enter a whole number of pixels greater than zero."
             case .webPSize: return "Set the long edge to \(WebPEncoder.maximumDimension.formatted()) pixels or less for WebP, or choose another format."
@@ -575,7 +609,7 @@ final class ImagePipeline: @unchecked Sendable {
             return try render(edit, image: CIImage(cgImage: frame), space: frame.colorSpace, export: export)
         }
         guard let raw = CGImageSourceCreateImageAtIndex(file.source, file.index, nil) else {
-            throw Failure.unreadable
+            throw file.isRAW ? Failure.unsupportedRAW : Failure.unreadable
         }
         let upright = CIImage(cgImage: raw).oriented(file.orientation)
         return try render(edit, image: upright, space: raw.colorSpace, export: export)

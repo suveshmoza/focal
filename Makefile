@@ -40,7 +40,7 @@ volume-check: $(CHECKS)/library
 $(CHECKS):
 	mkdir -p $@
 
-$(CHECKS)/images: $(IMAGE) Tests/ImageChecks.swift | $(CHECKS)
+$(CHECKS)/images: $(IMAGE) Tests/ImageChecks.swift Tests/RawChecks.swift Tests/RawFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/playback: $(IMAGE) Tests/PlaybackChecks.swift Tests/AnimationFixture.swift | $(CHECKS)

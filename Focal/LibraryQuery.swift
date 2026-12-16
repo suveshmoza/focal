@@ -16,7 +16,8 @@ enum SupportedPhotoFiles {
     }
 
     static func canRead(_ identifier: String) -> Bool {
-        readers.contains(identifier)
+        // Camera readers advertise concrete formats under a common parent.
+        identifier == UTType.rawImage.identifier || readers.contains(identifier)
     }
 }
 
@@ -121,6 +122,7 @@ struct LibraryFilters: Hashable, Sendable {
         case jpeg2000 = "JPEG 2000"
         case gif = "GIF"
         case bmp = "BMP"
+        case raw = "RAW"
 
         typealias FileType = (identifier: String, extensions: [String])
 
@@ -136,6 +138,7 @@ struct LibraryFilters: Hashable, Sendable {
             case .jpeg2000: return [("public.jpeg-2000", ["jp2", "jpf", "jpx", "j2k", "j2c"])]
             case .gif: return [(UTType.gif.identifier, ["gif"])]
             case .bmp: return [(UTType.bmp.identifier, ["bmp", "dib"])]
+            case .raw: return [(UTType.rawImage.identifier, ImageFile.rawExtensions)]
             }
         }
 
@@ -238,9 +241,15 @@ struct LibraryQuery: Hashable, Sendable {
             predicates.append(edits == .edited ? edited : "NOT " + edited)
         }
         if let format = filters.format {
-            let clauses = format.extensions.map { _ in "coalesce(filename, lower(path)) GLOB ?" }
+            // RAW has dozens of extensions. Compare the suffix once per
+            // length instead of scanning the whole name for every pattern.
+            let groups = Dictionary(grouping: format.extensions, by: \.count)
+            let clauses = groups.sorted(by: { $0.key < $1.key }).map { length, extensions in
+                let parameters = Array(repeating: "?", count: extensions.count).joined(separator: ",")
+                values.append(contentsOf: extensions.map { .text("." + $0) })
+                return "substr(coalesce(filename,lower(path)),-\(length + 1)) IN (\(parameters))"
+            }
             predicates.append("(" + clauses.joined(separator: " OR ") + ")")
-            values.append(contentsOf: format.extensions.map { .text("*." + $0) })
         }
         if let orientation = filters.orientation {
             predicates.append("orientation=?")

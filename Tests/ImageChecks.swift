@@ -259,6 +259,7 @@ struct ImageChecks {
         let disk = dir.appendingPathComponent("cache", isDirectory: true)
         let pipeline = ImagePipeline(thumbnailDirectory: disk, diskLimit: 8 * 1024)
         try await checkTones(in: dir, pipeline: pipeline)
+        try await checkRAW(in: dir, pipeline: pipeline)
         let original = dir.appendingPathComponent("original.jpg")
         try createPhoto(original, type: .jpeg, width: 128, height: 80)
         let originalBytes = try Data(contentsOf: original)
