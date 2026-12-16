@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 
 @MainActor
 private final class TestHistory: RecentPhotoHistory {
@@ -30,6 +31,33 @@ struct WorkspaceChecks {
             try require(ProcessInfo.processInfo.systemUptime < deadline, detail)
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+    }
+
+    private static func checkAdjustmentSidebar(_ model: Workspace) async throws {
+        let root = NSHostingView(rootView: PhotoEditor(model: model, image: nil).frame(width: 272))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 272, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = root
+        window.orderBack(nil)
+        defer { window.close() }
+        func controls(in view: NSView) -> [NSControl] {
+            if let control = view as? NSControl { return [control] }
+            return view.subviews.flatMap(controls)
+        }
+        func showsAllAdjustments() -> Bool {
+            root.layoutSubtreeIfNeeded()
+            let items = controls(in: root)
+            return !items.contains { $0 is NSSegmentedControl }
+                && items.filter { ($0 as? NSTextField)?.isEditable == true }.count == 7
+        }
+        try await eventually("Expected all seven adjustments in one sidebar", showsAllAdjustments)
+        let original = model.edit
+        model.beginCrop()
+        try await eventually("Show crop controls") { controls(in: root).contains { $0 is NSStepper } }
+        model.finishCrop(apply: false)
+        try await eventually("Restore all adjustments after cropping", showsAllAdjustments)
+        try require(model.edit == original && !model.canUndo, "Discarding an unchanged crop must preserve edits")
     }
 
     private static func checkExportAccessory(_ preferences: UserDefaults) throws {
@@ -413,6 +441,7 @@ struct WorkspaceChecks {
         work.beginEditing()
         work.toggleInfo()
         try require(!work.isShowingInfo, "Info should not cover the editing inspector")
+        try await checkAdjustmentSidebar(work)
         var recipe = work.edit
         recipe.exposure = 0.25
         work.updateEdit(recipe, continuous: true)
@@ -434,6 +463,19 @@ struct WorkspaceChecks {
         work.redo()
         work.redo()
         try require(work.edit == recipe && !work.canRedo, "Redo restores all edits")
+        let beforeToneAdjustments = recipe
+        recipe.highlights = -0.25
+        recipe.shadows = 0.35
+        recipe.warmth = 0.2
+        recipe.tint = -0.1
+        work.updateEdit(recipe, continuous: true)
+        recipe.tint = 0.45
+        work.updateEdit(recipe, continuous: true)
+        work.endAdjustment()
+        work.undo()
+        try require(work.edit == beforeToneAdjustments, "Undo tone adjustments without losing earlier edits")
+        work.redo()
+        try require(work.previewEdit == recipe, "Restore white balance and tone in the live preview")
         work.step(1)
         try require(work.photo?.lastPathComponent == two.lastPathComponent, "Navigation during editing")
         work.compare(true)

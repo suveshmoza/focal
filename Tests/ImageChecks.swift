@@ -96,6 +96,11 @@ struct ImageChecks {
         let file = dir.appendingPathComponent("tones.png")
         try createPhoto(file, type: .png, width: 128, height: 80, grayscale: true)
         let original = try Data(contentsOf: file)
+        let savedWarmth = PhotoEdit(warmth: 0.35)
+        let previousData = try encoder.encode(savedWarmth)
+        try check(!String(decoding: previousData, as: UTF8.self).contains("tint")
+                  && (try decoder.decode(PhotoEdit.self, from: previousData)) == savedWarmth,
+                  "Existing temperature adjustments should keep neutral tint and cache keys")
         for direction in [-1.0, 1.0] {
             for shadows in [true, false] {
                 let tones = shadows ? PhotoEdit(shadows: direction) : PhotoEdit(highlights: direction)
@@ -107,11 +112,15 @@ struct ImageChecks {
                 try check(abs(shadows ? bright : dark) <= 3 && abs(middle) <= 3,
                           "One tone adjustment changed the opposite range or middle gray")
             }
-            let tinted = try await pipeline.preview(url: file, edit: PhotoEdit(warmth: direction), pixels: 128)
-            let gray = try sample(tinted, 0.25, 0.75)
-            try check(Double(gray[0] - gray[2]) * direction > 8, "Incorrect warmth adjustment")
+            let temperature = try await pipeline.preview(url: file, edit: PhotoEdit(warmth: direction), pixels: 128)
+            let gray = try sample(temperature, 0.25, 0.75)
+            try check(Double(gray[0] - gray[2]) * direction > 8, "Incorrect temperature adjustment")
+            let tinted = try await pipeline.preview(url: file, edit: PhotoEdit(tint: direction), pixels: 128)
+            let color = try sample(tinted, 0.25, 0.75)
+            try check(Double((color[0] + color[2]) / 2 - color[1]) * direction > 8,
+                      "Tint should shift gray toward green on the left and magenta on the right")
         }
-        let edit = PhotoEdit(highlights: -0.4, shadows: 0.7, warmth: 0.8)
+        let edit = PhotoEdit(highlights: -0.4, shadows: 0.7, warmth: 0.8, tint: -0.35)
         try check(try decoder.decode(PhotoEdit.self, from: encoder.encode(edit)) == edit, "Tone settings did not persist")
         let preview = try await pipeline.preview(url: file, edit: edit, pixels: 128)
         let thumbnail = try await pipeline.thumbnail(url: file, modified: .distantPast, edit: edit, pixels: 64)

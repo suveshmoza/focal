@@ -101,7 +101,7 @@ struct PhotoEditor: View {
     }
 
     private var adjustments: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             PhotoHistogram(image: image).frame(height: 78)
             Label("Light", systemImage: "sun.max").font(.headline)
             adjustment("Exposure", \.exposure, -2...2)
@@ -113,12 +113,14 @@ struct PhotoEditor: View {
             Divider()
             Label("Color", systemImage: "camera.filters").font(.headline)
             adjustment("Saturation", \.saturation)
-            adjustment("Warmth", \.warmth)
+            adjustment("Temperature", \.warmth, ends: ("Cooler", "Warmer"))
+            adjustment("Tint", \.tint, ends: ("Green", "Magenta"))
         }
     }
 
     private func adjustment(_ title: String, _ key: WritableKeyPath<PhotoEdit, Double>,
-                            _ range: ClosedRange<Double> = -1...1) -> some View {
+                            _ range: ClosedRange<Double> = -1...1,
+                            ends: (String, String)? = nil) -> some View {
         let neutral = PhotoEdit()[keyPath: key]
         let delta = model.edit[keyPath: key] - neutral
         func change(_ value: Double, continuous: Bool) {
@@ -158,6 +160,17 @@ struct PhotoEditor: View {
             .labelsHidden()
             .accessibilityLabel(title)
             .accessibilityValue(delta.formatted(format))
+            .accessibilityHint(ends.map { "Decrease for \($0.0.lowercased()), increase for \($0.1.lowercased())." } ?? "")
+            if let ends {
+                HStack {
+                    Text(ends.0)
+                    Spacer()
+                    Text(ends.1)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            }
         }
     }
 }

@@ -20,6 +20,7 @@ struct PhotoEdit: Codable, Hashable {
     var highlights = 0.0
     var shadows = 0.0
     var warmth = 0.0
+    var tint = 0.0
 
     mutating func crop(to rect: CGRect) {
         let r = rect.standardized.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -102,7 +103,7 @@ struct PhotoEdit: Codable, Hashable {
 
 extension PhotoEdit {
     private enum CodingKeys: String, CodingKey {
-        case geometry, exposure, contrast, saturation, highlights, shadows, warmth
+        case geometry, exposure, contrast, saturation, highlights, shadows, warmth, tint
     }
 
     init(from decoder: Decoder) throws {
@@ -114,6 +115,7 @@ extension PhotoEdit {
         highlights = try values.decodeIfPresent(Double.self, forKey: .highlights) ?? 0
         shadows = try values.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
         warmth = try values.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
+        tint = try values.decodeIfPresent(Double.self, forKey: .tint) ?? 0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -126,6 +128,7 @@ extension PhotoEdit {
         if highlights != 0 { try values.encode(highlights, forKey: .highlights) }
         if shadows != 0 { try values.encode(shadows, forKey: .shadows) }
         if warmth != 0 { try values.encode(warmth, forKey: .warmth) }
+        if tint != 0 { try values.encode(tint, forKey: .tint) }
     }
 }
 
@@ -476,10 +479,12 @@ final class ImagePipeline: @unchecked Sendable {
         if edit.exposure != 0 {
             image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: edit.exposure])
         }
-        if edit.warmth != 0 {
+        if edit.warmth != 0 || edit.tint != 0 {
+            // Preserve the temperature scale of saved Warmth edits. A lower
+            // target tint moves neutral tones toward magenta in Core Image.
             image = image.applyingFilter("CITemperatureAndTint", parameters: [
                 "inputNeutral": CIVector(x: 6500, y: 0),
-                "inputTargetNeutral": CIVector(x: 6500 - edit.warmth * 1900, y: 0)
+                "inputTargetNeutral": CIVector(x: 6500 - edit.warmth * 1900, y: -edit.tint * 100)
             ])
         }
         if edit.shadows != 0 || edit.highlights != 0 {
