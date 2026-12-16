@@ -1,4 +1,24 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Finder declares all candidate types. At runtime the installed Image I/O
+/// readers determine the options for browsing, importing and filtering.
+enum SupportedPhotoFiles {
+    private static let readers = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
+    static let formats = LibraryFilters.Format.allCases.filter { !$0.supportedTypes.isEmpty }
+    private static let types = formats.flatMap(\.supportedTypes)
+    private static let extensions = Set(types.flatMap(\.extensions))
+    static let contentTypes = types.compactMap { UTType($0.identifier) }
+
+    static func contains(_ url: URL) -> Bool {
+        extensions.contains(url.pathExtension.lowercased())
+    }
+
+    static func canRead(_ identifier: String) -> Bool {
+        readers.contains(identifier)
+    }
+}
 
 enum LibrarySort: String, CaseIterable, Sendable {
     case dateTaken, dateModified, filename, fileSize
@@ -96,16 +116,31 @@ struct LibraryFilters: Hashable, Sendable {
         case png = "PNG"
         case tiff = "TIFF"
         case webP = "WebP"
+        case avif = "AVIF"
+        case jpegXL = "JPEG XL"
+        case jpeg2000 = "JPEG 2000"
+        case gif = "GIF"
+        case bmp = "BMP"
 
-        var extensions: [String] {
+        typealias FileType = (identifier: String, extensions: [String])
+
+        var types: [FileType] {
             switch self {
-            case .jpeg: return ["jpg", "jpeg", "jpe"]
-            case .heif: return ["heic", "heif"]
-            case .png: return ["png"]
-            case .tiff: return ["tif", "tiff"]
-            case .webP: return ["webp"]
+            case .jpeg: return [(UTType.jpeg.identifier, ["jpg", "jpeg", "jpe"])]
+            case .heif: return [(UTType.heic.identifier, ["heic"]), (UTType.heif.identifier, ["heif", "hif"])]
+            case .png: return [(UTType.png.identifier, ["png"])]
+            case .tiff: return [(UTType.tiff.identifier, ["tif", "tiff"])]
+            case .webP: return [(UTType.webP.identifier, ["webp"])]
+            case .avif: return [("public.avif", ["avif"])]
+            case .jpegXL: return [("public.jpeg-xl", ["jxl"])]
+            case .jpeg2000: return [("public.jpeg-2000", ["jp2", "jpf", "jpx", "j2k", "j2c"])]
+            case .gif: return [(UTType.gif.identifier, ["gif"])]
+            case .bmp: return [(UTType.bmp.identifier, ["bmp", "dib"])]
             }
         }
+
+        var supportedTypes: [FileType] { types.filter { SupportedPhotoFiles.canRead($0.identifier) } }
+        var extensions: [String] { types.flatMap(\.extensions) }
     }
 
     enum Orientation: String, CaseIterable, Sendable {

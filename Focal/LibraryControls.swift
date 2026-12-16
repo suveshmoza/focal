@@ -71,16 +71,18 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     func filterMenu() -> NSMenu {
         let menu = NSMenu(title: "Filter Photos")
         menu.delegate = self
-        func add(_ title: String, _ option: FilterAction) {
-            let item = menu.addItem(withTitle: title, action: #selector(changeFilter(_:)), keyEquivalent: "")
+        func add(_ title: String, _ option: FilterAction, to destination: NSMenu? = nil) {
+            let item = (destination ?? menu).addItem(withTitle: title, action: #selector(changeFilter(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = option
         }
         menu.addItem(.sectionHeader(title: "Status"))
         add("Favorites", .favorites)
         for status in LibraryFilters.Edits.allCases { add(status.rawValue, .edits(status)) }
-        menu.addItem(.sectionHeader(title: "File Format"))
-        for format in LibraryFilters.Format.allCases { add(format.rawValue, .format(format)) }
+        menu.addItem(.separator())
+        let formats = NSMenu(title: "File Format")
+        for format in SupportedPhotoFiles.formats { add(format.rawValue, .format(format), to: formats) }
+        menu.addItem(withTitle: formats.title, action: nil, keyEquivalent: "").submenu = formats
         menu.addItem(.sectionHeader(title: "Orientation"))
         for orientation in LibraryFilters.Orientation.allCases { add(orientation.rawValue, .orientation(orientation)) }
         menu.addItem(.separator())
@@ -169,6 +171,11 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     func menuNeedsUpdate(_ menu: NSMenu) {
         for item in menu.items where !item.isSeparatorItem {
             if item.isSectionHeader { continue }
+            if item.hasSubmenu {
+                item.isEnabled = available && !model.showingMetadataSearch && !(NSApp.keyWindow?.windowController is SettingsWindow)
+                item.state = (pendingFilters ?? model.filters).format == nil ? .off : .on
+                continue
+            }
             if let filter = item.representedObject as? FilterAction {
                 if case .favorites = filter { item.isHidden = model.favoritesOnly }
                 if case .clearMetadata = filter { item.isHidden = (pendingFilters ?? model.filters).metadata.isEmpty }

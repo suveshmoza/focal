@@ -1,0 +1,127 @@
+import AppKit
+import ImageIO
+
+// Generated from the same four-color 96 × 64 tile. The OS can read both
+// formats on Macs where Image I/O doesn't provide corresponding encoders.
+private let jpegXL = Data(base64Encoded: "/woPQSQIAAEAzABLKDZWH6wHdxIKCkYAXlAj7sagvUAQAIAkJgBeqPCMa7RwOcwCA03fBZH54/rS6T0MzAM=")!
+private let avif = Data(base64Encoded: """
+    AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAA
+    AAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAdgAAAChpaW5mAAAAAAABAAAAGmluZmUC
+    AAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAYAAAAEAAAAAQcGl4aQAAAAADCAgIAAAA
+    DGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAfm1kYXQSAAoJGBlv/tEBDQaE
+    MmcSY8PDMoEEEE8oAAAEwhFozbu71GhlWEZdcbnwp/9LbDeLRhoQSpZQneDFBmP7IfHzoP4R9FskPe4+yqHSbULI5wuQjtZN
+    2xp4Yen/qv+SZ+IJZWNXmd8svlfo/B4tS3dgCKRAG7fD
+    """, options: .ignoreUnknownCharacters)!
+
+private func sampleInput(_ ext: String) -> Data {
+    let identifier: String
+    switch ext {
+    case "avif": return avif
+    case "jxl": return jpegXL
+    case "gif": identifier = "com.compuserve.gif"
+    case "bmp", "dib": identifier = "com.microsoft.bmp"
+    case "hif": identifier = "public.heic"
+    default: identifier = "public.jpeg-2000"
+    }
+    let context = CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.setFillColor(red: 0.1, green: 0.8, blue: 0.4, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 96, height: 64))
+    let buffer = NSMutableData()
+    let output = CGImageDestinationCreateWithData(buffer, identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(output, context.makeImage()!, nil)
+    precondition(CGImageDestinationFinalize(output))
+    let data = buffer as Data
+    if ext == "dib" { return data.dropFirst(14) }
+    if ext == "j2c" || ext == "j2k" {
+        // Exercise bare codestreams in addition to JP2 containers.
+        let marker = data.range(of: Data("jp2c".utf8))!
+        return data[marker.upperBound...]
+    }
+    return data
+}
+
+@MainActor
+func checkInputFormats(in base: URL) async throws {
+    let declared = LibraryFilters.Format.allCases.flatMap(\.types)
+    let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Config/Info.plist")
+    let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as! [String: Any]
+    let documents = info["CFBundleDocumentTypes"] as! [[String: Any]]
+    let finder = documents.flatMap { $0["LSItemContentTypes"] as! [String] }
+    precondition(Set(finder) == Set(declared.map(\.identifier)), "Finder declarations out of sync")
+    let active = Set(finder.filter(SupportedPhotoFiles.canRead))
+    precondition(active == Set(SupportedPhotoFiles.contentTypes.map(\.identifier)), "Open panel out of sync")
+    precondition(!SupportedPhotoFiles.canRead("app.focal.unknown-image"))
+
+    let directory = base.appendingPathComponent("Formats", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let catalog = base.appendingPathComponent("Formats.sqlite")
+    func waitForIndex(_ library: PhotoLibrary) async throws {
+        let end = Date().addingTimeInterval(10)
+        while library.isIndexing && Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(!library.isIndexing)
+    }
+    do {
+        let original = PhotoLibrary(databaseURL: catalog, watchChanges: false)
+        original.addFolders([directory])
+        try await waitForIndex(original)
+    }
+    let pipeline = ImagePipeline()
+    let extensions = ["avif", "jxl", "jp2", "jpf", "jpx", "j2k", "j2c", "gif", "bmp", "dib", "hif"]
+    var files = [URL]()
+    for (index, ext) in extensions.enumerated() {
+        let url = directory.appendingPathComponent("Frame \(index).\(ext.uppercased())")
+        let identifier = declared.first { $0.extensions.contains(ext) }!.identifier
+        precondition(SupportedPhotoFiles.contains(url) == active.contains(identifier))
+        guard active.contains(identifier) else { continue }
+        let sample = sampleInput(ext)
+        try sample.write(to: url)
+        files.append(url)
+        let source = try ImageFile(url)
+        precondition(source.uprightSize == CGSize(width: 96, height: 64))
+        let thumbnail = try await pipeline.thumbnail(url: url, modified: .distantPast, edit: PhotoEdit(), pixels: 48)
+        precondition(thumbnail.width == 48 && thumbnail.height == 32, "Incorrect thumbnail for \(ext)")
+        let rotation = PhotoEdit(geometry: [.rotateRight])
+        let preview = try await pipeline.preview(url: url, edit: rotation, pixels: 96)
+        precondition(preview.width == 64 && preview.height == 96)
+        let copy = base.appendingPathComponent("Edited-\(ext).png")
+        try await pipeline.export(url: url, edit: rotation, to: copy)
+        let edited = try ImageFile(copy)
+        let unchanged = try Data(contentsOf: url)
+        precondition(edited.uprightSize == CGSize(width: 64, height: 96) && unchanged == sample)
+    }
+    let invalid = directory.appendingPathComponent("Unknown.txt")
+    try Data().write(to: invalid)
+    let library = PhotoLibrary(databaseURL: catalog, watchChanges: false)
+    try await waitForIndex(library)
+    let rows = library.page(in: LibraryQuery(sort: .filename, ascending: true), offset: 0, limit: 20)
+    precondition(rows.map(\.url) == files, "Restored folders should discover all newly supported formats")
+    let suite = "FocalFormatTests-\(UUID())"
+    let preferences = UserDefaults(suiteName: suite)!
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let model = Workspace(library: library, preferences: preferences)
+    precondition(model.handleDrop(files.reversed()) && model.total == files.count && model.photo == files[0])
+    model.backToLibrary()
+    precondition(model.openExternal([files[0]]))
+    let end = Date().addingTimeInterval(5)
+    while model.total != files.count && Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(model.total == files.count)
+    for url in files.dropFirst() {
+        model.step(1)
+        precondition(model.photo == url)
+    }
+    model.backToLibrary()
+
+    let bitmap = Data(sampleInput("dib"))
+    var invalidPalette = bitmap
+    invalidPalette.replaceSubrange(32..<36, with: [255, 255, 255, 255])
+    var invalidSize = bitmap
+    invalidSize.replaceSubrange(4..<8, with: [255, 255, 255, 127])
+    let corrupt = base.appendingPathComponent("Bad.dib")
+    for data in [invalidPalette, invalidSize, Data(bitmap.prefix(12)), Data(bitmap.dropLast()), Data()] {
+        try data.write(to: corrupt)
+        precondition((try? ImageFile(corrupt)) == nil)
+    }
+    print("Finder registration, \(files.count) input extensions, rescan, navigation and still exports passed.")
+}

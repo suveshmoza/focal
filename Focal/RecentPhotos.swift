@@ -38,7 +38,7 @@ final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let urls = controller.recentDocumentURLs.prefix(controller.maximumRecentDocumentCount)
+        let urls = controller.recentDocumentURLs.filter(SupportedPhotoFiles.contains).prefix(controller.maximumRecentDocumentCount)
         let counts = Dictionary(grouping: urls, by: \.lastPathComponent)
         for url in urls {
             let name = url.lastPathComponent
@@ -69,7 +69,7 @@ final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
         panel.title = "Locate Photo"
         panel.message = "Select “\(url.lastPathComponent)” to reopen it, or reconnect its drive."
         panel.directoryURL = url.deletingLastPathComponent()
-        panel.allowedContentTypes = [.jpeg, .png, .heic, .heif, .tiff, .webP]
+        panel.allowedContentTypes = SupportedPhotoFiles.contentTypes
         panel.beginSheetModal(for: window) { [weak self] response in
             if response == .OK, let chosen = panel.url { self?.model.openExternal(chosen) }
         }

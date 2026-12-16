@@ -114,14 +114,19 @@ func checkFilters() async throws {
     precondition(search.searchField.searchMenuTemplate?.item(withTitle: "Search by Metadata…") != nil)
     let button = controls.filterItem(.init("Filter"))
     let menu = button.menu
+    let formats = menu.item(withTitle: "File Format")!.submenu!
+    precondition(formats.items.map(\.title) == SupportedPhotoFiles.formats.map(\.rawValue))
     func pick(_ title: String) {
         controls.menuNeedsUpdate(menu)
         menu.update()
-        let index = menu.indexOfItem(withTitle: title)
-        precondition(index >= 0 && menu.items[index].isEnabled)
-        menu.performActionForItem(at: index)
+        let source = formats.item(withTitle: title) == nil ? menu : formats
+        source.update()
+        let index = source.indexOfItem(withTitle: title)
+        precondition(index >= 0 && source.items[index].isEnabled)
+        source.performActionForItem(at: index)
         controls.refresh()
         menu.update()
+        formats.update()
     }
     func waitForFilters() async throws {
         let deadline = Date().addingTimeInterval(5)
@@ -133,6 +138,7 @@ func checkFilters() async throws {
     model.search("Trip", immediately: true)
     model.selection = twelve
     for option in ["Favorites", "Edited", "JPEG", "Portrait"] { pick(option) }
+    precondition(formats.item(withTitle: "JPEG")?.state == .on)
     precondition(model.filters.isEmpty && model.isPreparingFilters && !model.canPlaySlideshow)
     precondition(menu.item(withTitle: "Edited")?.state == .on && menu.item(withTitle: "Portrait")?.state == .on)
     try await waitForFilters()
@@ -199,6 +205,7 @@ func checkFilters() async throws {
     precondition(!model.isPreparingFilters)
     pick("PNG")
     try await waitForFilters()
+    precondition(formats.item(withTitle: "PNG")?.state == .on && formats.item(withTitle: "JPEG")?.state == .off)
     precondition(model.filters == LibraryFilters(format: .png) && model.libraryCount == 1)
     let moved = folder.appendingPathComponent("Moved.JPG")
     try files.moveItem(at: twelve, to: moved)
@@ -206,6 +213,7 @@ func checkFilters() async throws {
     precondition(matches(.init(edits: .edited, orientation: .portrait)) == [moved, ten])
     try checkFilterMigration(in: base, photo: two, edit: rotation)
     try checkMetadataMigration(in: base, photo: ten)
+    try await checkInputFormats(in: base)
     print("Metadata search, original dimensions, capture dates, combined filters and migration passed.")
 }
 

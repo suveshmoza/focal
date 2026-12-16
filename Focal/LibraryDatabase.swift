@@ -21,14 +21,6 @@ struct LibraryFolder: Identifiable, Equatable {
     var isAvailable: Bool
 }
 
-struct SupportedPhotoFiles {
-    static let extensions = Set(LibraryFilters.Format.allCases.flatMap(\.extensions))
-
-    static func contains(_ url: URL) -> Bool {
-        extensions.contains(url.pathExtension.lowercased())
-    }
-}
-
 struct CatalogError: LocalizedError {
     let message: String
     var errorDescription: String? { message }

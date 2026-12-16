@@ -23,6 +23,11 @@
 				<string>public.png</string>
 				<string>public.tiff</string>
 				<string>org.webmproject.webp</string>
+				<string>public.avif</string>
+				<string>public.jpeg-xl</string>
+				<string>public.jpeg-2000</string>
+				<string>com.compuserve.gif</string>
+				<string>com.microsoft.bmp</string>
 			</array>
 		</dict>
 	</array>

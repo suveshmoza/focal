@@ -377,7 +377,7 @@ final class Workspace: ObservableObject {
         panel.title = "Open Photos"
         panel.allowsMultipleSelection = true
         panel.prompt = "Open"
-        panel.allowedContentTypes = [.jpeg, .png, .heic, .heif, .tiff, .webP]
+        panel.allowedContentTypes = SupportedPhotoFiles.contentTypes
         present(panel) { [weak self] in
             self?.openExternal(panel.urls)
         }
@@ -399,7 +399,7 @@ final class Workspace: ObservableObject {
             }
         }) else {
             library.statusMessage = welcome ? "Drop folders together, or drop photos to open them."
-                : "Drop JPEG, HEIC, HEIF, PNG, TIFF, or WebP photos."
+                : "Drop supported image files together. Use Add Folder… to include a folder."
             return false
         }
         library.addFolders(urls)

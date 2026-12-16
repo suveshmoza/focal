@@ -203,7 +203,7 @@ struct ImageFile {
     let orientation: CGImagePropertyOrientation
 
     init(_ url: URL) throws {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+        guard let src = Self.openSource(url) else {
             throw ImagePipeline.Failure.unreadable
         }
         let idx = CGImageSourceGetPrimaryImageIndex(src)
