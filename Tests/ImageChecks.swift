@@ -148,7 +148,7 @@ struct ImageChecks {
             ExportOptions(includeLocation: false),
             ExportOptions(includeCameraDetails: false, includeLocation: false)
         ]
-        for ext in ["jpg", "png", "heic", "tiff"] {
+        for ext in ["jpg", "png", "heic", "tiff", "webp"] {
             let copy = original.deletingLastPathComponent().appendingPathComponent("metadata." + ext)
             for options in combinations {
                 try await pipeline.export(url: original, edit: edit, to: copy, options: options)
@@ -211,15 +211,44 @@ struct ImageChecks {
 
         let transparent = dir.appendingPathComponent("transparent.png")
         try createPhoto(transparent, type: .png, width: 128, height: 80, alpha: 0.5)
-        for ext in ["png", "tiff", "heic"] {
+        for ext in ["png", "tiff", "webp", "heic"] {
             let copy = dir.appendingPathComponent("alpha." + ext)
             try await pipeline.export(url: transparent, edit: PhotoEdit(), to: copy, options: ExportOptions(maxLongEdge: 37))
             let preview = try await pipeline.preview(url: copy, edit: PhotoEdit(), pixels: 128)
             let color = try sample(preview, 0, 0, includeAlpha: true)
             try check(preview.width == 37 && preview.height == 23 && abs(color[3] - 128) <= 1, ext + " edge transparency")
         }
+        try await checkWebP(in: dir, pipeline: pipeline)
         let shared = try await pipeline.shareCopy(url: original, edit: edit, in: dir)
         try check(try ImageFile(shared).uprightSize == CGSize(width: 40, height: 128), "Share inherited a resize")
+    }
+
+    private static func checkWebP(in dir: URL, pipeline: ImagePipeline) async throws {
+        // Asymmetric gradient spanning two full encoder strips and a partial strip.
+        let w = 113, h = 173
+        let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: rgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = 4 * (y * w + x)
+                pixels[i] = UInt8(y)
+                pixels[i + 1] = UInt8(x)
+                pixels[i + 2] = UInt8(truncatingIfNeeded: x * y)
+                pixels[i + 3] = 255
+            }
+        }
+        let input = dir.appendingPathComponent("gradient.png")
+        let dest = CGImageDestinationCreateWithURL(input as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, context.makeImage()!, nil)
+        try check(CGImageDestinationFinalize(dest), "Gradient fixture")
+        let output = dir.appendingPathComponent("gradient.webp")
+        try await pipeline.export(url: input, edit: PhotoEdit(), to: output)
+        let image = try await pipeline.preview(url: output, edit: PhotoEdit(), pixels: 512)
+        try check(image.width == w && image.height == h, "WebP output size")
+        let expected = Data(bytes: pixels, count: h * w * 4)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        try check(Data(bytes: pixels, count: h * w * 4) == expected, "Lossless WebP changed pixel data")
     }
 
     static func main() async throws {

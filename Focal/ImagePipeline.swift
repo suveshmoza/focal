@@ -133,15 +133,16 @@ extension PhotoEdit {
 }
 
 enum ExportFormat: String, CaseIterable, Sendable {
-    case jpeg = "jpg", png, heic, tiff
+    case jpeg = "jpg", png, heic, tiff, webP = "webp"
 
-    var title: String { String(describing: self).uppercased() }
+    var title: String { self == .webP ? "WebP" : String(describing: self).uppercased() }
     var type: UTType {
         switch self {
         case .jpeg: return .jpeg
         case .png: return .png
         case .heic: return .heic
         case .tiff: return .tiff
+        case .webP: return .webP
         }
     }
 }
@@ -348,12 +349,13 @@ final class ImagePipeline: @unchecked Sendable {
         .appendingPathComponent("Focal/Thumbnails-v1", isDirectory: true))
 
     enum Failure: LocalizedError {
-        case unreadable, unsupportedExport, invalidLongEdge, originalDestination, writing
+        case unreadable, unsupportedExport, invalidLongEdge, webPSize, originalDestination, writing
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Focal couldn’t read this image. Check that the file is available and readable."
-            case .unsupportedExport: return "Choose JPEG, PNG, HEIC, or TIFF as the export format."
+            case .unsupportedExport: return "Choose JPEG, PNG, HEIC, TIFF, or WebP as the export format."
             case .invalidLongEdge: return "Enter a whole number of pixels greater than zero."
+            case .webPSize: return "Set the long edge to \(WebPEncoder.maximumDimension.formatted()) pixels or less for WebP, or choose another format."
             case .originalDestination: return "Choose a different filename to preserve the original photo."
             case .writing: return "The edited photo couldn’t be saved to this location."
             }
@@ -567,10 +569,7 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     private func encode(_ result: CGImage, source file: ImageFile, type: UTType, to destination: URL,
-                        export: ExportOptions? = nil) throws {
-        guard let out = CGImageDestinationCreateWithURL(destination as CFURL, type.identifier as CFString, 1, nil) else {
-            throw Failure.writing
-        }
+                        export: ExportOptions? = nil, check: () throws -> Void = {}) throws {
         var metadata: [CFString: Any] = [kCGImagePropertyOrientation: 1]
         // Sharing keeps its EXIF and GPS policy independent of the export panel.
         let options = export ?? ExportOptions()
@@ -581,13 +580,18 @@ final class ImagePipeline: @unchecked Sendable {
                 metadata[kCGImagePropertyExifDictionary] = exif
             }
             if export != nil, let tiff = file.properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
-                metadata[kCGImagePropertyTIFFDictionary] = tiff.filter {
+                let camera = tiff.filter {
                     $0.key == kCGImagePropertyTIFFMake || $0.key == kCGImagePropertyTIFFModel
                 }
+                if !camera.isEmpty { metadata[kCGImagePropertyTIFFDictionary] = camera }
             }
         }
         if options.includeLocation {
             metadata[kCGImagePropertyGPSDictionary] = file.properties[kCGImagePropertyGPSDictionary]
+        }
+        if type == .webP {
+            try WebPEncoder.write(result, metadata: metadata, to: destination, check: check)
+            return
         }
         if type == .jpeg || type == .heic {
             metadata[kCGImageDestinationLossyCompressionQuality] = Double(options.quality) / 100
@@ -598,6 +602,9 @@ final class ImagePipeline: @unchecked Sendable {
             var tiff = metadata[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
             tiff[kCGImagePropertyTIFFCompression] = 5 // Lossless LZW
             metadata[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        guard let out = CGImageDestinationCreateWithURL(destination as CFURL, type.identifier as CFString, 1, nil) else {
+            throw Failure.writing
         }
         CGImageDestinationAddImage(out, result, metadata as CFDictionary)
         guard CGImageDestinationFinalize(out) else { throw Failure.writing }
@@ -642,6 +649,10 @@ final class ImagePipeline: @unchecked Sendable {
                   ExportFormat.allCases.contains(where: { $0.type == type }) else { throw Failure.unsupportedExport }
             if let edge = options.maxLongEdge, edge <= 0 { throw Failure.invalidLongEdge }
             let file = try ImageFile(url)
+            if type == .webP {
+                let size = options.outputSize(for: edit.outputSize(for: file.uprightSize))
+                if max(size.width, size.height) > CGFloat(WebPEncoder.maximumDimension) { throw Failure.webPSize }
+            }
             let result = try self.renderOriginal(file, edit: edit, export: options)
             try token.check()
 
@@ -650,7 +661,7 @@ final class ImagePipeline: @unchecked Sendable {
                                      appropriateFor: destination, create: true)
             defer { try? fm.removeItem(at: staging) }
             let temp = staging.appendingPathComponent(destination.lastPathComponent)
-            try self.encode(result, source: file, type: type, to: temp, export: options)
+            try self.encode(result, source: file, type: type, to: temp, export: options, check: token.check)
             try token.check()
             if !replaceExisting {
                 // Batch exports and file promises have no overwrite confirmation.

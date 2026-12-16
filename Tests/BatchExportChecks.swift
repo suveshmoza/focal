@@ -99,7 +99,7 @@ func checkBatchExport(_ base: URL) async throws {
     precondition(png.properties[kCGImagePropertyGPSDictionary] != nil)
     precondition(!fm.fileExists(atPath: folder.appendingPathComponent("Lake 2.png").path))
 
-    for format: ExportFormat in [.heic, .tiff] {
+    for format: ExportFormat in [.heic, .tiff, .webP] {
         choose(accessory.format, accessory.format.indexOfItem(withTitle: format.title))
         precondition(panel.allowedContentTypes.isEmpty && accessory.selectedFormat == format)
         let batch = await BatchExport.run(targets, to: folder, format: accessory.selectedFormat, options: options)

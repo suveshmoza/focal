@@ -1067,8 +1067,14 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
                              quality: Int(quality.doubleValue.rounded()), maxLongEdge: edge)
     }
 
+    private func exceedsWebPLimit(_ options: ExportOptions) -> Bool {
+        guard selectedFormat == .webP, let editedSize else { return false }
+        let size = options.outputSize(for: editedSize)
+        return max(size.width, size.height) > CGFloat(WebPEncoder.maximumDimension)
+    }
+
     func acceptOptions() -> ExportOptions? {
-        guard let options else { return nil }
+        guard let options, !exceedsWebPLimit(options) else { return nil }
         preferences.set(options.includeCameraDetails, forKey: ExportPreferenceKey.camera)
         preferences.set(options.includeLocation, forKey: ExportPreferenceKey.location)
         if let key = selectedFormat.qualityKey { preferences.set(options.quality, forKey: key) }
@@ -1076,7 +1082,8 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
     }
 
     func panel(_ sender: Any, validate url: URL) throws {
-        if options == nil { throw ImagePipeline.Failure.invalidLongEdge }
+        guard let options else { throw ImagePipeline.Failure.invalidLongEdge }
+        if exceedsWebPLimit(options) { throw ImagePipeline.Failure.webPSize }
     }
 
     func showDimensions(_ size: CGSize?) {
@@ -1093,7 +1100,16 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
             return
         }
         dimensions.textColor = .secondaryLabelColor
+        if exceedsWebPLimit(options) {
+            dimensions.textColor = .systemRed
+            dimensions.stringValue = "Limit the long edge to \(WebPEncoder.maximumDimension.formatted()) px for WebP."
+            return
+        }
         if panel is NSOpenPanel {
+            if selectedFormat == .webP {
+                dimensions.stringValue = "Lossless WebP · Up to \(WebPEncoder.maximumDimension.formatted()) px per edge"
+                return
+            }
             dimensions.stringValue = options.maxLongEdge == nil
                 ? "Each photo includes its saved edits."
                 : "Smaller photos keep their original size."

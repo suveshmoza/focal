@@ -119,7 +119,7 @@ struct WorkspaceChecks {
         let final = ExportAccessory(panel: panel, preferences: preferences)
         try require(final.acceptOptions() == ExportOptions(includeCameraDetails: false, includeLocation: false, quality: 73),
                     "PNG should remember metadata choices without replacing JPEG quality")
-        try require(final.format.itemTitles == ["JPEG", "PNG", "HEIC", "TIFF"], "Missing export formats")
+        try require(final.format.itemTitles == ["JPEG", "PNG", "HEIC", "TIFF", "WebP"], "Missing export formats")
         panel.nameFieldStringValue = "Trip.2026.jpg"
         for (index, type) in ExportFormat.allCases.enumerated() {
             select(final.format, index)
@@ -127,6 +127,12 @@ struct WorkspaceChecks {
                         && panel.nameFieldStringValue == "Trip.2026." + type.rawValue, "Incorrect extension for " + type.title)
             try require(final.view.row(at: 1).isHidden == (type != .jpeg && type != .heic), "Unexpected quality control")
         }
+        final.showDimensions(CGSize(width: 16_383, height: 500))
+        try require(final.acceptOptions() != nil, "WebP should support 16,383 pixels")
+        final.showDimensions(CGSize(width: 16_384, height: 500))
+        try require(final.acceptOptions() == nil, "WebP must flag unsupported dimensions before saving")
+        select(final.sizePicker, 1)
+        try require(final.acceptOptions()?.maxLongEdge == 2048, "A smaller WebP export should be allowed")
         select(final.format, 2)
         final.quality.integerValue = 66
         select(final.format, 0)
