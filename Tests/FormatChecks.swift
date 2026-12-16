@@ -109,7 +109,8 @@ func checkInputFormats(in base: URL) async throws {
     precondition(model.total == files.count)
     for url in files.dropFirst() {
         model.step(1)
-        precondition(model.photo == url)
+        // FileManager may enumerate a temporary directory through its /private alias.
+        precondition(model.photo?.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path)
     }
     model.backToLibrary()
 
