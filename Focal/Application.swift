@@ -136,6 +136,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         model.$viewerBackground.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$zoom.filter { $0 != .fit }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
+        model.playback.$isPrepared.removeDuplicates().sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
         model.library.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
         // Leave Escape, Return and arrow keys to the menu or share picker while it is open.
         NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
@@ -172,7 +173,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 return nil
             }
             switch event.keyCode {
+            case 49 where !self.model.isEditing && self.model.playback.isAnimated:
+                guard !self.model.animationControlFocused, !(self.window?.firstResponder is NSControl) else { return event }
+                if !event.isARepeat { self.model.toggleImagePlayback() }
             case 48 where !self.model.isEditing:
+                if self.model.prefersPlaybackFocus { return event }
                 if !event.isARepeat { self.model.toggleImmersive() }
             case 53:
                 if event.isARepeat { return nil }
@@ -220,7 +225,14 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         model.compare(false)
     }
 
-    func windowDidResignKey(_ notification: Notification) { stopComparing() }
+    func windowDidResignKey(_ notification: Notification) {
+        stopComparing()
+        model.playback.setSuspended(true)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        model.playback.setSuspended(false)
+    }
 
     func windowWillStartLiveResize(_ notification: Notification) { photoTransition.cancel() }
 

@@ -151,6 +151,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
             item.title = model.showsFilmstrip && !model.isImmersive ? "Hide Filmstrip" : "Show Filmstrip"
             return model.photo != nil && !model.isEditing && (model.total > 1 || (model.showsFilmstrip && !model.isImmersive))
         case .immersive:
+            item.keyEquivalent = model.prefersPlaybackFocus ? "" : "\t"
             item.title = model.isImmersive ? "Exit Immersive Mode" : "Enter Immersive Mode"
             return model.photo != nil && !model.isEditing && window.window?.isKeyWindow == true
                 && window.window?.attachedSheet == nil && !(window.window?.firstResponder is NSTextView)

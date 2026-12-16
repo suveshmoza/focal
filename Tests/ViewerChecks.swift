@@ -8,6 +8,11 @@ import SwiftUI
     @Published var adjusting = false
     @Published var zooming = false
     @Published var backdrop = ViewerBackground.system
+    let playback = ImagePlaybackController()
+    @Published var visit = 0
+    @Published var playingOriginal = false
+    var autoplay = false
+    var previewCount = 0
     var fitScale: CGFloat?
     @Published var edit = PhotoEdit()
     @Published var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -18,15 +23,24 @@ import SwiftUI
 
 private struct ViewerHarness: View {
     @ObservedObject var state: ViewerState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
 
     var body: some View {
-        PhotoCanvas(url: state.url, edit: state.edit, zoom: $state.zoom, isCropping: state.cropping,
+        PhotoCanvas(url: state.url, edit: state.playingOriginal ? PhotoEdit() : state.edit,
+                    zoom: $state.zoom, isCropping: state.cropping,
                     backdrop: state.backdrop, isZooming: state.zooming, onFitScale: { _, scale in state.fitScale = scale },
                     isAdjusting: state.adjusting,
                     cropRect: state.cropRect, cropAspect: state.aspect,
-                    onCropEnded: { state.cropGestures += 1 }, onCrop: { state.cropRect = $0 },
+                    onCropEnded: { state.cropGestures += 1 }, onPreview: { _, _ in state.previewCount += 1 },
+                    onCrop: { state.cropRect = $0 },
                     photoMenu: { NSMenu(title: $0.lastPathComponent) },
-                    photoDrag: { $0.lastPathComponent as NSString })
+                    photoDrag: { $0.lastPathComponent as NSString },
+                    playback: state.playback, visit: state.visit)
+            .modifier(AnimationControls(player: state.playback, url: state.url,
+                                        hasEditedStill: state.edit != PhotoEdit(), playingOriginal: state.playingOriginal,
+                                        toggle: state.playback.togglePlayback, showStill: {}))
+            .onAppear { state.autoplay = playAnimatedImages && !reduceMotion }
     }
 }
 
@@ -169,8 +183,105 @@ private struct ViewerHarness: View {
         eventually("A failed load left a stale preview") { surface(in: hosting) == nil }
         state.url = tall
         eventually("The viewer did not recover after a failed load") { surface(in: hosting)?.transitionPhoto?.url == tall }
+        try checkAnimation(in: folder, state: state, host: hosting, still: square)
         checkBackdrop(tall)
-        print("Viewer navigation, backgrounds, failure recovery, zoom, and crop gestures passed.")
+        print("Viewer navigation, animation, backgrounds, failure recovery, zoom, and crop gestures passed.")
+    }
+
+    private static func checkAnimation(in folder: URL, state: ViewerState, host: NSView, still: URL) throws {
+        let player = state.playback
+        guard let view = surface(in: host) else { fatalError("Missing animation surface") }
+        for (name, data) in [("movie.GIF", AnimationFixture.gif()), ("movie.webp", AnimationFixture.webp()),
+                             ("misnamed.jpg", AnimationFixture.webp())] {
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url)
+            let prior = state.previewCount
+            state.url = url
+            eventually("Animation never reached the viewer") {
+                view.transitionPhoto?.url == url && player.isAnimated && player.frame != nil
+            }
+            precondition(player.isPlaying == state.autoplay, "Autoplay ignored system accessibility preferences")
+            if !state.autoplay { player.play() }
+            eventually("A decoded frame never reached the image layer") {
+                player.frameIndex > 0 && view.transitionPhoto?.image === player.frame
+            }
+            if name.hasSuffix("GIF") { checkControls(player, url: url) }
+            player.pause()
+            let paused = player.frameIndex
+            state.zoom = .actual
+            host.layoutSubtreeIfNeeded()
+            eventually("Zoom changed the paused frame") {
+                guard let photo = view.transitionPhoto, let scale = host.window?.backingScaleFactor else { return false }
+                return abs(photo.rect.width * scale - 24) < 0.01 && photo.image === player.frame
+            }
+            precondition(player.frameIndex == paused && state.previewCount == prior + 1)
+            player.play()
+            eventually("Zooming stopped playback") {
+                player.frameIndex != paused && view.transitionPhoto?.image === player.frame
+            }
+
+            // A previous release could save still edits for an animated WebP.
+            // Show them at rest, switch explicitly, then restore the edited size.
+            state.zoom = .fit
+            state.edit = PhotoEdit(geometry: [.rotateRight])
+            state.visit += 1
+            eventually("Saved still was replaced by the original animation") {
+                guard let photo = view.transitionPhoto else { return false }
+                return player.isAnimated && !player.isPlaying && photo.rect.height > photo.rect.width
+                    && photo.image !== player.frame
+            }
+            state.playingOriginal = true
+            player.play()
+            eventually("Play Original did not restore the original dimensions") {
+                guard let photo = view.transitionPhoto else { return false }
+                return player.frameIndex > 0 && photo.rect.height < photo.rect.width && photo.image === player.frame
+            }
+            state.playingOriginal = false
+            player.pause()
+            eventually("Show Edited Still kept an animation frame") {
+                guard let photo = view.transitionPhoto else { return false }
+                return photo.rect.height > photo.rect.width && photo.image !== player.frame
+            }
+            state.edit = PhotoEdit()
+            state.url = still
+            eventually("A stale animation survived navigation") {
+                view.transitionPhoto?.url == still && player.url == nil && player.frame == nil
+            }
+        }
+    }
+
+    private static func checkControls(_ player: ImagePlaybackController, url: URL) {
+        guard !NSWorkspace.shared.isVoiceOverEnabled else { return } // VoiceOver keeps controls visible.
+        // A flat canvas makes the glyph measurable independently of the image,
+        // the system glass material, and the current frame's color.
+        let host = NSHostingView(rootView: Color(.sRGB, red: 1, green: 0, blue: 0)
+            .modifier(AnimationControls(player: player, url: url, hasEditedStill: false, playingOriginal: false,
+                                        toggle: player.togglePlayback, showStill: {})))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 80), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        func visible() -> Bool {
+            host.layoutSubtreeIfNeeded()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { fatalError("No overlay") }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            for x in bitmap.pixelsWide / 2 - 14...bitmap.pixelsWide / 2 + 14 {
+                for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+                    if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                       color.redComponent < 0.8 || color.greenComponent > 0.4 { return true }
+                }
+            }
+            return false
+        }
+        eventually("Missing animation controls", visible)
+        window.makeFirstResponder(nil)
+        let deadline = ProcessInfo.processInfo.systemUptime + 2.5
+        eventually("Animation controls did not hide") { ProcessInfo.processInfo.systemUptime >= deadline && !visible() }
+        player.pause()
+        eventually("Paused playback must keep the Play button visible", visible)
     }
 
     private static func checkBackdrop(_ url: URL) {

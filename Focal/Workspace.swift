@@ -21,6 +21,12 @@ final class Workspace: ObservableObject {
     lazy var photoActions = PhotoActions(model: self)
     lazy var fileOperations = PhotoFileOperations(model: self)
     lazy var recents = RecentPhotos(model: self)
+    let playback = ImagePlaybackController()
+    var animationControlFocused = false
+    private(set) var photoVisit = 0
+    @Published var playingOriginal = false {
+        didSet { if !playingOriginal { playback.pause() } }
+    }
     private(set) var slideshow: Slideshow?
     private var didRecordVisit = false
     @Published private(set) var folder: UUID?
@@ -181,6 +187,20 @@ final class Workspace: ObservableObject {
     var pendingEdit: PhotoEdit { crop?.result ?? edit }
     var previewEdit: PhotoEdit { showingOriginal ? PhotoEdit() : (crop?.base ?? edit) }
     var canCompare: Bool { isEditing && pendingEdit != PhotoEdit() }
+
+    var prefersPlaybackFocus: Bool {
+        playback.isAnimated && (NSApp.isFullKeyboardAccessEnabled || NSWorkspace.shared.isVoiceOverEnabled)
+    }
+
+    func toggleImagePlayback() {
+        guard !isEditing, photo == playback.url, playback.isAnimated else { return }
+        if edit != PhotoEdit() && !playingOriginal {
+            playingOriginal = true
+            playback.play()
+        } else {
+            playback.togglePlayback()
+        }
+    }
 
     // Actions can outlive the current viewer or even a folder's library membership.
     func accessForAction(at url: URL) -> [ScopedAccess] {
@@ -534,6 +554,8 @@ final class Workspace: ObservableObject {
 
     private func clearNavigation() {
         endSlideshow()
+        playback.stop()
+        if playingOriginal { playingOriginal = false }
         if isImmersive { isImmersive = false }
         pendingSearch?.cancel()
         if searchInput != searchText { searchInput = searchText }
@@ -550,6 +572,10 @@ final class Workspace: ObservableObject {
     }
 
     private func show(_ url: URL) {
+        photoVisit &+= 1
+        animationControlFocused = false
+        playback.stop()
+        if playingOriginal { playingOriginal = false }
         didRecordVisit = false
         if photo != url { fitScale = nil }
         isZooming = false

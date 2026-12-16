@@ -49,6 +49,8 @@ enum PhotoZoom: Equatable, Hashable {
 
 private struct PreviewRequest: Hashable {
     let url: URL
+    let visit: Int
+    let editing: Bool
     let edit: PhotoEdit
     let viewportPixels: Int
     let retry: Int
@@ -60,6 +62,13 @@ private struct DisplayPhoto {
     let request: PreviewRequest
     let image: CGImage
     let fullSize: CGSize
+}
+
+// One weak destination survives SwiftUI updates without sending every frame
+// through the workspace, histogram, Recents or photo transition machinery.
+@MainActor
+private final class AnimationTarget {
+    weak var view: ImageSurfaceView?
 }
 
 struct PhotoCanvas: View {
@@ -78,12 +87,20 @@ struct PhotoCanvas: View {
     let onCrop: (CGRect) -> Void
     var photoMenu: ((URL) -> NSMenu?)? = nil
     var photoDrag: ((URL) -> NSPasteboardWriting?)? = nil
+    let playback: ImagePlaybackController
+    var playbackAccess: () -> [any Sendable] = { [] }
+    var visit = 0
+    var isEditing = false
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var animationTarget = AnimationTarget()
     @State private var photo: DisplayPhoto?
     @State private var loadError: (url: URL, message: String)?
     @State private var retry = 0
     @State private var progressURL: URL?
+    private var autoplay: Bool { playAnimatedImages && !reduceMotion }
 
     // Keep a single unrotated preview for the whole drag. The canvas applies
     // the angle directly, without scheduling an image decode per slider tick.
@@ -99,7 +116,8 @@ struct PhotoCanvas: View {
             let backing = max(displayScale, 1)
             let longestSide = max(geometry.size.width, geometry.size.height) * backing
             let pixels = ImagePipeline.fitPixelBudget(longestSide)
-            let request = PreviewRequest(url: url, edit: renderEdit, viewportPixels: pixels, retry: retry,
+            let request = PreviewRequest(url: url, visit: visit, editing: isEditing, edit: renderEdit,
+                                         viewportPixels: pixels, retry: retry,
                                          zoom: isCropping ? .fit : zoom, adjusting: isAdjusting)
             let fitScale = photo.flatMap { photo -> CGFloat? in
                 guard photo.request.url == url, geometry.size.width > 0, geometry.size.height > 0 else { return nil }
@@ -109,10 +127,13 @@ struct PhotoCanvas: View {
                 if let photo {
                     // Leave the last frame mounted until its replacement is ready.
                     // Never apply gestures or edits to a pending photo's placeholder.
-                    let current = photo.request.url == url
+                    let current = photo.request.url == url && photo.request.visit == visit
                     let matches = photo.request.edit.geometry == request.edit.geometry
                     let ready = !isCropping || matches
                     ImageSurface(photo: photo, url: url, zoom: $zoom, isZooming: isZooming,
+                                 animationTarget: animationTarget,
+                                 playback: current && !isEditing && edit == PhotoEdit() && photo.request.edit == edit
+                                    ? playback : nil,
                                  cropping: isCropping && ready, cropRect: cropRect, cropAspect: cropAspect,
                                  angle: matches ? (isCropping ? edit.straightenAngle : 0) : nil,
                                  onCropEnded: onCropEnded, onCrop: onCrop,
@@ -148,6 +169,10 @@ struct PhotoCanvas: View {
             // Keep the transparent title bar on the system surface so the
             // filename stays legible on white in Dark Mode and black in Light Mode.
             .background(Color(nsColor: backdrop.color), ignoresSafeAreaEdges: [])
+            .onChange(of: autoplay) { _, enabled in
+                if !enabled { playback.pause() }
+            }
+            .onDisappear { playback.stop() }
             .onChange(of: fitScale, initial: true) { _, value in onFitScale?(url, value) }
             .task(id: request) {
                 await load(request)
@@ -158,6 +183,9 @@ struct PhotoCanvas: View {
     @MainActor
     private func load(_ request: PreviewRequest) async {
         guard !Task.isCancelled else { return }
+        if let active = playback.url, active != request.url || request.editing || photo?.request.visit != request.visit {
+            playback.stop()
+        }
         loadError = nil
         do {
             // Give a live pinch priority over decoding at each intermediate scale.
@@ -182,15 +210,34 @@ struct PhotoCanvas: View {
             // Ending a drag requests the sharp version at the current zoom.
             let budget = request.adjusting ? min(1536, desired) : desired
             let pixels = max(1, Int(ceil(min(length, budget))))
-            let image = try await ImagePipeline.shared.preview(url: request.url, edit: request.edit, pixels: pixels)
+            try Task.checkCancellation()
+            if playback.url == request.url, playback.isAnimated,
+               request.edit == PhotoEdit(), photo?.request.edit == request.edit {
+                // Resizing and zooming should sharpen the displayed frame, even
+                // when paused. Loading another poster would snap back to frame 0.
+                playback.updatePixels(pixels)
+                return
+            }
+            let (image, animated) = try await ImagePipeline.shared.displayPreview(url: request.url, edit: request.edit, pixels: pixels)
             try Task.checkCancellation()
             progressURL = nil
             onPreview?(request.url, image)
             photo = DisplayPhoto(request: request, image: image, fullSize: size)
+            if !request.editing, animated || ImageFile.mayAnimate(request.url) {
+                if playback.url == request.url {
+                    playback.updatePixels(pixels)
+                } else {
+                    playback.load(url: request.url, pixels: pixels, autoplay: autoplay && request.edit == PhotoEdit(),
+                                  access: playbackAccess()) { [weak animationTarget] url, _, frame in
+                        animationTarget?.view?.presentFrame(frame, for: url)
+                    }
+                }
+            }
         } catch is CancellationError {
             return
         } catch {
             if !Task.isCancelled {
+                playback.stop()
                 photo = nil
                 loadError = (request.url, error.localizedDescription)
             }
@@ -203,6 +250,8 @@ private struct ImageSurface: NSViewRepresentable {
     let url: URL
     @Binding var zoom: PhotoZoom
     let isZooming: Bool
+    let animationTarget: AnimationTarget
+    let playback: ImagePlaybackController?
     let cropping: Bool
     let cropRect: CGRect
     let cropAspect: CGFloat?
@@ -216,6 +265,8 @@ private struct ImageSurface: NSViewRepresentable {
 
     func updateNSView(_ view: ImageSurfaceView, context: Context) {
         let current = photo.request.url == url
+        animationTarget.view = view
+        view.playback = playback
         view.onZoom = current ? { zoom = $0 } : nil
         view.onCrop = current ? onCrop : nil
         view.onCropEnded = current ? onCropEnded : nil
@@ -228,6 +279,7 @@ private struct ImageSurface: NSViewRepresentable {
 }
 
 final class ImageSurfaceView: NSView, NSDraggingSource {
+    fileprivate weak var playback: ImagePlaybackController?
     var onZoom: ((PhotoZoom) -> Void)?
     var onCrop: ((CGRect) -> Void)?
     var onCropEnded: (() -> Void)?
@@ -286,6 +338,11 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         return (imageURL, rendered, presentedRect)
     }
 
+    fileprivate func presentFrame(_ frame: CGImage, for url: URL) {
+        guard playback?.url == url, requestedURL == url, imageURL == url, !cropping else { return }
+        updateLayers(image: frame)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
         guard visibleRect.contains(point), let photo = transitionPhoto, photo.rect.contains(point) else { return nil }
@@ -339,7 +396,8 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
             if zoom == .fit { pan = .zero }
         }
         constrainPan()
-        updateLayers(image: photo.image, animateZoom: zoomChanged && !switching && !resizing)
+        let frame = playback?.url == url ? playback?.frame : nil
+        updateLayers(image: frame ?? photo.image, animateZoom: zoomChanged && !switching && !resizing)
         if cursorChanged && cropDrag == nil { window?.invalidateCursorRects(for: self) }
         setAccessibilityElement(true)
         setAccessibilityRole(.image)

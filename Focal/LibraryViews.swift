@@ -259,7 +259,7 @@ struct FocalContent: View {
             }
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    PhotoCanvas(url: url, edit: model.previewEdit, zoom: $model.zoom,
+                    PhotoCanvas(url: url, edit: model.playingOriginal ? PhotoEdit() : model.previewEdit, zoom: $model.zoom,
                                 isCropping: model.isCropping && !model.showingOriginal,
                                 backdrop: model.isEditing ? .system : model.viewerBackground,
                                 isZooming: model.isZooming, onFitScale: model.updateFitScale,
@@ -272,7 +272,15 @@ struct FocalContent: View {
                                     previewImage = image
                                     photoTransition.previewReady(url, image: image)
                                 }, onCrop: model.moveCrop,
-                                photoMenu: viewerMenu, photoDrag: viewerDrag)
+                                photoMenu: viewerMenu, photoDrag: viewerDrag,
+                                playback: model.playback, playbackAccess: { model.accessForAction(at: url) },
+                                visit: model.photoVisit, isEditing: model.isEditing)
+                        .modifier(AnimationControls(player: model.playback, url: url,
+                                                    hasEditedStill: model.edit != PhotoEdit(),
+                                                    playingOriginal: model.playingOriginal,
+                                                    toggle: model.toggleImagePlayback,
+                                                    showStill: { model.playingOriginal = false },
+                                                    onFocusChange: { model.animationControlFocused = $0 }))
                         .padding(model.isEditing ? 16 : 0)
                         .overlay(alignment: .top) {
                             if model.showingOriginal {
