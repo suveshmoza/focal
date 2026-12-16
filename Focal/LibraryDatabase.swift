@@ -133,6 +133,15 @@ final class LibraryDatabase {
                     PRIMARY KEY(path,identity)
                 ) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS favorite_identity ON favorites(identity);
+                CREATE TABLE IF NOT EXISTS albums(
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, nameKey TEXT NOT NULL UNIQUE
+                );
+                CREATE TABLE IF NOT EXISTS album_items(
+                    album TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+                    path TEXT NOT NULL, identity TEXT NOT NULL, movable INTEGER NOT NULL,
+                    PRIMARY KEY(album,path,identity)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS album_identity ON album_items(identity,path);
                 CREATE TRIGGER IF NOT EXISTS add_photo AFTER INSERT ON entries BEGIN
                     INSERT INTO photos(path,modified) VALUES(NEW.path,NEW.modified)
                     ON CONFLICT(path) DO UPDATE SET modified=excluded.modified WHERE modified != excluded.modified;
@@ -267,6 +276,26 @@ final class LibraryDatabase {
     }
 
     func setFavorite(_ favorite: Bool, for urls: [URL]) throws {
+        try withPhotoTargets(urls, adding: favorite) {
+            if favorite {
+                try exec("""
+                    INSERT OR IGNORE INTO favorites(path,identity,movable)
+                    SELECT photos.path,\(LibraryQuery.membershipIdentity),targets.movable
+                    FROM targets CROSS JOIN photos USING(path)
+                    """)
+            } else {
+                try exec("""
+                    DELETE FROM favorites WHERE (path,identity) IN (
+                        SELECT photos.path,\(LibraryQuery.membershipIdentity) FROM targets CROSS JOIN photos USING(path)
+                    )
+                    """)
+            }
+        }
+    }
+
+    // Favorites and albums identify photos the same way. The action runs
+    // in one transaction with every selected path validated against photos.
+    func withPhotoTargets(_ urls: [URL], adding: Bool, _ action: () throws -> Void) throws {
         // Stage the complete selection off the main thread before taking a
         // catalog write lock. A hard link must never lend its mark to a peer.
         try exec("CREATE TEMP TABLE targets(path TEXT PRIMARY KEY, movable INTEGER) WITHOUT ROWID")
@@ -277,7 +306,7 @@ final class LibraryDatabase {
                 try Task.checkCancellation()
                 let path = url.path
                 var info = stat()
-                let movable = favorite && lstat(path, &info) == 0 && info.st_nlink == 1
+                let movable = adding && lstat(path, &info) == 0 && info.st_nlink == 1
                 try insert.bind([.text(path), .integer(movable ? 1 : 0)])
                 try insert.step()
             }
@@ -286,20 +315,9 @@ final class LibraryDatabase {
             try Task.checkCancellation()
             let missing = try query("SELECT 1 FROM targets LEFT JOIN photos USING(path) WHERE photos.path IS NULL LIMIT 1")
             guard try !missing.step() else {
-                throw CatalogError(message: "Only photos in the library can be marked as favorites.")
+                throw CatalogError(message: "Some selected photos aren’t in the library. Add their folders to Focal first.")
             }
-            // Always drive the join from the selection, which can be a single
-            // photo in an archive of hundreds of thousands.
-            let keys = "SELECT photos.path,\(LibraryQuery.favoriteIdentity) FROM targets CROSS JOIN photos USING(path)"
-            if favorite {
-                try exec("""
-                    INSERT OR IGNORE INTO favorites(path,identity,movable)
-                    SELECT photos.path,\(LibraryQuery.favoriteIdentity),targets.movable
-                    FROM targets CROSS JOIN photos USING(path)
-                    """)
-            } else {
-                try exec("DELETE FROM favorites WHERE (path,identity) IN (\(keys))")
-            }
+            try action()
             try Task.checkCancellation()
         }
     }
@@ -322,8 +340,7 @@ final class LibraryDatabase {
     // Cache only row IDs for one filtered result. This avoids repeatedly
     // scanning filenames and memberships as a user scrolls or presses arrows.
     private func matches(_ selection: LibraryQuery) throws -> [Int]? {
-        guard selection.favoritesOnly || selection.folder != nil || !selection.search.isEmpty ||
-              !selection.filters.isEmpty else { return nil }
+        guard selection.isFiltered else { return nil }
         let stamp = try revision()
         if let cache = matchCache, cache.query == selection, cache.revision == stamp { return cache.ids }
         let ids = try matchIDs(in: selection)
@@ -403,10 +420,11 @@ final class LibraryDatabase {
     }
 
     func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar,
-                 favoritesOnly: Bool = false, filters: LibraryFilters = LibraryFilters()) throws -> [PhotoPeriod] {
+                 favoritesOnly: Bool = false, filters: LibraryFilters = LibraryFilters(),
+                 album: UUID? = nil) throws -> [PhotoPeriod] {
         // Stream the grid's covering index in one snapshot. Only the first row
         // in a period needs a URL or a calendar calculation.
-        let rows = try orderedPhotos(LibraryQuery(folder: folder, favoritesOnly: favoritesOnly, filters: filters),
+        let rows = try orderedPhotos(LibraryQuery(folder: folder, album: album, favoritesOnly: favoritesOnly, filters: filters),
                                      fields: "path,modified,coalesce(taken,modified)")
         let favorite = try query("SELECT \(LibraryQuery.isFavorite),animated FROM photos WHERE path=?")
         var result: [PhotoPeriod] = []

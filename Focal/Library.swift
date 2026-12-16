@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class PhotoLibrary: ObservableObject {
     @Published private(set) var folders: [LibraryFolder] = []
+    @Published private(set) var albums: [LibraryAlbum] = []
     @Published private(set) var revision = 0
     @Published private(set) var isIndexing = false
     @Published var statusMessage: String?
@@ -30,6 +31,7 @@ final class PhotoLibrary: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             db = try LibraryDatabase(path: databasePath)
+            albums = try database().albums()
             try restoreFolders()
             if folders.contains(where: { !$0.isAvailable }) { indexOfflineNames() }
             if watchChanges {
@@ -114,7 +116,7 @@ final class PhotoLibrary: ObservableObject {
     @discardableResult
     func prepare(_ query: LibraryQuery) async -> Int? {
         guard let db, let stamp = try? db.revision() else { return nil }
-        if query.search.isEmpty && query.filters.isEmpty && query.folder == nil && !query.favoritesOnly {
+        if !query.isFiltered {
             return try? db.count(in: query)
         }
         guard let ids = try? await withBackgroundDatabase({ try $0.matchIDs(in: query) }), !Task.isCancelled,
@@ -124,9 +126,10 @@ final class PhotoLibrary: ObservableObject {
     }
 
     func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current,
-                 favoritesOnly: Bool = false, filters: LibraryFilters = LibraryFilters()) async throws -> [PhotoPeriod] {
+                 favoritesOnly: Bool = false, filters: LibraryFilters = LibraryFilters(),
+                 album: UUID? = nil) async throws -> [PhotoPeriod] {
         try await withBackgroundDatabase {
-            try $0.periods(in: folder, by: unit, calendar: calendar, favoritesOnly: favoritesOnly, filters: filters)
+            try $0.periods(in: folder, by: unit, calendar: calendar, favoritesOnly: favoritesOnly, filters: filters, album: album)
         }
     }
 
@@ -182,6 +185,52 @@ final class PhotoLibrary: ObservableObject {
         guard !urls.isEmpty else { return }
         try await withBackgroundDatabase { try $0.setFavorite(favorite, for: urls) }
         revision += 1
+    }
+
+    @discardableResult
+    func createAlbum(named name: String, photos: [URL] = []) async throws -> LibraryAlbum {
+        let album = try await withBackgroundDatabase { try $0.createAlbum(named: name, photos: photos) }
+        albums = try database().albums()
+        revision += 1
+        return album
+    }
+
+    func renameAlbum(_ id: UUID, to name: String) async throws {
+        try await withBackgroundDatabase { try $0.renameAlbum(id, to: name) }
+        albums = try database().albums()
+        revision += 1
+    }
+
+    func deleteAlbum(_ id: UUID) async throws {
+        try await withBackgroundDatabase { try $0.deleteAlbum(id) }
+        albums = try database().albums()
+        revision += 1
+    }
+
+    func containsPhoto(_ url: URL, in album: UUID) -> Bool {
+        record(false) { try database().containsPhoto(url, in: album) }
+    }
+
+    func addPhotos(_ urls: [URL], to album: UUID) async throws {
+        guard !urls.isEmpty else { return }
+        try await withBackgroundDatabase { try $0.addPhotos(urls, to: album) }
+        revision += 1
+    }
+
+    @discardableResult
+    func removePhotos(_ urls: [URL], from album: UUID) async throws -> [AlbumMember] {
+        guard !urls.isEmpty else { return [] }
+        let removed = try await withBackgroundDatabase { try $0.removePhotos(urls, from: album) }
+        if !removed.isEmpty { revision += 1 }
+        return removed
+    }
+
+    @discardableResult
+    func restorePhotos(_ members: [AlbumMember], to album: UUID) async throws -> Int {
+        guard !members.isEmpty else { return 0 }
+        let restored = try await withBackgroundDatabase { try $0.restorePhotos(members, to: album) }
+        if restored > 0 { revision += 1 }
+        return restored
     }
 
     func savedEdit(for url: URL) -> PhotoEdit {

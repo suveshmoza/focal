@@ -174,18 +174,23 @@ struct LibraryFilters: Hashable, Sendable {
 
 struct LibraryQuery: Hashable, Sendable {
     var folder: UUID? = nil
+    var album: UUID? = nil
     var search = ""
     var sort: LibrarySort = .dateTaken
     var ascending = false
     var favoritesOnly = false
     var filters = LibraryFilters()
 
+    var isFiltered: Bool {
+        folder != nil || album != nil || !search.isEmpty || favoritesOnly || !filters.isEmpty
+    }
+
     // Removable volumes don't always supply a stable inode and volume UUID.
     // Such marks are path-local and expire when the file's signature changes.
-    static let favoriteIdentity = "coalesce(photos.identity,printf('local:%!.17g:%d',photos.modified,photos.bytes))"
+    static let membershipIdentity = "coalesce(photos.identity,printf('local:%!.17g:%d',photos.modified,photos.bytes))"
     // In a SELECT column a tuple IN may scan every favorite to check for NULL
     // on a miss. Use an indexed lookup for each visible photo instead.
-    static let isFavorite = "EXISTS (SELECT 1 FROM favorites WHERE favorites.path=photos.path AND favorites.identity=\(favoriteIdentity))"
+    static let isFavorite = "EXISTS (SELECT 1 FROM favorites WHERE favorites.path=photos.path AND favorites.identity=\(membershipIdentity))"
 
     static func normalized(_ name: String) -> String {
         if name.utf8.allSatisfy({ $0 < 128 }) { return name.lowercased() }
@@ -227,9 +232,13 @@ struct LibraryQuery: Hashable, Sendable {
     var filter: (sql: String, values: [CatalogValue]) {
         var predicates: [String] = []
         var values: [CatalogValue] = []
+        if let album {
+            predicates.append("(photos.path,\(Self.membershipIdentity)) IN (SELECT path,identity FROM album_items WHERE album=?)")
+            values.append(.text(album.uuidString))
+        }
         if favoritesOnly || filters.favoritesOnly {
             // In WHERE, tuple membership lets SQLite start with the smaller favorites table.
-            predicates.append("(photos.path,\(Self.favoriteIdentity)) IN (SELECT path,identity FROM favorites)")
+            predicates.append("(photos.path,\(Self.membershipIdentity)) IN (SELECT path,identity FROM favorites)")
         }
         if let edits = filters.edits {
             let edited = """

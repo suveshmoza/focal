@@ -68,6 +68,7 @@ struct LibraryChecks {
         try db.setFavorite(false, for: urls)
         try require(try db.count(in: favorites) == 0, "Clearing favorites left stale matches")
         print(String(format: "100,000 rows marked, checked, and unmarked in %.3f s", Date().timeIntervalSince(startMarking)))
+        try largeAlbum(in: db, urls: urls)
     }
 
     @MainActor static func periodBoundaries(_ databaseURL: URL) async throws {
@@ -133,11 +134,14 @@ struct LibraryChecks {
         try db.run("INSERT INTO folders(id,path,bookmark) VALUES('root',?,?)", [.text(base.path), .data(Data())])
         try db.run("INSERT INTO entries VALUES('root',?,100)", [.text(old.path)])
         try db.setFavorite(true, for: [old])
+        let album = try db.createAlbum(named: "Archive", photos: [old])
         try db.recordMoves([old: new], roots: [], trashing: false)
         try db.run("INSERT INTO entries VALUES('root',?,100)", [.text(new.path)])
         try require(try db.favoriteStatus(at: new.path) == true, "Explicit rename lost a path-only mark")
+        try require(try db.containsPhoto(new, in: album.id), "Explicit rename lost a path-only album membership")
         try db.run("UPDATE entries SET modified=200 WHERE path=?", [.text(new.path)])
         try require(try db.favoriteStatus(at: new.path) == false, "An unidentifiable replacement inherited a mark")
+        try require(try !db.containsPhoto(new, in: album.id), "An unidentifiable replacement inherited an album membership")
     }
 
     @MainActor static func queryAndMoves(_ base: URL) async throws {
@@ -387,15 +391,18 @@ struct LibraryChecks {
         let original = lib.folders.first!.id
         let photo = lib.page(in: nil, offset: 0, limit: 1)[0].url
         try await lib.setFavorite(true, for: [photo])
+        let album = try await lib.createAlbum(named: "On disk", photos: [photo])
         try diskImage(["detach", mount.path])
         mounted = false
         try await waitUntil({ lib.folders.first?.isAvailable == false && lib.count(in: nil) == 1 }, "Disconnected volume lost its cached index or stayed available.")
         try require(lib.isFavorite(photo) && lib.count(in: LibraryQuery(favoritesOnly: true)) == 1, "A disconnected mark disappeared")
+        try require(lib.count(in: LibraryQuery(album: album.id)) == 1, "Disconnected photo disappeared from its album")
         try attach()
         mounted = true
         try await waitUntil({ lib.folders.first?.isAvailable == true && lib.count(in: nil) == 1 }, "Volume failed to reconnect at its original mount path.")
         try require(lib.folders.first?.id == original, "Remount replaced the watched folder.")
         try require(lib.isFavorite(photo), "Reconnect lost a favorite")
+        try require(lib.containsPhoto(photo, in: album.id), "Reconnect lost album membership")
         lib.removeFolder(original)
         print("Disk-image detach and same-path remount verified.")
     }
@@ -468,6 +475,7 @@ struct LibraryChecks {
         try await migration(base)
         try pathOnlyFavorites(base)
         try await queryAndMoves(base)
+        try await albums(base)
         try await periodBoundaries(base.appendingPathComponent("periods.sqlite"))
         try largeCatalog(base.appendingPathComponent("large.sqlite"))
         if CommandLine.arguments.contains("--events") {

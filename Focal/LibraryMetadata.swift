@@ -49,15 +49,16 @@ struct CaptureProperties {
     var iso: CatalogValue = .null
 }
 
+private let membershipTables = ["favorites", "album_items"]
+
 // This object belongs to one scanner. All filesystem and Image I/O work
 // happens before opening a write transaction.
 final class CatalogIndexer {
     private let known: CatalogStatement
     private let update: CatalogStatement
     private let editsExist: CatalogStatement
-    private let favoritesExist: CatalogStatement
-    private let moveFavorite: CatalogStatement
-    private let pinFavorite: CatalogStatement
+    private let membershipsExist: CatalogStatement
+    private let memberships: [(move: CatalogStatement, pin: CatalogStatement)]
     private let attach: CatalogStatement
     private let move: CatalogStatement
     private let ambiguous: CatalogStatement
@@ -83,12 +84,17 @@ final class CatalogIndexer {
                 camera=excluded.camera,lens=excluded.lens,iso=excluded.iso,animated=excluded.animated
             """)
         editsExist = try db.query("SELECT EXISTS(SELECT 1 FROM edits) OR EXISTS(SELECT 1 FROM displaced_edits)")
-        favoritesExist = try db.query("SELECT EXISTS(SELECT 1 FROM favorites)")
-        moveFavorite = try db.query("""
-            UPDATE OR IGNORE favorites SET path=? WHERE identity=? AND movable=1 AND path!=?
-            AND (SELECT count(*) FROM favorites WHERE identity=?)=1
-            """)
-        pinFavorite = try db.query("UPDATE favorites SET movable=0 WHERE identity=? AND movable=1")
+        membershipsExist = try db.query("SELECT EXISTS(SELECT 1 FROM favorites) OR EXISTS(SELECT 1 FROM album_items)")
+        // A photo may appear in several albums. Only multiple paths for one
+        // identity make a Finder move ambiguous.
+        memberships = try membershipTables.map { table in
+            let move = try db.query("""
+                UPDATE OR IGNORE \(table) SET path=? WHERE identity=? AND movable=1 AND path!=?
+                AND (SELECT count(DISTINCT path) FROM \(table) WHERE identity=?)=1
+                """)
+            let pin = try db.query("UPDATE \(table) SET movable=0 WHERE identity=? AND movable=1")
+            return (move, pin)
+        }
         attach = try db.query("UPDATE edits SET identity=?,movable=? WHERE path=? AND identity IS NULL")
         occupant = try db.query("SELECT identity,recipe FROM edits WHERE path=?")
         displace = try db.query("""
@@ -121,8 +127,8 @@ final class CatalogIndexer {
         try exists(editsExist)
     }
 
-    func hasFavorites() throws -> Bool {
-        try exists(favoritesExist)
+    func hasMemberships() throws -> Bool {
+        try exists(membershipsExist)
     }
 
     private func exists(_ statement: CatalogStatement) throws -> Bool {
@@ -191,11 +197,11 @@ final class CatalogIndexer {
     }
 
     func write(_ metadata: CatalogMetadata, for file: CatalogFile, reconcileEdits: Bool = true,
-               reconcileFavorites: Bool = true) throws {
+               reconcileMemberships: Bool = true) throws {
         let path = CatalogValue.text(file.path)
         if let identity = file.identity {
             try reconcile(path, identity: identity, movable: file.movable, reconcileEdits: reconcileEdits,
-                          reconcileFavorites: reconcileFavorites)
+                          reconcileMemberships: reconcileMemberships)
         }
         // A rename or volume reconnect may just have recovered an existing
         // recipe. Classify the rendered photo, keeping the original size too.
@@ -220,15 +226,13 @@ final class CatalogIndexer {
     }
 
     private func reconcile(_ path: CatalogValue, identity: String, movable: Bool,
-                           reconcileEdits: Bool, reconcileFavorites: Bool) throws {
+                           reconcileEdits: Bool, reconcileMemberships: Bool) throws {
         let key = CatalogValue.text(identity)
-        if reconcileFavorites {
-            if movable {
-                try moveFavorite.bind([path, key, path, key])
-                try moveFavorite.step()
-            } else {
-                try pinFavorite.bind([key])
-                try pinFavorite.step()
+        if reconcileMemberships {
+            for pair in memberships {
+                let statement = movable ? pair.move : pair.pin
+                try statement.bind(movable ? [path, key, path, key] : [key])
+                try statement.step()
             }
         }
         guard reconcileEdits else { return }
@@ -295,19 +299,23 @@ extension LibraryDatabase {
             """)
         // A Focal rename identifies the exact path even for hard links. Keep
         // marks at their original path while in Trash so Undo restores them.
-        let moveFavorite = try query("""
-            UPDATE OR IGNORE favorites SET path=? WHERE path=? AND identity=coalesce(?,
-                (SELECT \(LibraryQuery.favoriteIdentity) FROM photos WHERE path=? AND identity IS NULL))
-            """)
+        let moveMemberships = try membershipTables.map { table in
+            try query("""
+                UPDATE OR IGNORE \(table) SET path=? WHERE path=? AND identity=coalesce(?,
+                    (SELECT \(LibraryQuery.membershipIdentity) FROM photos WHERE path=? AND identity IS NULL))
+                """)
+        }
         let add = try query("INSERT OR REPLACE INTO entries(folder,path,modified) VALUES(?,?,?)")
         try transaction {
             for (source, destination) in changes {
                 let key = identities[destination].map(CatalogValue.text) ?? .null
                 if !trashing {
                     // With no file ID, use the cached signature before deleting
-                    // the source. The destination must match it to show a heart.
-                    try moveFavorite.bind([.text(destination.path), .text(source.path), key, .text(source.path)])
-                    try moveFavorite.step()
+                    // the source. The destination must match it to retain membership.
+                    for move in moveMemberships {
+                        try move.bind([.text(destination.path), .text(source.path), key, .text(source.path)])
+                        try move.step()
+                    }
                 }
                 try remove.bind([.text(source.path)])
                 try remove.step()

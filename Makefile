@@ -4,6 +4,7 @@ BUILD := .build
 CHECKS := $(BUILD)/checks
 SWIFTC := xcrun swiftc -O -swift-version 5 -module-cache-path $(CHECKS)/modules
 LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift Focal/LibraryQuery.swift Focal/LibraryMetadata.swift Focal/PhotoSelection.swift
+LIBRARY += Focal/LibraryAlbums.swift
 IMAGE := Focal/ImagePipeline.swift Focal/WebPEncoder.swift Focal/BitmapSource.swift Focal/ImagePlayback.swift
 VIEWER := Focal/CropSelection.swift Focal/ImageViewer.swift Focal/PlaybackStyle.swift Focal/AnimationControls.swift
 WORKSPACE := $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/LibraryControls.swift Focal/MetadataSearch.swift Focal/RecentPhotos.swift Focal/PhotoFileOperations.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Focal/PhotoActions.swift Focal/PhotoShare.swift
@@ -49,7 +50,7 @@ $(CHECKS)/playback: $(IMAGE) Tests/PlaybackChecks.swift Tests/AnimationFixture.s
 $(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift | $(CHECKS)
+$(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift Tests/AlbumChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/workspace: $(WORKSPACE) Tests/WorkspaceChecks.swift Tests/FilmstripChecks.swift Tests/SettingsChecks.swift Tests/SlideshowChecks.swift Tests/FilterChecks.swift Tests/StraightenChecks.swift Tests/FormatChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
