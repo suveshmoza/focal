@@ -14,6 +14,8 @@ Open `dist/Focal.app`. On the welcome screen, click **Choose Folders…** or dra
 
 To view photos without adding their folders to the library, drag them into the window, click **Open Photos…**, or use **Open With → Focal** in Finder.
 
+Focal opens JPEG, HEIC, HEIF (including `.hif`), PNG, TIFF, WebP, GIF, AVIF, JPEG XL, JPEG 2000, and BMP (including `.dib`). Available formats depend on the image decoders in your version of macOS. Choose **View → Filter → File Format** to see the formats available on your Mac.
+
 ## Using Focal
 
 Right-click a photo for quick actions. While editing, choose **Done** or **Cancel** to return to these actions.
@@ -31,6 +33,8 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Thumbnail names | Toggle **View → Show Filenames**. Hover over any thumbnail to see its name. | — |
 | Select photos | Command-click individual photos or Shift-click a range. | <kbd>⌘A</kbd> selects all results |
 | Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
+| Animated GIF and WebP | Open a thumbnail with a play badge. Use the button below the photo to pause, resume, or replay. Autoplay follows your Mac’s animation and Reduce Motion settings. | <kbd>Space</kbd> |
+| Edit a frame | Pause on a frame and choose **Edit Current Frame…**. Save a separate PNG to open it in the editor. For a WebP with an existing still edit, choose **Play Original** to see the animation. | <kbd>⌘E</kbd> |
 | Filmstrip | Choose **View → Show Filmstrip**. Scroll over the strip or click a thumbnail to bring that photo to the center. | <kbd>⌥⌘S</kbd> |
 | Immersive mode | Press Tab in the viewer to hide the controls. Browse with the arrow keys and zoom as usual. Press Tab or Escape to restore the previous layout. | <kbd>Tab</kbd> |
 | Slideshow | Choose **View → Play Slideshow** to play selected photos or the current view in full screen. Move the pointer to change the timing, shuffle, or repeat. | <kbd>⌥⌘P</kbd> starts · <kbd>Space</kbd> pauses or resumes · <kbd>Esc</kbd> exits |
@@ -54,6 +58,8 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Reveal in Finder | Choose **File → Reveal in Finder** to locate the selected originals. | <kbd>⌘R</kbd> |
 
 Focal may ask for folder access before renaming or moving files. Removing a folder from the library leaves its files in place. If Undo can’t restore a photo, open Trash in Finder and choose **File → Put Back**.
+
+For animations, **Copy Image**, **Print**, and **Export Current Frame…** use the frame on screen. Grid actions and batch exports use the first frame. Sharing or dragging an animation sends the original file. To rotate a frame, save it with **Edit Current Frame…** first.
 
 Each export starts at original size. A long edge limit only reduces larger photos. For WebP, each side must be 16,383 pixels or less. Focal remembers JPEG and HEIC quality separately. Both metadata options start enabled and also apply to edited copies created by dragging or using **Open With**. Unedited files you drag out and photos you share can include camera details and GPS location. Focal shares edited photos as JPEG and uses PNG to preserve transparency.
 
