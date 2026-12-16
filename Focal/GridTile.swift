@@ -31,6 +31,8 @@ private final class GridTileView: NSView {
     private var animationBadge: NSImageView?
     private var isAnimated = false
     private var heart: NSImageView?
+    private var rawBadge: NSTextField?
+    private(set) var isRAW = false
     var openPhoto: (() -> Void)?
     var photoMenu: (() -> NSMenu?)?
 
@@ -65,6 +67,12 @@ private final class GridTileView: NSView {
         heart?.frame = NSRect(x: 5, y: offset + 5, width: 20, height: 20)
         animationBadge?.frame = NSRect(x: bounds.maxX - 25, y: bounds.maxY - 25, width: 20, height: 20)
         animationBadge?.isHidden = !isAnimated || surface.frame.width < 64
+        if let rawBadge {
+            rawBadge.setFrameOrigin(NSPoint(x: bounds.maxX - rawBadge.frame.width - 5,
+                                            y: bounds.maxY - rawBadge.frame.height - 5))
+            // The same cells are used for the filmstrip's much smaller thumbnails.
+            rawBadge.isHidden = !isRAW || surface.frame.width < 64
+        }
         unavailable.frame = NSRect(x: surface.frame.midX - 10, y: surface.frame.midY - 10, width: 20, height: 20)
         caption.frame = NSRect(x: 2, y: 1, width: max(0, bounds.width - 4), height: 17)
     }
@@ -93,6 +101,27 @@ private final class GridTileView: NSView {
     func showFavorite(_ marked: Bool) {
         if marked && heart == nil { heart = makeBadge("heart.fill") }
         heart?.isHidden = !marked
+    }
+
+    func showRAW(_ raw: Bool) {
+        guard raw != isRAW else { return }
+        isRAW = raw
+        if raw && rawBadge == nil {
+            let badge = NSTextField(labelWithString: "RAW")
+            badge.font = .systemFont(ofSize: 10, weight: .semibold)
+            badge.textColor = .white
+            badge.alignment = .center
+            badge.sizeToFit()
+            badge.frame.size.width += 6
+            badge.wantsLayer = true
+            badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
+            badge.layer?.cornerRadius = 4
+            badge.setAccessibilityElement(false)
+            addSubview(badge)
+            rawBadge = badge
+        }
+        rawBadge?.isHidden = !raw
+        needsLayout = true
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -186,9 +215,10 @@ final class GridPhotoTile: NSCollectionViewItem {
         }
         let name = item.url.lastPathComponent
         let samePhoto = request?.url == item.url
+        if !samePhoto { tile.showRAW(ImageFile.rawExtensions.contains(item.url.pathExtension.lowercased())) }
         tile.showFavorite(item.isFavorite)
         tile.showAnimation(item.isAnimated)
-        let label = item.isAnimated ? name + ", Animated" : name
+        let label = tile.isRAW ? name + ", RAW" : item.isAnimated ? name + ", Animated" : name
         tile.setAccessibilityLabel(item.isFavorite ? label + ", Favorite" : label)
         guard next != request else { return }
         task?.cancel()
@@ -228,6 +258,7 @@ final class GridPhotoTile: NSCollectionViewItem {
         tile.photoMenu = nil
         tile.showFavorite(false)
         tile.showAnimation(false)
+        tile.showRAW(false)
         tile.unavailable.isHidden = true
         tile.caption.stringValue = ""
         tile.toolTip = nil

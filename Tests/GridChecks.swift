@@ -367,12 +367,46 @@ private struct GridHarness: View {
         key(53, "\u{1b}", in: collection, window: window)
         spin(for: 0.05)
         precondition(interaction.selectedPhotos.count == 0 && collection.selectionIndexPaths.isEmpty)
+        checkRAWBadge(in: pane, folder: imageFolder, pipeline: pipeline)
         checkAnimationBadge(in: pane, folder: imageFolder, pipeline: pipeline)
         let sorted = elapsed.sorted()
         let p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
         print(String(format: "Warm catalog open to first drawable thumbnail in a new window: %.3f s.", windowSeconds))
         print(String(format: "%d synthetic rows, %d AppKit scroll jumps, up to %d visible tiles, median %.2f ms, p95 %.2f ms (main-thread scroll/layout; thumbnail decoding is asynchronous).",
                      total, elapsed.count, maxVisible, sorted[sorted.count / 2], p95))
+    }
+
+    @MainActor static func checkRAWBadge(in pane: NSView, folder: URL, pipeline: ImagePipeline) {
+        let tile = GridPhotoTile()
+        pane.addSubview(tile.view)
+        defer { tile.clear(); tile.view.removeFromSuperview() }
+        let raw = PhotoItem(url: folder.appendingPathComponent("Trip.DNG"), modified: .distantPast, isFavorite: true)
+        let png = PhotoItem(url: url(0, folder), modified: .distantPast)
+        func display(_ item: PhotoItem, side: CGFloat, caption: Bool = false) {
+            tile.view.frame = NSRect(x: 0, y: 0, width: side, height: side + (caption ? GridPhotoTile.captionHeight : 0))
+            tile.display(item, edit: PhotoEdit(), pixels: 128, pipeline: pipeline, showsFilenames: caption) { }
+            tile.view.layoutSubtreeIfNeeded()
+        }
+        func badges() -> [NSTextField] {
+            tile.view.subviews.compactMap { $0 as? NSTextField }.filter { $0.stringValue == "RAW" }
+        }
+        display(png, side: 100)
+        precondition(badges().isEmpty, "Ordinary thumbnails should not allocate a RAW badge")
+        display(raw, side: 100)
+        guard let badge = badges().first else { fatalError("Missing RAW badge with filenames hidden") }
+        precondition(!badge.isHidden && !badge.isAccessibilityElement())
+        precondition(tile.view.accessibilityLabel() == "Trip.DNG, RAW, Favorite")
+        precondition(badge.frame.maxX == 95 && badge.frame.maxY == 95)
+        display(raw, side: 48)
+        precondition(badge.isHidden, "The badge must not obscure filmstrip thumbnails")
+        display(raw, side: 140, caption: true)
+        precondition(!badge.isHidden && badge.frame.maxX == 135 && badge.frame.maxY == tile.view.bounds.maxY - 5)
+        display(png, side: 140)
+        precondition(badge.isHidden && tile.view.accessibilityLabel() == "000000.png")
+        display(raw, side: 140)
+        precondition(!badge.isHidden && badges().count == 1)
+        tile.prepareForReuse()
+        precondition(badge.isHidden && tile.view.accessibilityLabel() == nil)
     }
 
     @MainActor static func checkAnimationBadge(in pane: NSView, folder: URL, pipeline: ImagePipeline) {
