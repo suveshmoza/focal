@@ -35,6 +35,13 @@ struct PhotoInfoChecks {
         precondition(camera["Camera"] == "Focal 1" && camera["Lens"] == "Prime" && camera["Taken"] != nil)
         precondition(camera["Aperture"] == "ƒ/2" && camera["Focal length"] == "35 mm")
         precondition(camera["Shutter"] == "1/125 s" && camera["ISO"] == "200")
+        let alternate = CameraMetadata([kCGImagePropertyExifDictionary: [
+            kCGImagePropertyExifISOSpeed: 640,
+            kCGImagePropertyExifLensMake: " Focal ",
+            kCGImagePropertyExifLensModel: "Prime"
+        ] as [CFString: Any]])
+        precondition(alternate.iso == 640 && alternate.lens == "Focal Prime",
+                     "Metadata search and Info must agree on lens make and fallback ISO")
         let unchanged = try Data(contentsOf: original)
         precondition(unchanged == bytes)
 

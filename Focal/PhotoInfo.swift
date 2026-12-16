@@ -32,11 +32,8 @@ actor PhotoInfoReader {
     }
 
     private func cameraDetails(_ properties: [CFString: Any]) -> [(String, String)] {
-        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
-        let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-        func text(_ value: Any?) -> String {
-            (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        }
+        let metadata = CameraMetadata(properties)
+        let exif = metadata.exif
         func number(_ key: CFString) -> Double? {
             guard let value = (exif[key] as? NSNumber)?.doubleValue, value.isFinite, value > 0 else { return nil }
             return value
@@ -53,13 +50,8 @@ actor PhotoInfoReader {
                 rows.append(("Taken", date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: .gmt))))
             }
         }
-        let make = text(tiff[kCGImagePropertyTIFFMake])
-        let model = text(tiff[kCGImagePropertyTIFFModel])
-        let camera = model.lowercased().hasPrefix(make.lowercased()) ? model
-            : [make, model].filter { !$0.isEmpty }.joined(separator: " ")
-        if !camera.isEmpty { rows.append(("Camera", camera)) }
-        let lens = text(exif[kCGImagePropertyExifLensModel])
-        if !lens.isEmpty { rows.append(("Lens", lens)) }
+        if !metadata.camera.isEmpty { rows.append(("Camera", metadata.camera)) }
+        if !metadata.lens.isEmpty { rows.append(("Lens", metadata.lens)) }
         if let focal = number(kCGImagePropertyExifFocalLength) {
             rows.append(("Focal length", "\(focal.formatted(decimal)) mm"))
         }
@@ -72,7 +64,7 @@ actor PhotoInfoReader {
                 ? "1/\(rate.rounded().formatted(decimal))" : seconds.formatted(decimal)
             rows.append(("Shutter", "\(shutter) s"))
         }
-        if let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first, iso > 0 {
+        if let iso = metadata.iso {
             rows.append(("ISO", String(iso)))
         }
         return rows

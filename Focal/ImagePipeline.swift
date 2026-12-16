@@ -101,6 +101,30 @@ struct ExportOptions: Equatable, Sendable {
     }
 }
 
+/// Use the same camera names and sensitivity in Info and library searches.
+struct CameraMetadata {
+    let camera: String
+    let lens: String
+    let iso: Int?
+    let exif: [CFString: Any]
+
+    init(_ properties: [CFString: Any]) {
+        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        func name(_ make: Any?, _ model: Any?) -> String {
+            let brand = (make as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let model = (model as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if brand.isEmpty || model.lowercased().hasPrefix(brand.lowercased()) { return model }
+            return model.isEmpty ? brand : brand + " " + model
+        }
+        camera = name(tiff[kCGImagePropertyTIFFMake], tiff[kCGImagePropertyTIFFModel])
+        lens = name(exif[kCGImagePropertyExifLensMake], exif[kCGImagePropertyExifLensModel])
+        let rating = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first
+        let speed = exif[kCGImagePropertyExifISOSpeed] as? Int
+        iso = [rating, speed].compactMap { $0 }.first { $0 > 0 }
+    }
+}
+
 struct ImageFile {
     let source: CGImageSource
     let index: Int
