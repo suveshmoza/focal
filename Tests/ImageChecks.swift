@@ -97,12 +97,16 @@ struct ImageChecks {
         try createPhoto(file, type: .png, width: 128, height: 80, grayscale: true)
         let original = try Data(contentsOf: file)
         for direction in [-1.0, 1.0] {
-            let tones = PhotoEdit(highlights: direction, shadows: -direction)
-            let image = try await pipeline.preview(url: file, edit: tones, pixels: 128)
-            let dark = try sample(image, 0.25, 0.25)[0]
-            let bright = try sample(image, 0.75, 0.25)[0]
-            try check(Double(dark - 64) * -direction > 8, "Incorrect shadow adjustment")
-            try check(Double(bright - 191) * direction > 8, "Incorrect highlight adjustment")
+            for shadows in [true, false] {
+                let tones = shadows ? PhotoEdit(shadows: direction) : PhotoEdit(highlights: direction)
+                let image = try await pipeline.preview(url: file, edit: tones, pixels: 128)
+                let dark = try sample(image, 0.25, 0.25)[0] - 64
+                let bright = try sample(image, 0.75, 0.25)[0] - 191
+                let middle = try sample(image, 0.25, 0.75)[0] - 128
+                try check(Double(shadows ? dark : bright) * direction > 8, "Tone slider direction")
+                try check(abs(shadows ? bright : dark) <= 3 && abs(middle) <= 3,
+                          "One tone adjustment changed the opposite range or middle gray")
+            }
             let tinted = try await pipeline.preview(url: file, edit: PhotoEdit(warmth: direction), pixels: 128)
             let gray = try sample(tinted, 0.25, 0.75)
             try check(Double(gray[0] - gray[2]) * direction > 8, "Incorrect warmth adjustment")
