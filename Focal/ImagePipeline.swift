@@ -196,6 +196,14 @@ struct CameraMetadata {
 }
 
 struct ImageFile {
+    // Only these containers need a frame-count check before offering playback.
+    static func mayAnimate(_ url: URL) -> Bool {
+        switch url.pathExtension.lowercased() {
+        case "gif", "webp": return true
+        default: return false
+        }
+    }
+
     let source: CGImageSource
     let index: Int
     let properties: [CFString: Any]
@@ -220,13 +228,25 @@ struct ImageFile {
         uprightSize = orientation.rawValue >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
     }
 
-    func preview(_ pixels: Int, edit: PhotoEdit, maximumSourcePixels: Int? = nil) throws -> CGImage {
+    func preview(_ pixels: Int, edit: PhotoEdit, thumbnail: Bool = false,
+                 check: () throws -> Void = {}) throws -> CGImage {
         let output = edit.outputSize(for: uprightSize)
         let ratio = min(1, CGFloat(max(1, pixels)) / max(output.width, output.height))
         let sourcePixels = Int(ceil(ratio * max(uprightSize.width, uprightSize.height)))
+        // Bound source decoding for tiny crops requested by the grid.
+        let target = thumbnail ? min(sourcePixels, max(2048, pixels * 3)) : sourcePixels
+        if isAnimated {
+            // The native thumbnail cache can hold many full animation frames.
+            // Keep just the first readable frame as the static poster.
+            for index in 0..<CGImageSourceGetCount(source) {
+                try check()
+                if let frame = try? animationFrame(at: index, pixels: target) { return frame }
+            }
+            throw ImagePipeline.Failure.unreadable
+        }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(1, min(sourcePixels, maximumSourcePixels ?? sourcePixels)),
+            kCGImageSourceThumbnailMaxPixelSize: target,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true
         ]
@@ -337,7 +357,9 @@ private final class PreviewSource {
     let image: CGImage
     let pixels: Int
     let fullLength: Int
-    init(image: CGImage, pixels: Int, fullLength: Int) {
+    let isAnimated: Bool
+    init(image: CGImage, pixels: Int, fullLength: Int, isAnimated: Bool) {
+        self.isAnimated = isAnimated
         self.fullLength = fullLength
         self.image = image
         self.pixels = pixels
@@ -409,7 +431,7 @@ final class ImagePipeline: @unchecked Sendable {
                 return hit
             }
             let file = try ImageFile(url)
-            let decoded = try file.preview(pixels, edit: edit, maximumSourcePixels: max(2048, pixels * 3))
+            let decoded = try file.preview(pixels, edit: edit, thumbnail: true, check: token.check)
             try token.check()
             let result = try self.apply(edit, to: decoded)
             self.thumbnails.setObject(result, forKey: key, cost: result.bytesPerRow * result.height)
@@ -424,10 +446,14 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func preview(url: URL, edit: PhotoEdit, pixels: Int) async throws -> CGImage {
+        try await displayPreview(url: url, edit: edit, pixels: pixels).image
+    }
+
+    func displayPreview(url: URL, edit: PhotoEdit, pixels: Int) async throws -> (image: CGImage, isAnimated: Bool) {
         try await perform(priority: .veryHigh) { token in
             let decoded = try self.previewSource(url: url, edit: edit, pixels: pixels, token: token)
             try token.check()
-            return try self.apply(edit, to: decoded)
+            return (try self.apply(edit, to: decoded.image), decoded.isAnimated)
         }
     }
 
@@ -441,7 +467,7 @@ final class ImagePipeline: @unchecked Sendable {
         }
     }
 
-    private func previewSource(url: URL, edit: PhotoEdit, pixels: Int, token: WorkCancellation) throws -> CGImage {
+    private func previewSource(url: URL, edit: PhotoEdit, pixels: Int, token: WorkCancellation) throws -> PreviewSource {
         var geometryOnly = PhotoEdit()
         geometryOnly.geometry = edit.geometry
         // A slide may disappear or change between prefetch and display. A URL
@@ -454,19 +480,18 @@ final class ImagePipeline: @unchecked Sendable {
         // A nearby prefetched decode can serve a smaller viewport immediately.
         if let cached = previewSources.object(forKey: key) {
             let effective = min(wanted, cached.fullLength)
-            if cached.pixels >= effective, cached.pixels - effective <= effective { return cached.image }
+            if cached.pixels >= effective, cached.pixels - effective <= effective { return cached }
         }
         let file = try ImageFile(url)
-        let decoded = try file.preview(wanted, edit: edit)
+        let decoded = try file.preview(wanted, edit: edit, check: token.check)
         try token.check()
         let cost = decoded.bytesPerRow * decoded.height
-        if cost <= previewSources.totalCostLimit {
-            let size = edit.outputSize(for: file.uprightSize)
-            let fullLength = Int(max(size.width, size.height))
-            previewSources.setObject(PreviewSource(image: decoded, pixels: min(wanted, fullLength),
-                                                   fullLength: fullLength), forKey: key, cost: cost)
-        }
-        return decoded
+        let size = edit.outputSize(for: file.uprightSize)
+        let fullLength = Int(max(size.width, size.height))
+        let preview = PreviewSource(image: decoded, pixels: min(wanted, fullLength),
+                                    fullLength: fullLength, isAnimated: file.isAnimated)
+        if cost <= previewSources.totalCostLimit { previewSources.setObject(preview, forKey: key, cost: cost) }
+        return preview
     }
 
     private func transformed(_ edit: PhotoEdit, input: CIImage) -> CIImage {
@@ -526,8 +551,8 @@ final class ImagePipeline: @unchecked Sendable {
         return try render(edit, image: CIImage(cgImage: input), space: input.colorSpace)
     }
 
-    private func render(_ edit: PhotoEdit, image: CIImage, space: CGColorSpace?,
-                        export: ExportOptions? = nil) throws -> CGImage {
+    func render(_ edit: PhotoEdit, image: CIImage, space: CGColorSpace?,
+                export: ExportOptions? = nil) throws -> CGImage {
         var output = transformed(edit, input: image)
         let original = output.extent.size
         if let size = export?.outputSize(for: original), size != original {
@@ -543,21 +568,28 @@ final class ImagePipeline: @unchecked Sendable {
         return cg
     }
 
-    private func renderOriginal(_ file: ImageFile, edit: PhotoEdit, export: ExportOptions? = nil) throws -> CGImage {
-        guard let raw = CGImageSourceCreateImageAtIndex(file.source, file.index, nil) else { throw Failure.unreadable }
+    private func renderOriginal(_ file: ImageFile, edit: PhotoEdit, frameIndex: Int? = nil,
+                                export: ExportOptions? = nil) throws -> CGImage {
+        if let frameIndex {
+            let frame = try file.animationFrame(at: frameIndex)
+            return try render(edit, image: CIImage(cgImage: frame), space: frame.colorSpace, export: export)
+        }
+        guard let raw = CGImageSourceCreateImageAtIndex(file.source, file.index, nil) else {
+            throw Failure.unreadable
+        }
         let upright = CIImage(cgImage: raw).oriented(file.orientation)
         return try render(edit, image: upright, space: raw.colorSpace, export: export)
     }
 
-    func printImage(url: URL, edit: PhotoEdit) async throws -> CGImage {
+    func printImage(url: URL, edit: PhotoEdit, frameIndex: Int? = nil) async throws -> CGImage {
         try await perform(priority: .high) { _ in
-            try self.renderOriginal(ImageFile(url), edit: edit)
+            try self.renderOriginal(ImageFile(url), edit: edit, frameIndex: frameIndex)
         }
     }
 
-    func clipboardPNG(url: URL, edit: PhotoEdit) async throws -> Data {
+    func clipboardPNG(url: URL, edit: PhotoEdit, frameIndex: Int? = nil) async throws -> Data {
         try await perform(priority: .high) { token in
-            let image = try self.renderOriginal(ImageFile(url), edit: edit)
+            let image = try self.renderOriginal(ImageFile(url), edit: edit, frameIndex: frameIndex)
             try token.check()
             let data = NSMutableData()
             guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
@@ -635,7 +667,8 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func export(url: URL, edit: PhotoEdit, to destination: URL,
-                options: ExportOptions = ExportOptions(), replaceExisting: Bool = true) async throws {
+                options: ExportOptions = ExportOptions(), replaceExisting: Bool = true,
+                frameIndex: Int? = nil) async throws {
         try await perform(priority: .high) { token in
             let fm = FileManager.default
             let sourcePath = url.standardizedFileURL.resolvingSymlinksInPath()
@@ -653,7 +686,7 @@ final class ImagePipeline: @unchecked Sendable {
                 let size = options.outputSize(for: edit.outputSize(for: file.uprightSize))
                 if max(size.width, size.height) > CGFloat(WebPEncoder.maximumDimension) { throw Failure.webPSize }
             }
-            let result = try self.renderOriginal(file, edit: edit, export: options)
+            let result = try self.renderOriginal(file, edit: edit, frameIndex: frameIndex, export: options)
             try token.check()
 
             // Stage the encode on the destination volume so a failed export leaves an existing file intact.

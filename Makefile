@@ -4,7 +4,7 @@ BUILD := .build
 CHECKS := $(BUILD)/checks
 SWIFTC := xcrun swiftc -O -swift-version 5 -module-cache-path $(CHECKS)/modules
 LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift Focal/LibraryQuery.swift Focal/LibraryMetadata.swift Focal/PhotoSelection.swift
-IMAGE := Focal/ImagePipeline.swift Focal/WebPEncoder.swift Focal/BitmapSource.swift
+IMAGE := Focal/ImagePipeline.swift Focal/WebPEncoder.swift Focal/BitmapSource.swift Focal/ImagePlayback.swift
 VIEWER := Focal/CropSelection.swift Focal/ImageViewer.swift
 WORKSPACE := $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/LibraryControls.swift Focal/MetadataSearch.swift Focal/RecentPhotos.swift Focal/PhotoFileOperations.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Focal/PhotoActions.swift Focal/PhotoShare.swift
 GRID := Focal/Grid.swift Focal/GridLayout.swift Focal/GridTile.swift
@@ -20,7 +20,7 @@ app:
 	ditto $(BUILD)/DerivedData/Build/Products/Release/Focal.app dist/Focal.app
 	codesign --verify --deep --strict dist/Focal.app
 
-check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/actions $(CHECKS)/grid $(CHECKS)/viewer
+check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/actions $(CHECKS)/grid $(CHECKS)/viewer $(CHECKS)/playback
 	$(CHECKS)/images
 	$(CHECKS)/info
 	$(CHECKS)/library --events
@@ -28,6 +28,7 @@ check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(C
 	$(CHECKS)/actions
 	$(CHECKS)/grid
 	$(CHECKS)/viewer
+	$(CHECKS)/playback
 
 benchmark: $(CHECKS)/library $(CHECKS)/grid
 	$(CHECKS)/library --archive
@@ -40,6 +41,9 @@ $(CHECKS):
 	mkdir -p $@
 
 $(CHECKS)/images: $(IMAGE) Tests/ImageChecks.swift | $(CHECKS)
+	$(SWIFTC) $^ -o $@
+
+$(CHECKS)/playback: $(IMAGE) Tests/PlaybackChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift | $(CHECKS)
