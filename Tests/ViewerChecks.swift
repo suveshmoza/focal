@@ -214,6 +214,19 @@ private struct ViewerHarness: View {
         state.cropping = true
         eventually("Crop tools did not activate") { view.acceptsFirstResponder }
         precondition(view.dragItem(from: CGPoint(x: 240, y: 180), to: CGPoint(x: 280, y: 200)) == nil)
+        let base = view.transitionPhoto!
+        let imageLayer = view.layer!.sublayers!.first { $0.contents != nil }!
+        for angle in [1.0, 3.5, -2.1, 45] {
+            state.edit.straightenAngle = angle
+            window.contentView?.layoutSubtreeIfNeeded()
+            precondition(view.acceptsFirstResponder && view.transitionPhoto?.image === base.image
+                         && view.transitionPhoto?.rect == base.rect, "Straightening should keep the crop preview mounted")
+            let transform = imageLayer.sublayers!.first!.affineTransform()
+            precondition(imageLayer.masksToBounds && (angle > 0 ? transform.b > 0 : transform.b < 0))
+        }
+        state.edit.straightenAngle = 0
+        window.contentView?.layoutSubtreeIfNeeded()
+        precondition(imageLayer.contents != nil && !imageLayer.masksToBounds)
         func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
             let image = view.transitionPhoto!.rect
             let point = CGPoint(x: image.minX + x * image.width, y: image.minY + y * image.height)

@@ -85,12 +85,21 @@ struct PhotoCanvas: View {
     @State private var retry = 0
     @State private var progressURL: URL?
 
+    // Keep a single unrotated preview for the whole drag. The canvas applies
+    // the angle directly, without scheduling an image decode per slider tick.
+    private var renderEdit: PhotoEdit {
+        guard isCropping else { return edit }
+        var base = edit
+        base.straightenAngle = 0
+        return base
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let backing = max(displayScale, 1)
             let longestSide = max(geometry.size.width, geometry.size.height) * backing
             let pixels = ImagePipeline.fitPixelBudget(longestSide)
-            let request = PreviewRequest(url: url, edit: edit, viewportPixels: pixels, retry: retry,
+            let request = PreviewRequest(url: url, edit: renderEdit, viewportPixels: pixels, retry: retry,
                                          zoom: isCropping ? .fit : zoom, adjusting: isAdjusting)
             let fitScale = photo.flatMap { photo -> CGFloat? in
                 guard photo.request.url == url, geometry.size.width > 0, geometry.size.height > 0 else { return nil }
@@ -101,9 +110,11 @@ struct PhotoCanvas: View {
                     // Leave the last frame mounted until its replacement is ready.
                     // Never apply gestures or edits to a pending photo's placeholder.
                     let current = photo.request.url == url
-                    let ready = !isCropping || photo.request.edit.geometry == edit.geometry
+                    let matches = photo.request.edit.geometry == request.edit.geometry
+                    let ready = !isCropping || matches
                     ImageSurface(photo: photo, url: url, zoom: $zoom, isZooming: isZooming,
                                  cropping: isCropping && ready, cropRect: cropRect, cropAspect: cropAspect,
+                                 angle: matches ? (isCropping ? edit.straightenAngle : 0) : nil,
                                  onCropEnded: onCropEnded, onCrop: onCrop,
                                  photoMenu: !isCropping && photo.request.edit == edit ? photoMenu : nil,
                                  photoDrag: !isCropping && photo.request.edit == edit ? photoDrag : nil)
@@ -195,6 +206,7 @@ private struct ImageSurface: NSViewRepresentable {
     let cropping: Bool
     let cropRect: CGRect
     let cropAspect: CGFloat?
+    let angle: Double?
     let onCropEnded: (() -> Void)?
     let onCrop: (CGRect) -> Void
     let photoMenu: ((URL) -> NSMenu?)?
@@ -210,7 +222,7 @@ private struct ImageSurface: NSViewRepresentable {
         view.photoMenu = current ? photoMenu : nil
         view.photoDrag = current ? photoDrag : nil
         view.update(photo: photo, url: url, zoom: cropping ? .fit : zoom,
-                    cropping: cropping, cropRect: cropRect, cropAspect: cropAspect,
+                    cropping: cropping, cropRect: cropRect, cropAspect: cropAspect, angle: angle,
                     reduceMotion: isZooming || context.environment.accessibilityReduceMotion)
     }
 }
@@ -223,6 +235,8 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
     var photoDrag: ((URL) -> NSPasteboardWriting?)?
     private var rendered: CGImage?
     private let imageLayer = CALayer()
+    private let angleLayer = CALayer()
+    private var angle = 0.0
     private let shade = CAShapeLayer()
     private let guides = CAShapeLayer()
     private let outline = CAShapeLayer()
@@ -292,7 +306,8 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
     }
 
     fileprivate func update(photo: DisplayPhoto, url: URL, zoom: PhotoZoom,
-                            cropping: Bool, cropRect: CGRect, cropAspect: CGFloat?, reduceMotion: Bool) {
+                            cropping: Bool, cropRect: CGRect, cropAspect: CGFloat?, angle: Double?,
+                            reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
         if requestedURL != url {
             requestedURL = url
@@ -316,6 +331,8 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         }
         imageURL = url
         fullSize = photo.fullSize
+        // Keep the live correction visible until the new render replaces it.
+        if let angle { self.angle = angle }
         self.cropping = cropping
         if zoomChanged {
             self.zoom = zoom
@@ -372,10 +389,8 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if let image, image !== rendered {
-            rendered = image
-            imageLayer.contents = image
-        }
+        let replaceImage = image != nil && image !== rendered
+        if let image { rendered = image }
         let target = imageRect
         let center = CGPoint(x: target.midX, y: target.midY)
         if imageLayer.position != center || imageLayer.bounds.size != target.size {
@@ -394,6 +409,27 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
                 animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
                 imageLayer.add(animation, forKey: "zoom")
             }
+        }
+        if angle != 0 && !target.isEmpty {
+            let trimmed = PhotoEdit.straightenedSize(fullSize, degrees: angle)
+            if angleLayer.superlayer == nil {
+                imageLayer.contents = nil
+                imageLayer.masksToBounds = true
+                imageLayer.addSublayer(angleLayer)
+            }
+            if replaceImage || angleLayer.contents == nil { angleLayer.contents = rendered }
+            angleLayer.bounds = imageLayer.bounds
+            angleLayer.position = CGPoint(x: target.width / 2, y: target.height / 2)
+            angleLayer.setAffineTransform(CGAffineTransform(scaleX: fullSize.width / trimmed.width,
+                                                           y: fullSize.height / trimmed.height)
+                .rotated(by: angle * .pi / 180))
+        } else {
+            if angleLayer.superlayer != nil {
+                angleLayer.removeFromSuperlayer()
+                angleLayer.contents = nil
+                imageLayer.masksToBounds = false
+            }
+            if replaceImage || imageLayer.contents == nil { imageLayer.contents = rendered }
         }
         guard cropping, !target.isEmpty, !cropRect.isEmpty else {
             shade.path = nil
@@ -414,7 +450,10 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         shade.path = mask
         outline.path = CGPath(rect: box, transform: nil)
         let grid = CGMutablePath()
-        for fraction in [CGFloat(1.0 / 3), CGFloat(2.0 / 3)] {
+        // Add a level center line and finer guides while correcting a horizon.
+        let divisions = angle == 0 ? 3 : 6
+        for step in 1..<divisions {
+            let fraction = CGFloat(step) / CGFloat(divisions)
             let x = box.minX + box.width * fraction
             let y = box.minY + box.height * fraction
             grid.move(to: CGPoint(x: x, y: box.minY))

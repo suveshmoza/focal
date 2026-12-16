@@ -174,6 +174,7 @@ struct WorkspaceChecks {
         try checkImmersive(library, photos: [two, ten])
         try await checkSlideshow()
         try await checkFilters()
+        try await checkStraighten()
         try await checkSettings()
 
         // AppKit copies menu items when opening the toolbar overflow.

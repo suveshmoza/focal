@@ -97,6 +97,7 @@ struct PhotoEditor: View {
             .padding(18)
         }
         .clipped()
+        .id(model.isCropping)
     }
 
     private var adjustments: some View {
@@ -163,10 +164,10 @@ private struct CropControls: View {
     @ObservedObject var model: Workspace
     let draft: CropDraft
 
-    private func change(_ action: (inout CropDraft) -> Void) {
+    private func change(continuous: Bool = false, _ action: (inout CropDraft) -> Void) {
         guard var next = model.crop else { return }
         action(&next)
-        model.updateCrop(next)
+        model.updateCrop(next, continuous: continuous)
     }
 
     var body: some View {
@@ -178,6 +179,7 @@ private struct CropControls: View {
                 transform("Flip Horizontally", "arrow.left.and.right.righttriangle.left.righttriangle.right", .flipHorizontal)
                 transform("Flip Vertically", "arrow.up.and.down.righttriangle.up.righttriangle.down", .flipVertical)
             }
+            straighten
             Divider()
             HStack {
                 Label("Crop", systemImage: "crop").font(.headline)
@@ -226,6 +228,51 @@ private struct CropControls: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private var straighten: some View {
+        let angle = Binding(get: { draft.straightenAngle }, set: { value in
+            change { $0.straightenAngle = value }
+        })
+        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(1))
+        let value = draft.straightenAngle.formatted(format) + "°"
+        return VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Text("Straighten")
+                Spacer()
+                if draft.straightenAngle != 0 {
+                    Button { angle.wrappedValue = 0 } label: {
+                        Image(systemName: "arrow.counterclockwise").frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Reset Straighten")
+                    .accessibilityLabel("Reset Straighten")
+                }
+                TextField("Angle", value: angle, format: format)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .font(.callout.monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 58)
+                    .accessibilityLabel("Straighten angle in degrees")
+                Text("°").foregroundStyle(.secondary).accessibilityHidden(true)
+                Stepper("Fine adjustment", value: angle, in: -45...45, step: 0.1)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .accessibilityValue(value)
+                    .help("Adjust by 0.1°")
+            }
+            .frame(height: 20)
+            Slider(value: Binding(get: { draft.straightenAngle }, set: { angle in
+                change(continuous: true) { $0.straightenAngle = angle }
+            }), in: -45...45, onEditingChanged: { active in
+                if !active { model.endCropDrag() }
+            }) { Text("Straighten") }
+            .labelsHidden()
+            .accessibilityLabel("Straighten")
+            .accessibilityValue(value)
+            .help("Level the horizon. Focal trims the edges to keep the frame filled.")
         }
     }
 

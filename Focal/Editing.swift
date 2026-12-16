@@ -100,10 +100,7 @@ struct CropDraft: Equatable {
 
     init(_ edit: PhotoEdit) {
         base = edit
-        guard let index = edit.geometry.lastIndex(where: { step in
-            if case .crop = step { return true }
-            return false
-        }), case let .crop(x, y, w, h) = edit.geometry[index] else { return }
+        guard let index = edit.lastCropIndex, case let .crop(x, y, w, h) = edit.geometry[index] else { return }
         base.geometry.removeSubrange(index...)
         rect = CGRect(x: x, y: y, width: w, height: h)
         // Reopen the frame in the current orientation, keeping the original
@@ -117,6 +114,15 @@ struct CropDraft: Equatable {
         var output = base
         output.crop(to: rect)
         return output
+    }
+
+    var straightenAngle: Double {
+        get { base.straightenAngle }
+        set {
+            // The active crop has already been removed from the preview.
+            base.setStraightenAngle(newValue, beforeLastCrop: false)
+            reopenedEdit?.straightenAngle = newValue
+        }
     }
 
     func ratio(for source: CGSize) -> CGFloat? {
@@ -151,6 +157,9 @@ struct CropDraft: Equatable {
             portrait.toggle()
         case .flipHorizontal: rect.origin.x = 1 - r.maxX
         case .flipVertical: rect.origin.y = 1 - r.maxY
+        case let .straighten(degrees):
+            straightenAngle = degrees
+            return
         case .crop: return
         }
         base.geometry.append(step)

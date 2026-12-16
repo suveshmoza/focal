@@ -44,7 +44,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Photo details | Click **Info** to see dimensions, file details, and camera settings. | <kbd>⌘I</kbd> |
 | Light and color | Click **Edit** to adjust exposure, contrast, and color. **Done** saves edits separately from the original. | <kbd>⌘E</kbd> |
 | Quick Rotate | Select one photo in the grid or viewer. Choose **Edit → Rotate Left** or **Rotate Right**. Use **Undo** to turn it back. | <kbd>⌘L</kbd> left · <kbd>⇧⌘L</kbd> right |
-| Crop and rotate | Choose **Edit → Crop** to reframe, rotate, or flip the photo. | <kbd>⌘K</kbd> |
+| Crop and straighten | In **Crop**, drag **Straighten** to level the horizon or enter an angle to the nearest 0.1°. Focal trims empty corners as you adjust. You can also rotate, flip, or reframe the photo. | <kbd>⌘K</kbd> |
 | Copy Image | Select a photo and choose **Edit → Copy Image** to copy it at full resolution with saved edits. | <kbd>⌘C</kbd> |
 | Drag photos out | Drag a selection or a photo fitted to the viewer into Finder or another compatible app. Focal copies unedited files as they are and saves edited photos as full-resolution PNGs. | — |
 | Share | Choose **File → Share…** or use the viewer’s **Share** menu. Each photo is shared as its original file or a copy with your saved edits. | — |

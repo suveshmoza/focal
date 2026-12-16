@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 struct PhotoEdit: Codable, Hashable {
     enum Geometry: Codable, Hashable {
         case rotateLeft, rotateRight, flipHorizontal, flipVertical
+        case straighten(degrees: Double)
         case crop(x: Double, y: Double, width: Double, height: Double)
     }
 
@@ -27,6 +28,56 @@ struct PhotoEdit: Codable, Hashable {
         geometry.append(.crop(x: r.minX, y: r.minY, width: r.width, height: r.height))
     }
 
+    private var straightenIndex: Int? {
+        geometry.lastIndex {
+            if case .straighten = $0 { return true }
+            return false
+        }
+    }
+
+    var lastCropIndex: Int? {
+        geometry.lastIndex {
+            if case .crop = $0 { return true }
+            return false
+        }
+    }
+
+    /// A reflection after the correction reverses the apparent rotation.
+    /// Keep the angle in place so resetting it restores the exact previous crop.
+    private func rotationSign(from index: Int) -> Double {
+        geometry[index...].reduce(1.0) { sign, step in
+            step == .flipHorizontal || step == .flipVertical ? -sign : sign
+        }
+    }
+
+    var straightenAngle: Double {
+        get {
+            guard let index = straightenIndex, case let .straighten(degrees) = geometry[index] else { return 0 }
+            return degrees * rotationSign(from: index)
+        }
+        set { setStraightenAngle(newValue, beforeLastCrop: true) }
+    }
+
+    mutating func setStraightenAngle(_ value: Double, beforeLastCrop: Bool) {
+        guard value.isFinite else { return }
+        let degrees = (min(45, max(-45, value)) * 10).rounded() / 10
+        let existing = straightenIndex
+        if let existing { geometry.remove(at: existing) }
+        guard degrees != 0 else { return }
+        let index = existing ?? (beforeLastCrop ? lastCropIndex : nil) ?? geometry.endIndex
+        geometry.insert(.straighten(degrees: degrees * rotationSign(from: index)), at: index)
+    }
+
+    /// Largest centered rectangle of the same aspect that fits the rotated
+    /// image. Round inward so the exported frame has no uncovered corners.
+    static func straightenedSize(_ size: CGSize, degrees: Double) -> CGSize {
+        guard size.width > 0, size.height > 0, degrees != 0 else { return size }
+        let angle = degrees * .pi / 180
+        let aspect = max(size.width, size.height) / min(size.width, size.height)
+        let zoom = abs(cos(angle)) + aspect * abs(sin(angle))
+        return CGSize(width: max(1, floor(size.width / zoom)), height: max(1, floor(size.height / zoom)))
+    }
+
     /// Integral pixel bounds in Core Image's bottom-left coordinate system.
     fileprivate static func cropBounds(in size: CGSize, x: Double, y: Double,
                                        width: Double, height: Double) -> CGRect {
@@ -42,6 +93,7 @@ struct PhotoEdit: Codable, Hashable {
             switch step {
             case .rotateLeft, .rotateRight: return CGSize(width: size.height, height: size.width)
             case .flipHorizontal, .flipVertical: return size
+            case let .straighten(degrees): return Self.straightenedSize(size, degrees: degrees)
             case let .crop(x, y, w, h): return Self.cropBounds(in: size, x: x, y: y, width: w, height: h).size
             }
         }
@@ -406,6 +458,14 @@ final class ImagePipeline: @unchecked Sendable {
             case .rotateRight: image = image.oriented(.right)
             case .flipHorizontal: image = image.oriented(.upMirrored)
             case .flipVertical: image = image.oriented(.downMirrored)
+            case let .straighten(degrees):
+                let size = PhotoEdit.straightenedSize(image.extent.size, degrees: degrees)
+                // Positive values turn clockwise. Core Image's Y axis points up.
+                let transform = CGAffineTransform(translationX: size.width / 2, y: size.height / 2)
+                    .rotated(by: -degrees * .pi / 180)
+                    .translatedBy(x: -image.extent.midX, y: -image.extent.midY)
+                image = image.clampedToExtent().transformed(by: transform)
+                    .cropped(to: CGRect(origin: .zero, size: size))
             case let .crop(x, y, w, h):
                 let r = PhotoEdit.cropBounds(in: image.extent.size, x: x, y: y, width: w, height: h)
                 image = image.cropped(to: r.offsetBy(dx: image.extent.minX, dy: image.extent.minY))
