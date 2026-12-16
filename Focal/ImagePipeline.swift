@@ -133,7 +133,7 @@ extension PhotoEdit {
 }
 
 enum ExportFormat: String, CaseIterable, Sendable {
-    case jpeg = "jpg", png, heic
+    case jpeg = "jpg", png, heic, tiff
 
     var title: String { String(describing: self).uppercased() }
     var type: UTType {
@@ -141,6 +141,7 @@ enum ExportFormat: String, CaseIterable, Sendable {
         case .jpeg: return .jpeg
         case .png: return .png
         case .heic: return .heic
+        case .tiff: return .tiff
         }
     }
 }
@@ -351,7 +352,7 @@ final class ImagePipeline: @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Focal couldn’t read this image. Check that the file is available and readable."
-            case .unsupportedExport: return "Choose JPEG, PNG, or HEIC as the export format."
+            case .unsupportedExport: return "Choose JPEG, PNG, HEIC, or TIFF as the export format."
             case .invalidLongEdge: return "Enter a whole number of pixels greater than zero."
             case .originalDestination: return "Choose a different filename to preserve the original photo."
             case .writing: return "The edited photo couldn’t be saved to this location."
@@ -593,6 +594,10 @@ final class ImagePipeline: @unchecked Sendable {
         }
         if type == .jpeg {
             metadata[kCGImageDestinationBackgroundColor] = CGColor(gray: 1, alpha: 1)
+        } else if type == .tiff {
+            var tiff = metadata[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+            tiff[kCGImagePropertyTIFFCompression] = 5 // Lossless LZW
+            metadata[kCGImagePropertyTIFFDictionary] = tiff
         }
         CGImageDestinationAddImage(out, result, metadata as CFDictionary)
         guard CGImageDestinationFinalize(out) else { throw Failure.writing }

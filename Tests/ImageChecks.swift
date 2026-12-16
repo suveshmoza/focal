@@ -148,7 +148,7 @@ struct ImageChecks {
             ExportOptions(includeLocation: false),
             ExportOptions(includeCameraDetails: false, includeLocation: false)
         ]
-        for ext in ["jpg", "png", "heic"] {
+        for ext in ["jpg", "png", "heic", "tiff"] {
             let copy = original.deletingLastPathComponent().appendingPathComponent("metadata." + ext)
             for options in combinations {
                 try await pipeline.export(url: original, edit: edit, to: copy, options: options)
@@ -211,7 +211,7 @@ struct ImageChecks {
 
         let transparent = dir.appendingPathComponent("transparent.png")
         try createPhoto(transparent, type: .png, width: 128, height: 80, alpha: 0.5)
-        for ext in ["png", "heic"] {
+        for ext in ["png", "tiff", "heic"] {
             let copy = dir.appendingPathComponent("alpha." + ext)
             try await pipeline.export(url: transparent, edit: PhotoEdit(), to: copy, options: ExportOptions(maxLongEdge: 37))
             let preview = try await pipeline.preview(url: copy, edit: PhotoEdit(), pixels: 128)

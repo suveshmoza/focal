@@ -119,7 +119,7 @@ struct WorkspaceChecks {
         let final = ExportAccessory(panel: panel, preferences: preferences)
         try require(final.acceptOptions() == ExportOptions(includeCameraDetails: false, includeLocation: false, quality: 73),
                     "PNG should remember metadata choices without replacing JPEG quality")
-        try require(final.format.itemTitles == ["JPEG", "PNG", "HEIC"], "Missing export formats")
+        try require(final.format.itemTitles == ["JPEG", "PNG", "HEIC", "TIFF"], "Missing export formats")
         panel.nameFieldStringValue = "Trip.2026.jpg"
         for (index, type) in ExportFormat.allCases.enumerated() {
             select(final.format, index)
