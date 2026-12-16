@@ -5,7 +5,7 @@ enum PhotoShare {
     /// Register a file promise. No decoding, exporting, or file copies during menu tracking.
     static func provider(for target: PhotoActionTarget) -> NSItemProvider {
         let provider = NSItemProvider()
-        let original = target.edit == PhotoEdit()
+        let original = target.transfersOriginal
         // The exact type of an edited image depends on transparency after cropping.
         let type = original ? UTType(filenameExtension: target.url.pathExtension) ?? .image : UTType.image
         provider.suggestedName = original ? target.url.lastPathComponent : target.url.deletingPathExtension().lastPathComponent + " – Edited"

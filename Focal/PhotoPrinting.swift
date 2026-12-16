@@ -32,7 +32,7 @@ final class PhotoPrinting: NSObject {
 
     static func operation(for target: PhotoActionTarget) async throws -> NSPrintOperation {
         defer { withExtendedLifetime(target) {} }
-        let image = try await ImagePipeline.shared.printImage(url: target.url, edit: target.edit)
+        let image = try await ImagePipeline.shared.printImage(url: target.url, edit: target.edit, frameIndex: target.frameIndex)
         try Task.checkCancellation()
         let size = NSSize(width: image.width, height: image.height)
         let view = PhotoPrintView(frame: NSRect(origin: .zero, size: size))

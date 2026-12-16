@@ -44,7 +44,8 @@ enum BatchExport {
                     if originals.contains(key(output)) || FileManager.default.fileExists(atPath: output.path) { continue }
                     do {
                         try await ImagePipeline.shared.export(url: target.url, edit: target.edit, to: output,
-                                                              options: options, replaceExisting: false)
+                                                              options: options, replaceExisting: false,
+                                                              frameIndex: target.frameIndex == nil ? nil : 0)
                         break
                     } catch CocoaError.fileWriteFileExists { continue }
                 }
@@ -93,6 +94,9 @@ enum BatchExport {
         let panel = NSOpenPanel()
         let count = targets.count
         let accessory = configure(panel, count: count, preferences: preferences)
+        if targets.contains(where: { $0.frameIndex != nil }) {
+            panel.message += " Animated images export as stills of their first frame."
+        }
         guard await panel.beginSheetModal(for: window) == .OK, let folder = panel.url,
               let options = accessory.acceptOptions() else { return }
         let format = accessory.selectedFormat

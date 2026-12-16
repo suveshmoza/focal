@@ -5,11 +5,15 @@ struct PhotoActionTarget: Sendable {
     let url: URL
     let edit: PhotoEdit
     let access: [ScopedAccess]
+    /// nil for a still. Pin the actual displayed frame before a menu or panel can outlive its animation.
+    let frameIndex: Int?
+    var transfersOriginal: Bool { frameIndex != nil || edit == PhotoEdit() }
 
-    init(url: URL, edit: PhotoEdit, access: [ScopedAccess] = []) {
+    init(url: URL, edit: PhotoEdit, access: [ScopedAccess] = [], frameIndex: Int? = nil) {
         self.url = url
         self.edit = edit
         self.access = access
+        self.frameIndex = frameIndex
     }
 }
 
@@ -52,10 +56,28 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return url
     }
 
+    func animationStatus(for url: URL) -> Bool? {
+        if model.photo == url, model.playback.url == url, model.playback.isPrepared {
+            return model.playback.isAnimated
+        }
+        return model.library.animationStatus(for: url)
+    }
+
+    var canEdit: Bool {
+        guard let url = activeURL, canModifyFiles else { return false }
+        guard let animated = animationStatus(for: url) else { return false }
+        return !animated || !model.isExporting
+    }
+
     func snapshot() -> PhotoActionTarget? {
         guard let url = activeURL else { return nil }
-        let edit = model.photo == nil ? model.library.savedEdit(for: url) : model.edit
-        return PhotoActionTarget(url: url, edit: edit, access: model.accessForAction(at: url))
+        let edit = model.photo == nil ? model.library.savedEdit(for: url) : (model.playingOriginal ? PhotoEdit() : model.edit)
+        let animated = animationStatus(for: url)
+        guard animated != nil || edit == PhotoEdit() else { return nil }
+        let showingAnimation = model.photo == url && model.playback.url == url && edit == PhotoEdit()
+        let index = showingAnimation ? model.playback.frameIndex : 0
+        return PhotoActionTarget(url: url, edit: edit, access: model.accessForAction(at: url),
+                                 frameIndex: animated == true ? index : nil)
     }
 
     private var hasGroup: Bool {
@@ -151,7 +173,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
             openWith.add(to: menu, target: target)
             if model.canPlaySlideshow { addSlideshow(to: menu, selection: PhotoSelection(url)) }
-            add(.edit, "Edit", "slider.horizontal.3", "e", to: menu, target: target)
+            add(.edit, target.frameIndex == nil ? "Edit" : "Edit Current Frame…",
+                "slider.horizontal.3", "e", to: menu, target: target)
             add(.info, model.infoVisible ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
             addFavorite(to: menu, target: target)
             menu.addItem(.separator())
@@ -232,7 +255,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             return model.slideshow != nil || (model.canPlaySlideshow && !preparing && NSApp.keyWindow?.attachedSheet == nil)
         }
         guard model.slideshow == nil, let command = Command(rawValue: item.tag) else { return false }
-        let single = item.representedObject is PhotoActionTarget || activeURL != nil
+        let target = item.representedObject as? PhotoActionTarget
+        let single = target != nil || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
         switch command {
         case .favorite:
@@ -248,15 +272,19 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             }
             return (urls.count > 1 || status != nil) && canModifyFiles && NSApp.keyWindow?.attachedSheet == nil
                 && !(NSApp.keyWindow?.firstResponder is NSTextView)
-        case .edit: return single && canModifyFiles
+        case .edit: return single && canEdit
         case .trash, .rename, .rotateLeft, .rotateRight:
+            if command == .rotateLeft || command == .rotateRight {
+                guard let url = target?.url ?? activeURL, animationStatus(for: url) == false else { return false }
+            }
             guard NSApp.keyWindow?.attachedSheet == nil,
                   !((NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
             return canModifyFiles && (command == .trash ? any : single)
         case .share, .reveal, .open: return any && !preparing
         case .export:
             let count = (item.representedObject as? Group)?.selection.count ?? (single ? 1 : model.selectedPhotos.count)
-            item.title = exportTitle(count: count)
+            let animated = target.map { $0.frameIndex != nil } ?? (activeURL.flatMap(animationStatus) == true)
+            item.title = animated ? "Export Current Frame…" : exportTitle(count: count)
             return any && !model.isExporting && !preparing
         case .printPhoto: return single && !printing.isBusy && NSApp.keyWindow?.attachedSheet == nil && NSApp.modalWindow == nil
         default: return single
@@ -289,10 +317,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         case .open, .edit, .info:
             if model.photo == nil { model.openFromGrid(photo.url) }
             guard model.photo == photo.url else { return }
-            if command == .edit { model.beginEditing() }
+            if command == .edit { model.beginEditing(target: photo) }
             if command == .info { model.toggleInfo() }
         case .rotateLeft, .rotateRight:
-            guard canModifyFiles else { return }
+            guard canModifyFiles, animationStatus(for: photo.url) == false else { return }
             model.fileOperations.rotate(photo, command == .rotateLeft ? .left : .right)
         case .favorite: toggleFavorites([photo.url])
         case .copyImage: copyImage(photo)
@@ -336,8 +364,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     func targets(for selection: PhotoSelection, access: [ScopedAccess]) async throws -> [PhotoActionTarget] {
         let edits = try await model.library.savedEdits(for: selection.urls)
+        let animated = try await model.library.animatedPhotos(in: selection.urls)
         return await Task.detached(priority: .userInitiated) {
-            selection.urls.map { PhotoActionTarget(url: $0, edit: edits[$0] ?? PhotoEdit(), access: access) }
+            selection.urls.map { PhotoActionTarget(url: $0, edit: edits[$0] ?? PhotoEdit(), access: access,
+                                                   frameIndex: animated.contains($0) ? 0 : nil) }
         }.value
     }
 
@@ -387,7 +417,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let revision = pasteboard.changeCount
         let operation = Task {
             defer { withExtendedLifetime(target) {} }
-            let png = try await ImagePipeline.shared.clipboardPNG(url: target.url, edit: target.edit)
+            let png = try await ImagePipeline.shared.clipboardPNG(url: target.url, edit: target.edit, frameIndex: target.frameIndex)
             try Task.checkCancellation()
             guard pasteboard.changeCount == revision else { return }
             pasteboard.clearContents()

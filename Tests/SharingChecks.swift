@@ -54,7 +54,7 @@ extension PhotoActionChecks {
         } catch {}
     }
 
-    private static func sharedBytes(_ provider: NSItemProvider) async throws -> Data {
+    static func sharedBytes(_ provider: NSItemProvider) async throws -> Data {
         guard let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) })
         else { preconditionFailure("No image representation registered") }
         return try await withCheckedThrowingContinuation { continuation in

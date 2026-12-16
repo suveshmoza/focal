@@ -335,6 +335,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             if let title = item as? PhotoTitleItem {
                 title.update(filename: window.title, count: window.subtitle)
             }
+            if item.itemIdentifier.rawValue == "edit" {
+                let label = model.playback.isAnimated ? "Edit Current Frame…" : "Edit"
+                item.toolTip = label
+                item.view?.setAccessibilityLabel(label)
+            }
             if item.itemIdentifier.rawValue == "favorite", let url = model.photo {
                 let status = model.photoActions.favoriteStatus(for: url)
                 let label = status == true ? "Remove from Favorites" : "Add to Favorites"
@@ -367,7 +372,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "sort": return model.libraryView == .allPhotos
         case "previous": return model.canPrevious
         case "next": return model.canNext
-        case "edit": return model.photoActions.canModifyFiles
+        case "edit": return model.photoActions.canEdit
         case "undo": return model.canUndo
         case "redo": return model.canRedo
         case "share": return model.photoActions.activeURL != nil

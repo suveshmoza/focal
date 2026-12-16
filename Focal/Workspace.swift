@@ -782,17 +782,59 @@ final class Workspace: ObservableObject {
         zoom = .fit
     }
 
-    func beginEditing() {
+    func beginEditing(target: PhotoActionTarget? = nil, cropImmediately: Bool = false) {
         guard let photo, photoActions.canModifyFiles else { return }
+        if target?.frameIndex != nil || photoActions.animationStatus(for: photo) != false {
+            guard !isExporting else { return }
+            guard let snapshot = target ?? photoActions.snapshot(), snapshot.url == photo else { return }
+            if let index = snapshot.frameIndex {
+                let panel = NSSavePanel()
+                panel.title = "Edit Current Frame"
+                panel.prompt = "Save and Edit"
+                panel.message = "Save this frame as a PNG to edit it. The animation stays intact."
+                panel.allowedContentTypes = [.png]
+                panel.isExtensionHidden = false
+                panel.canCreateDirectories = true
+                panel.nameFieldStringValue = photo.deletingPathExtension().lastPathComponent + " – Frame \(index + 1).png"
+                present(panel) { [weak self] in
+                    guard let self, let destination = panel.url else { return }
+                    Task {
+                        do { try await self.editFrame(snapshot, to: destination, cropImmediately: cropImmediately) }
+                        catch { self.message("Couldn’t Save Frame", error.localizedDescription) }
+                    }
+                }
+                return
+            }
+            guard photoActions.animationStatus(for: photo) == false else { return }
+        }
         if isImmersive { isImmersive = false }
         initialEdit = edit
         resetHistory()
         isEditing = true
+        if cropImmediately { beginCrop() }
         Task { [weak self] in
             guard let size = try? await ImagePipeline.shared.dimensions(url: photo, edit: PhotoEdit()),
                   let self, self.photo == photo else { return }
             self.sourceSize = size
         }
+    }
+
+    func editFrame(_ target: PhotoActionTarget, to destination: URL, cropImmediately: Bool = false) async throws {
+        guard !isExporting, let index = target.frameIndex, target.url == photo else { return }
+        let visit = photoVisit
+        let outputAccess = ScopedAccess(destination)
+        isExporting = true
+        defer {
+            isExporting = false
+            withExtendedLifetime((target, outputAccess)) {}
+        }
+        let options = ExportOptions(includeCameraDetails: preferences.object(forKey: ExportPreferenceKey.camera) as? Bool ?? true,
+                                    includeLocation: preferences.object(forKey: ExportPreferenceKey.location) as? Bool ?? true)
+        try await ImagePipeline.shared.export(url: target.url, edit: target.edit, to: destination,
+                                              options: options, frameIndex: index)
+        // If navigation won the race, leave the completed copy in the chosen folder.
+        guard photoVisit == visit, photo == target.url, !isEditing, openExternal([destination]) else { return }
+        beginEditing(cropImmediately: cropImmediately)
     }
 
     func compare(_ visible: Bool) {
@@ -943,9 +985,10 @@ final class Workspace: ObservableObject {
         let photo = target.url
         let panel = NSSavePanel()
         let accessory = ExportAccessory(panel: panel, preferences: preferences)
-        panel.title = "Export Edited Copy"
+        panel.title = target.frameIndex == nil ? "Export Edited Copy" : "Export Current Frame"
         panel.prompt = "Export"
-        panel.nameFieldStringValue = photo.deletingPathExtension().lastPathComponent + " – Edited." + accessory.selectedFormat.rawValue
+        let suffix = target.frameIndex.map { " – Frame \($0 + 1)." } ?? " – Edited."
+        panel.nameFieldStringValue = photo.deletingPathExtension().lastPathComponent + suffix + accessory.selectedFormat.rawValue
         panel.allowedContentTypes = [accessory.selectedFormat.type]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
@@ -961,7 +1004,8 @@ final class Workspace: ObservableObject {
             Task {
                 let outputAccess = ScopedAccess(destination)
                 do {
-                    try await ImagePipeline.shared.export(url: photo, edit: target.edit, to: destination, options: options)
+                    try await ImagePipeline.shared.export(url: photo, edit: target.edit, to: destination, options: options,
+                                                          frameIndex: target.frameIndex)
                 } catch { self.message("Couldn’t Export Photo", error.localizedDescription) }
                 withExtendedLifetime((target, outputAccess)) {}
                 self.isExporting = false

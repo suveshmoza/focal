@@ -162,8 +162,11 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
         case .reveal: return model.photoActions.hasSelection
-        case .edit: return model.photoActions.activeURL != nil && model.photoActions.canModifyFiles
-        case .crop: return model.photo != nil && !model.isCropping && (model.isEditing || model.photoActions.canModifyFiles)
+        case .edit:
+            let animated = model.photoActions.activeURL.flatMap(model.photoActions.animationStatus) == true
+            item.title = animated ? "Edit Current Frame…" : "Edit Photo"
+            return model.photoActions.canEdit
+        case .crop: return model.photo != nil && !model.isCropping && (model.isEditing || model.photoActions.canEdit)
         case .undo:
             if let text = editingText {
                 item.title = "Undo"
@@ -205,7 +208,9 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .browse: model.browseParent()
         case .reveal: model.photoActions.perform(.reveal)
         case .edit: model.photoActions.perform(.edit)
-        case .crop: model.beginEditing(); model.beginCrop()
+        case .crop:
+            if model.isEditing { model.beginCrop() }
+            else { model.beginEditing(cropImmediately: true) }
         case .undo:
             if let text = editingText { text.undoManager?.undo() }
             else { model.undo() }

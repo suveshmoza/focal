@@ -13,7 +13,9 @@ extension Workspace {
         } else {
             guard libraryView == .allPhotos, let grant = library.accessCovering(url),
                   let edit = try? library.loadEdit(for: url) else { return nil }
-            target = PhotoActionTarget(url: url, edit: edit, access: [grant])
+            let animated = library.animationStatus(for: url)
+            guard animated != nil || edit == PhotoEdit() else { return nil }
+            target = PhotoActionTarget(url: url, edit: edit, access: [grant], frameIndex: animated == true ? 0 : nil)
         }
         let options = ExportOptions(
             includeCameraDetails: preferences.object(forKey: ExportPreferenceKey.camera) as? Bool ?? true,
@@ -30,7 +32,7 @@ private final class PhotoPromise: NSObject, NSFilePromiseProviderDelegate {
     private let target: PhotoActionTarget
     private let source: PhotoFileSnapshot
     private let options: ExportOptions
-    private var original: Bool { target.edit == PhotoEdit() }
+    private var original: Bool { target.transfersOriginal }
     var type: UTType {
         original ? UTType(filenameExtension: target.url.pathExtension) ?? .image : .png
     }

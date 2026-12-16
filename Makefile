@@ -55,7 +55,7 @@ $(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift | $(CHECKS)
 $(CHECKS)/workspace: $(WORKSPACE) Tests/WorkspaceChecks.swift Tests/FilmstripChecks.swift Tests/SettingsChecks.swift Tests/SlideshowChecks.swift Tests/FilterChecks.swift Tests/StraightenChecks.swift Tests/FormatChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift Tests/SharingChecks.swift Tests/FileOperationChecks.swift Tests/PrintingChecks.swift Tests/OpenWithChecks.swift Tests/BatchExportChecks.swift Tests/DragChecks.swift | $(CHECKS)
+$(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift Tests/SharingChecks.swift Tests/FileOperationChecks.swift Tests/PrintingChecks.swift Tests/OpenWithChecks.swift Tests/BatchExportChecks.swift Tests/DragChecks.swift Tests/AnimationFixture.swift Tests/FrameActionChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift Tests/AnimationFixture.swift | $(CHECKS)

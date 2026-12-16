@@ -139,6 +139,7 @@ struct PhotoActionChecks {
             preconditionFailure("Missing file should report an error")
         } catch is CatalogError {}
         try await checkSharing(base)
+        try await checkFrameActions(base)
         try await checkPrinting(base)
         try await checkOpenWith(base)
         try await checkBatchExport(base)
