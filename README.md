@@ -23,11 +23,13 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Feature | How to use it | Shortcut |
 | --- | --- | --- |
 | Settings | Choose **Focal → Settings…** to change thumbnail size, filenames, viewer background, filmstrip visibility, and export defaults. | <kbd>⌘,</kbd> |
-| Photo library | Click **Add Folder…** to include a folder and its subfolders. Focal remembers your last folder, date view, sidebar visibility, and thumbnail size. | <kbd>⇧⌘O</kbd> |
+| Photo library | Click **Add Folder…** to include a folder and its subfolders. Focal remembers your last folder or album, date view, sidebar visibility, and thumbnail size. | <kbd>⇧⌘O</kbd> |
 | Camera RAW | Open a RAW file from a camera supported by your Mac. Look for the **RAW** badge in the grid or choose **View → Filter → File Format → RAW**. | — |
+| Albums | Select photos and choose **File → New Album…**. Drag photos from other folders onto the album in the sidebar, or right-click them and choose **Add to Album**. | <kbd>⌘N</kbd> |
+| Remove from Album | In an album, select photos and press Delete. They stay in your library and other albums. Right-click an album in the sidebar to rename or delete it. | <kbd>⌫</kbd> · <kbd>⌘Z</kbd> to undo removal |
 | Browse by date | Choose **Years** or **Months** to jump to a date. Focal uses the capture date when available and the modification date otherwise. | — |
 | Sort photos | In **All Photos**, choose **View → Sort By** to order by date taken, date modified, filename, or file size. Focal remembers the order. | — |
-| Search filenames | Search **Favorites**, a folder and its subfolders, or the entire library from **All Photos**. | <kbd>⌘F</kbd> |
+| Search filenames | Search an album, **Favorites**, a folder and its subfolders, or the entire library from **All Photos**. | <kbd>⌘F</kbd> |
 | Search by metadata | Choose **Edit → Search by Metadata…** to combine camera, lens, ISO, original pixel dimensions, and capture date with the current search and filters. Check the match count before applying. | <kbd>⇧⌘F</kbd> |
 | Filter photos | Choose **View → Filter** to combine favorites, edit status, file format, and orientation. Choose a checked option again to remove it, or select **Clear Filters**. | — |
 | Favorites | Select one or more library photos and press F, or click the heart in the viewer. Choose **Favorites** in the sidebar to see your picks. | <kbd>F</kbd> |
