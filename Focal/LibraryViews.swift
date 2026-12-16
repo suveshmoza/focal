@@ -16,6 +16,9 @@ private struct AlbumRow: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
+            .overlay {
+                AlbumDropZone(actions: actions, album: album).padding(-4)
+            }
             .help(album.name)
             .contextMenu {
                 Button("Rename Album…", systemImage: "pencil") { actions.rename(album) }
@@ -251,7 +254,7 @@ struct FocalContent: View {
                             ContentUnavailableView {
                                 Label("Empty Album", systemImage: "rectangle.stack")
                             } description: {
-                                Text("Select photos and choose File → Add to Album.")
+                                Text("Drag photos onto this album in the sidebar, or select photos and choose File → Add to Album.")
                             } actions: {
                                 Button("Browse All Photos") {
                                     model.chooseLibraryFolder(nil)
@@ -305,7 +308,7 @@ struct FocalContent: View {
             showsFilenames: model.showsFilenames,
             onRestoredTile: photoTransition.restored,
             onOpen: model.openFromGrid, photoMenu: model.photoActions.contextMenu(for:),
-            photoDrag: model.dragPhoto
+            photoDrag: model.dragPhoto, onDragChange: { model.albumActions.draggedPhotos = $0 }
         )
     }
 

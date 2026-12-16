@@ -121,7 +121,11 @@ func checkAlbumActions(_ base: URL, png: Data) async throws {
     let spring = model.selectedAlbum!
     precondition(model.libraryCount == 0)
     model.chooseAlbum(coast.id)
-    try await library.addPhotos([first, second], to: spring.id)
+    precondition(!actions.drop(on: spring))
+    actions.draggedPhotos = [first, second]
+    precondition(!actions.drop(on: coast) && actions.drop(on: spring))
+    actions.draggedPhotos = []
+    try await settle()
     model.chooseAlbum(spring.id)
     precondition(model.libraryCount == 2 && library.count(in: LibraryQuery(album: coast.id)) == 3)
     actions.rename(spring)
@@ -139,5 +143,5 @@ func checkAlbumActions(_ base: URL, png: Data) async throws {
     try await settle()
     precondition(model.album == nil && model.libraryCount == 3 && library.albums == [coast])
     precondition((try? Data(contentsOf: first)) == original && (try? Data(contentsOf: second)) == png)
-    print("RAW browsing, filtering, album menus, scoped navigation, restoration and Undo passed.")
+    print("RAW browsing, filtering, album menus, drag targets, scoped navigation, restoration and Undo passed.")
 }

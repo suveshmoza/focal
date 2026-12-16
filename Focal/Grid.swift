@@ -132,6 +132,7 @@ struct PhotoGrid: NSViewRepresentable {
     let onOpen: (URL) -> Void
     var photoMenu: ((URL) -> NSMenu?)? = nil
     var photoDrag: ((URL) -> NSPasteboardWriting?)? = nil
+    var onDragChange: (([URL]) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -149,7 +150,7 @@ struct PhotoGrid: NSViewRepresentable {
         collection.allowsEmptySelection = true
         collection.allowsMultipleSelection = true
         collection.setDraggingSourceOperationMask(.copy, forLocal: false)
-        collection.setDraggingSourceOperationMask([], forLocal: true)
+        collection.setDraggingSourceOperationMask(onDragChange == nil ? [] : .copy, forLocal: true)
         collection.setAccessibilityLabel("Photo library")
         let coordinator = context.coordinator
         collection.collectionViewLayout = coordinator.layout
@@ -590,6 +591,17 @@ struct PhotoGrid: NSViewRepresentable {
         func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
                             willBeginAt screenPoint: NSPoint, forItemsAt paths: Set<IndexPath>) {
             if paths.count > 1 { session.draggingFormation = .stack }
+            guard let change = parent.onDragChange else { return }
+            if paths.count == selected.count && paths.allSatisfy({ indexes.contains($0.item) }) {
+                change(selected.urls)
+            } else if paths.count == 1, let path = paths.first, let item = photo(at: path.item) {
+                change([item.url])
+            }
+        }
+
+        func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession,
+                            endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
+            parent.onDragChange?([])
         }
 
         func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
@@ -603,6 +615,7 @@ struct PhotoGrid: NSViewRepresentable {
         }
 
         fileprivate func stop() {
+            parent.onDragChange?([])
             refreshTask?.cancel()
             selectionTask?.cancel()
             for case let tile as GridPhotoTile in collection?.visibleItems() ?? [] { tile.clear() }

@@ -15,6 +15,7 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
         didSet { model.objectWillChange.send() }
     }
     private var noticeTask: Task<Void, Never>?
+    var draggedPhotos: [URL] = []
 
     init(model: Workspace) { self.model = model }
 
@@ -120,6 +121,16 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
     }
 
+    func canDrop(on album: LibraryAlbum) -> Bool {
+        !draggedPhotos.isEmpty && available && model.photo == nil && model.album != album.id
+    }
+
+    func drop(on album: LibraryAlbum) -> Bool {
+        guard canDrop(on: album) else { return false }
+        add(draggedPhotos, to: album)
+        return true
+    }
+
     private struct Target {
         let album: LibraryAlbum
         let photos: [URL]
@@ -216,6 +227,53 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
             let urls = await Task.detached { Set(removed.map(\.url)) }.value
             self.model.didRemoveFromAlbum(album.id, urls: urls)
             self.notify("Removed from “\(album.name)”")
+        }
+    }
+}
+
+/// Accept the grid's native file promises without asking for files. URLs are
+/// held inside the workspace and never written to the drag pasteboard.
+struct AlbumDropZone: NSViewRepresentable {
+    let actions: AlbumActions
+    let album: LibraryAlbum
+
+    func makeNSView(context: Context) -> Destination {
+        let view = Destination()
+        view.registerForDraggedTypes(NSFilePromiseReceiver.readableDraggedTypes.map { .init($0) })
+        view.setAccessibilityElement(false)
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 6
+        return view
+    }
+
+    func updateNSView(_ view: Destination, context: Context) {
+        view.zone = self
+    }
+
+    final class Destination: NSView {
+        var zone: AlbumDropZone?
+        private var acceptsDrag: Bool {
+            guard let zone else { return false }
+            return zone.actions.canDrop(on: zone.album)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            acceptsDrag ? super.hitTest(point) : nil
+        }
+
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+            guard sender.draggingSource != nil, acceptsDrag else { return [] }
+            layer?.borderColor = NSColor.controlAccentColor.cgColor
+            layer?.borderWidth = 2
+            return .copy
+        }
+
+        override func draggingExited(_ sender: NSDraggingInfo?) { layer?.borderWidth = 0 }
+        override func draggingEnded(_ sender: NSDraggingInfo) { layer?.borderWidth = 0 }
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            layer?.borderWidth = 0
+            guard let zone, sender.draggingSource != nil else { return false }
+            return zone.actions.drop(on: zone.album)
         }
     }
 }
