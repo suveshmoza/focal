@@ -529,10 +529,13 @@ final class Workspace: ObservableObject {
         let directory = target.deletingLastPathComponent()
         let task = Task.detached(priority: .userInitiated) { () throws -> [URL] in
             let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
-            return try entries.filter { url in
+            return try entries.compactMap { url -> URL? in
                 try Task.checkCancellation()
-                return SupportedPhotoFiles.contains(url) &&
-                    (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                guard SupportedPhotoFiles.contains(url),
+                      (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+                // Directory enumeration can return a /private alias for a
+                // catalog path. Keep sibling actions on the same library key.
+                return directory.appendingPathComponent(url.lastPathComponent, isDirectory: false)
             }.sorted(by: Self.filenameOrder)
         }
         listing = Task { [weak self] in
