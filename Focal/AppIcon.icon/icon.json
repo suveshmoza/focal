@@ -1,20 +1,17 @@
 {
   "color-space-for-untagged-svg-colors" : "display-p3",
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
-  },
+  "fill" : "automatic",
   "groups" : [
     {
       "layers" : [
         {
-          "fill" : "none",
-          "image-name" : "focal.svg",
-          "name" : "focal",
+          "image-name" : "focal-no-bg 2.svg",
+          "name" : "focal-no-bg 2",
           "position" : {
-            "scale" : 7.9,
+            "scale" : 8.69,
             "translation-in-points" : [
-              -1,
-              4
+              14,
+              0
             ]
           }
         }
@@ -33,6 +30,9 @@
     "circles" : [
       "watchOS"
     ],
-    "squares" : "shared"
+    "squares" : [
+      "iOS",
+      "macOS"
+    ]
   }
 }
