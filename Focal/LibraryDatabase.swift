@@ -159,7 +159,7 @@ final class LibraryDatabase {
         let version = try query("PRAGMA user_version")
         guard try version.step() else { return }
         let source = version.integer(0)
-        guard source < 3 else { return }
+        guard source < 4 else { return }
         try transaction {
             if source < 1 {
                 try exec("""
@@ -183,13 +183,20 @@ final class LibraryDatabase {
                     CREATE INDEX name_order ON photos(nameOrder,path);
                     """)
             }
-            // Leave existing rows visible. The next background scan fills in
-            // dimensions as each source becomes available, including offline drives.
+            if source < 3 {
+                try exec("""
+                    ALTER TABLE photos ADD COLUMN pixelWidth INTEGER;
+                    ALTER TABLE photos ADD COLUMN pixelHeight INTEGER;
+                    ALTER TABLE photos ADD COLUMN orientation TEXT;
+                    """)
+            }
+            // Keep the cached grid readable while the background scanner
+            // fills in metadata, including on drives that reconnect later.
             try exec("""
-                ALTER TABLE photos ADD COLUMN pixelWidth INTEGER;
-                ALTER TABLE photos ADD COLUMN pixelHeight INTEGER;
-                ALTER TABLE photos ADD COLUMN orientation TEXT;
-                PRAGMA user_version=3;
+                ALTER TABLE photos ADD COLUMN camera TEXT;
+                ALTER TABLE photos ADD COLUMN lens TEXT;
+                ALTER TABLE photos ADD COLUMN iso INTEGER;
+                PRAGMA user_version=4;
                 """)
         }
     }

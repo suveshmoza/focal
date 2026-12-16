@@ -26,6 +26,64 @@ enum LibrarySort: String, CaseIterable, Sendable {
     }
 }
 
+struct MetadataSearch: Hashable, Sendable {
+    enum Comparison: String, CaseIterable, Sendable {
+        case exactly = "Is"
+        case atLeast = "At least"
+        case atMost = "At most"
+
+        var sql: String {
+            switch self {
+            case .exactly: return "="
+            case .atLeast: return ">="
+            case .atMost: return "<="
+            }
+        }
+
+        var prefix: String {
+            switch self {
+            case .exactly: return ""
+            case .atLeast: return "≥ "
+            case .atMost: return "≤ "
+            }
+        }
+    }
+
+    var camera = ""
+    var lens = ""
+    var iso: Int?
+    var isoComparison: Comparison = .exactly
+    var width: Int?
+    var height: Int?
+    var sizeComparison: Comparison = .exactly
+    var from: Date?
+    var through: Date?
+
+    var isEmpty: Bool { self == MetadataSearch() }
+
+    var summary: String {
+        var parts = [camera, lens].filter { !$0.isEmpty }
+        if let iso { parts.append("ISO \(isoComparison.prefix)\(iso)") }
+        if let width, let height {
+            parts.append("\(sizeComparison.prefix)\(width) × \(height) px")
+        } else if let width {
+            parts.append("Width \(sizeComparison.prefix)\(width) px")
+        } else if let height {
+            parts.append("Height \(sizeComparison.prefix)\(height) px")
+        }
+        let start = from?.formatted(date: .abbreviated, time: .omitted)
+        let end = through?.formatted(date: .abbreviated, time: .omitted)
+        if let start, let end {
+            parts.append(start == end ? start : "\(start) – \(end)")
+        } else if let start {
+            parts.append("From \(start)")
+        } else if let end {
+            parts.append("Through \(end)")
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
 struct LibraryFilters: Hashable, Sendable {
     enum Edits: String, CaseIterable, Sendable {
         case edited = "Edited"
@@ -66,10 +124,12 @@ struct LibraryFilters: Hashable, Sendable {
     var edits: Edits?
     var format: Format?
     var orientation: Orientation?
+    var metadata = MetadataSearch()
 
     var isEmpty: Bool { self == LibraryFilters() }
     var summary: String {
-        [favoritesOnly ? "Favorites" : nil, edits?.rawValue, format?.rawValue, orientation?.rawValue]
+        [favoritesOnly ? "Favorites" : nil, edits?.rawValue, format?.rawValue, orientation?.rawValue,
+         metadata.isEmpty ? nil : metadata.summary]
             .compactMap { $0 }.joined(separator: ", ")
     }
 }
@@ -150,6 +210,39 @@ struct LibraryQuery: Hashable, Sendable {
         if let orientation = filters.orientation {
             predicates.append("orientation=?")
             values.append(.text(orientation.rawValue))
+        }
+        let metadata = filters.metadata
+        if !metadata.camera.isEmpty {
+            predicates.append("instr(camera,?)>0")
+            values.append(.text(Self.normalized(metadata.camera)))
+        }
+        if !metadata.lens.isEmpty {
+            predicates.append("instr(lens,?)>0")
+            values.append(.text(Self.normalized(metadata.lens)))
+        }
+        if let iso = metadata.iso {
+            predicates.append("iso\(metadata.isoComparison.sql)?")
+            values.append(.integer(iso))
+        }
+        // Size refers to the original photo in its EXIF orientation. A zero
+        // dimension is an unreadable file and must not match an upper bound.
+        if let width = metadata.width {
+            predicates.append("pixelWidth>0 AND pixelWidth\(metadata.sizeComparison.sql)?")
+            values.append(.integer(width))
+        }
+        if let height = metadata.height {
+            predicates.append("pixelHeight>0 AND pixelHeight\(metadata.sizeComparison.sql)?")
+            values.append(.integer(height))
+        }
+        // Unlike the timeline, an explicit capture date excludes files with
+        // only a modification date. Calendar boundaries include the last day.
+        if let from = metadata.from {
+            predicates.append("taken>=?")
+            values.append(.number(Calendar.current.startOfDay(for: from).timeIntervalSince1970))
+        }
+        if let through = metadata.through, let day = Calendar.current.dateInterval(of: .day, for: through) {
+            predicates.append("taken<?")
+            values.append(.number(day.end.timeIntervalSince1970))
         }
         if let folder {
             predicates.append("EXISTS (SELECT 1 FROM entries WHERE folder=? AND entries.path=photos.path)")

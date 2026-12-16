@@ -67,6 +67,9 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
         add(.find, "Find…", to: edit, key: "f")
+        let metadata = window.libraryControls.addMetadataSearch(to: edit)
+        metadata.keyEquivalent = "f"
+        metadata.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
         add(.edit, "Edit Photo", to: edit, key: "e")
         model.photoActions.addFavorite(to: edit)
@@ -111,7 +114,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        model.photoActions.openWith.updateAvailability(in: menu, enabled: model.slideshow == nil && window.window?.isKeyWindow == true)
+        model.photoActions.openWith.updateAvailability(in: menu, enabled: model.slideshow == nil &&
+                                                       !model.showingMetadataSearch && window.window?.isKeyWindow == true)
         let copy = #selector(NSText.copy(_:))
         if let item = menu.items.first(where: { $0.action == copy }) {
             let image = NSApp.target(forAction: copy) is FocalWindow && model.photoActions.activeURL != nil
@@ -134,6 +138,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = Action(rawValue: item.tag) else { return true }
         guard model.slideshow == nil else { return false }
+        if model.showingMetadataSearch && !([.undo, .redo].contains(action) && editingText != nil) { return false }
         if action == .settings { return NSApp.modalWindow == nil && window.window?.attachedSheet == nil }
         if NSApp.keyWindow?.windowController is SettingsWindow { return action == .open || action == .add }
         switch action {

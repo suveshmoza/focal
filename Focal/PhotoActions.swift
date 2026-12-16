@@ -225,7 +225,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard !model.isEditing, !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
+        guard !model.isEditing, !model.showingMetadataSearch,
+              !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
         if item.action == #selector(toggleSlideshow(_:)) {
             item.title = model.slideshow == nil ? "Play Slideshow" : "End Slideshow"
             return model.slideshow != nil || (model.canPlaySlideshow && !preparing && NSApp.keyWindow?.attachedSheet == nil)

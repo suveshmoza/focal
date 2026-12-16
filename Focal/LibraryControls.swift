@@ -43,7 +43,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
 
     private enum FilterAction {
         case favorites, edits(LibraryFilters.Edits), format(LibraryFilters.Format)
-        case orientation(LibraryFilters.Orientation), clear
+        case orientation(LibraryFilters.Orientation), metadata, clearMetadata, clear
     }
 
     func filterItem(_ id: NSToolbarItem.Identifier) -> NSMenuToolbarItem {
@@ -84,8 +84,20 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         menu.addItem(.sectionHeader(title: "Orientation"))
         for orientation in LibraryFilters.Orientation.allCases { add(orientation.rawValue, .orientation(orientation)) }
         menu.addItem(.separator())
+        addMetadataSearch(to: menu)
+        add("Clear Metadata Search", .clearMetadata)
+        menu.addItem(.separator())
         add("Clear Filters", .clear)
         return menu
+    }
+
+    @discardableResult
+    func addMetadataSearch(to menu: NSMenu) -> NSMenuItem {
+        let item = menu.addItem(withTitle: "Search by Metadata…", action: #selector(changeFilter(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = FilterAction.metadata
+        item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        return item
     }
 
     @objc private func changeFilter(_ sender: NSMenuItem) {
@@ -98,6 +110,8 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         case .edits(let value): filters.edits = filters.edits == value ? nil : value
         case .format(let value): filters.format = filters.format == value ? nil : value
         case .orientation(let value): filters.orientation = filters.orientation == value ? nil : value
+        case .metadata: model.showingMetadataSearch = true; return
+        case .clearMetadata: filters.metadata = MetadataSearch()
         case .clear: filters = LibraryFilters()
         }
         guard filters != model.filters else { cancelFilterPreparation(); return }
@@ -157,6 +171,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
             if item.isSectionHeader { continue }
             if let filter = item.representedObject as? FilterAction {
                 if case .favorites = filter { item.isHidden = model.favoritesOnly }
+                if case .clearMetadata = filter { item.isHidden = (pendingFilters ?? model.filters).metadata.isEmpty }
                 continue
             }
             if let raw = item.representedObject as? String {
@@ -174,7 +189,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard available, !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
+        guard available, !model.showingMetadataSearch, !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
         guard let action = menuItem.representedObject as? FilterAction else { return model.libraryView == .allPhotos }
         let filters = pendingFilters ?? model.filters
         switch action {
@@ -182,6 +197,8 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         case .edits(let value): menuItem.state = filters.edits == value ? .on : .off
         case .format(let value): menuItem.state = filters.format == value ? .on : .off
         case .orientation(let value): menuItem.state = filters.orientation == value ? .on : .off
+        case .metadata: menuItem.state = filters.metadata.isEmpty ? .off : .on
+        case .clearMetadata: return !filters.metadata.isEmpty
         case .clear: return !filters.isEmpty
         }
         return true
@@ -200,13 +217,16 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     func searchItem(_ id: NSToolbarItem.Identifier) -> NSSearchToolbarItem {
         let item = NSSearchToolbarItem(itemIdentifier: id)
         item.label = "Search"
-        item.toolTip = "Search Photos (⌘F)"
+        item.toolTip = "Search Filenames (⌘F) or Metadata (⇧⌘F)"
         item.preferredWidthForSearchField = 190
         item.visibilityPriority = .user
         item.autovalidates = false
         let field = NSSearchField()
         field.placeholderString = "Search filenames"
         field.setAccessibilityLabel("Search photos by filename")
+        let options = NSMenu()
+        addMetadataSearch(to: options)
+        field.searchMenuTemplate = options
         field.stringValue = model.searchInput
         field.delegate = self
         field.sendsSearchStringImmediately = true

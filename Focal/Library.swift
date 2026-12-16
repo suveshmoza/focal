@@ -111,11 +111,16 @@ final class PhotoLibrary: ObservableObject {
 
     // Warm the debounced search on a separate reader. A revision mismatch
     // invalidates the result if a scan changed the catalog in the meantime.
-    func prepare(_ query: LibraryQuery) async {
-        guard !query.search.isEmpty || !query.filters.isEmpty, let db, let stamp = try? db.revision() else { return }
+    @discardableResult
+    func prepare(_ query: LibraryQuery) async -> Int? {
+        guard let db, let stamp = try? db.revision() else { return nil }
+        if query.search.isEmpty && query.filters.isEmpty && query.folder == nil && !query.favoritesOnly {
+            return try? db.count(in: query)
+        }
         guard let ids = try? await withBackgroundDatabase({ try $0.matchIDs(in: query) }), !Task.isCancelled,
-              (try? db.revision()) == stamp else { return }
+              (try? db.revision()) == stamp else { return nil }
         db.cache(ids, for: query, at: stamp)
+        return ids.count
     }
 
     func periods(in folder: UUID?, by unit: Calendar.Component, calendar: Calendar = .current,

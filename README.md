@@ -25,6 +25,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Browse by date | Choose **Years** or **Months** to jump to a date. Focal uses the capture date when available and the modification date otherwise. | — |
 | Sort photos | In **All Photos**, choose **View → Sort By** to order by date taken, date modified, filename, or file size. Focal remembers the order. | — |
 | Search filenames | Search **Favorites**, a folder and its subfolders, or the entire library from **All Photos**. | <kbd>⌘F</kbd> |
+| Search by metadata | Choose **Edit → Search by Metadata…** to combine camera, lens, ISO, original pixel dimensions, and capture date with the current search and filters. Check the match count before applying. | <kbd>⇧⌘F</kbd> |
 | Filter photos | Choose **View → Filter** to combine favorites, edit status, file format, and orientation. Choose a checked option again to remove it, or select **Clear Filters**. | — |
 | Favorites | Select one or more library photos and press F, or click the heart in the viewer. Choose **Favorites** in the sidebar to see your picks. | <kbd>F</kbd> |
 | Thumbnail names | Toggle **View → Show Filenames**. Hover over any thumbnail to see its name. | — |

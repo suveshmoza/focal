@@ -96,6 +96,10 @@ struct FocalContent: View {
         }
         .onChange(of: model.photo) {
             previewImage = nil
+            if model.photo != nil { model.showingMetadataSearch = false }
+        }
+        .sheet(isPresented: $model.showingMetadataSearch) {
+            MetadataSearchSheet(model: model)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -158,6 +162,9 @@ struct FocalContent: View {
                             } description: {
                                 Text(model.filters.summary)
                             } actions: {
+                                if !model.filters.metadata.isEmpty {
+                                    Button("Edit Metadata Search…") { model.showingMetadataSearch = true }
+                                }
                                 Button("Clear Filters") { model.setFilters(LibraryFilters()) }
                                 if !model.searchText.isEmpty {
                                     Button("Clear Search") { model.search("") }

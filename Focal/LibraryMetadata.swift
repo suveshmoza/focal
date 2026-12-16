@@ -37,8 +37,15 @@ struct CatalogFile {
 struct CatalogMetadata {
     let filename: String
     let order: String
-    let taken: CatalogValue
-    let uprightSize: CGSize
+    let capture: CaptureProperties
+}
+
+struct CaptureProperties {
+    var taken: CatalogValue = .null
+    var uprightSize: CGSize = .zero
+    var camera = ""
+    var lens = ""
+    var iso: CatalogValue = .null
 }
 
 // This object belongs to one scanner. All filesystem and Image I/O work
@@ -59,17 +66,20 @@ final class CatalogIndexer {
     private let recover: CatalogStatement
     private let forget: CatalogStatement
     private let parser = DateFormatter()
-    private var properties: [String: (modified: Double, bytes: Int, taken: CatalogValue, size: CGSize)] = [:]
+    private var properties: [String: (modified: Double, bytes: Int, capture: CaptureProperties)] = [:]
     private var volumes: [dev_t: String] = [:]
 
     init(_ db: LibraryDatabase) throws {
-        known = try db.query("SELECT modified,bytes,identity,filename IS NOT NULL AND pixelWidth IS NOT NULL FROM photos WHERE path=?")
+        // A NULL camera means a pre-migration row. Empty strings record that
+        // the scan completed but the file had no camera or lens information.
+        known = try db.query("SELECT modified,bytes,identity,camera IS NOT NULL FROM photos WHERE path=?")
         update = try db.query("""
-            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation)
-            VALUES(?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation,camera,lens,iso)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(path) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,identity=excluded.identity,
                 filename=excluded.filename,nameOrder=excluded.nameOrder,taken=excluded.taken,
-                pixelWidth=excluded.pixelWidth,pixelHeight=excluded.pixelHeight,orientation=excluded.orientation
+                pixelWidth=excluded.pixelWidth,pixelHeight=excluded.pixelHeight,orientation=excluded.orientation,
+                camera=excluded.camera,lens=excluded.lens,iso=excluded.iso
             """)
         editsExist = try db.query("SELECT EXISTS(SELECT 1 FROM edits) OR EXISTS(SELECT 1 FROM displaced_edits)")
         favoritesExist = try db.query("SELECT EXISTS(SELECT 1 FROM favorites)")
@@ -136,30 +146,31 @@ final class CatalogIndexer {
     func readMetadata(for file: CatalogFile) -> CatalogMetadata {
         let start = file.path.lastIndex(of: "/").map { file.path.index(after: $0) } ?? file.path.startIndex
         let name = LibraryQuery.normalized(String(file.path[start...]))
-        let date: CatalogValue
-        let size: CGSize
+        let capture: CaptureProperties
         if let key = file.identity, let cached = properties[key], cached.modified == file.modified, cached.bytes == file.bytes {
-            date = cached.taken
-            size = cached.size
+            capture = cached.capture
         } else {
-            (date, size) = autoreleasepool { readProperties(file) }
+            capture = autoreleasepool { readProperties(file) }
             if let key = file.identity {
                 if properties.count >= 1024 { properties.removeAll(keepingCapacity: true) }
-                properties[key] = (file.modified, file.bytes, date, size)
+                properties[key] = (file.modified, file.bytes, capture)
             }
         }
-        return CatalogMetadata(filename: name, order: LibraryQuery.nameOrder(name), taken: date, uprightSize: size)
+        return CatalogMetadata(filename: name, order: LibraryQuery.nameOrder(name), capture: capture)
     }
 
-    private func readProperties(_ file: CatalogFile) -> (CatalogValue, CGSize) {
+    private func readProperties(_ file: CatalogFile) -> CaptureProperties {
         let url = URL(fileURLWithPath: file.path, isDirectory: false)
-        // ImageFile reads primary-image metadata only. Zero distinguishes an
-        // unreadable source from an older row still awaiting its first scan.
-        guard let image = try? ImageFile(url) else { return (.null, .zero) }
-        guard let exif = image.properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
-              let raw = exif[kCGImagePropertyExifDateTimeOriginal] as? String,
-              let date = parser.date(from: raw) else { return (.null, image.uprightSize) }
-        return (.number(date.timeIntervalSince1970), image.uprightSize)
+        guard let image = try? ImageFile(url) else { return CaptureProperties() }
+        let metadata = CameraMetadata(image.properties)
+        var capture = CaptureProperties(uprightSize: image.uprightSize)
+        capture.camera = LibraryQuery.normalized(metadata.camera)
+        capture.lens = LibraryQuery.normalized(metadata.lens)
+        if let iso = metadata.iso { capture.iso = .integer(iso) }
+        if let raw = metadata.exif[kCGImagePropertyExifDateTimeOriginal] as? String, let date = parser.date(from: raw) {
+            capture.taken = .number(date.timeIntervalSince1970)
+        }
+        return capture
     }
 
     // Trash and Finder can reuse a path while the previous photo's recipe
@@ -185,7 +196,8 @@ final class CatalogIndexer {
         }
         // A rename or volume reconnect may just have recovered an existing
         // recipe. Classify the rendered photo, keeping the original size too.
-        var size = metadata.uprightSize
+        let capture = metadata.capture
+        var size = capture.uprightSize
         if reconcileEdits && size != .zero {
             try occupant.bind([path])
             if try occupant.step() {
@@ -197,9 +209,9 @@ final class CatalogIndexer {
             }
         }
         try update.bind([path, .number(file.modified), .integer(file.bytes), file.identity.map(CatalogValue.text) ?? .null,
-                         .text(metadata.filename), .text(metadata.order), metadata.taken,
-                         .integer(Int(metadata.uprightSize.width)), .integer(Int(metadata.uprightSize.height)),
-                         LibraryFilters.Orientation.value(for: size)])
+                         .text(metadata.filename), .text(metadata.order), capture.taken,
+                         .integer(Int(capture.uprightSize.width)), .integer(Int(capture.uprightSize.height)),
+                         LibraryFilters.Orientation.value(for: size), .text(capture.camera), .text(capture.lens), capture.iso])
         try update.step()
     }
 

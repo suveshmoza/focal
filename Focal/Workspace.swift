@@ -26,6 +26,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var folder: UUID?
     @Published private(set) var favoritesOnly = false
     @Published private(set) var filters = LibraryFilters()
+    @Published var showingMetadataSearch = false
     var isPreparingFilters = false
     var showingFavorites: Bool { favoritesOnly || filters.favoritesOnly }
     @Published var selectedPhotos = PhotoSelection() {
