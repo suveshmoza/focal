@@ -28,6 +28,8 @@ private final class GridTileView: NSView {
     let surface = ThumbnailSurface()
     let caption = NSTextField(labelWithString: "")
     let unavailable = NSImageView()
+    private var animationBadge: NSImageView?
+    private var isAnimated = false
     private var heart: NSImageView?
     var openPhoto: (() -> Void)?
     var photoMenu: (() -> NSMenu?)?
@@ -61,24 +63,35 @@ private final class GridTileView: NSView {
         let offset = caption.isHidden ? 0 : GridPhotoTile.captionHeight
         surface.frame = NSRect(x: 0, y: offset, width: bounds.width, height: max(1, bounds.height - offset))
         heart?.frame = NSRect(x: 5, y: offset + 5, width: 20, height: 20)
+        animationBadge?.frame = NSRect(x: bounds.maxX - 25, y: bounds.maxY - 25, width: 20, height: 20)
+        animationBadge?.isHidden = !isAnimated || surface.frame.width < 64
         unavailable.frame = NSRect(x: surface.frame.midX - 10, y: surface.frame.midY - 10, width: 20, height: 20)
         caption.frame = NSRect(x: 2, y: 1, width: max(0, bounds.width - 4), height: 17)
     }
 
+    private func makeBadge(_ symbol: String) -> NSImageView {
+        let badge = NSImageView()
+        badge.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        badge.symbolConfiguration = .init(pointSize: 11, weight: .medium)
+        badge.contentTintColor = .white
+        badge.wantsLayer = true
+        badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.46).cgColor
+        badge.layer?.cornerRadius = 10
+        badge.setAccessibilityElement(false)
+        addSubview(badge)
+        needsLayout = true
+        return badge
+    }
+
+    func showAnimation(_ animated: Bool) {
+        guard animated != isAnimated else { return }
+        isAnimated = animated
+        if animated && animationBadge == nil { animationBadge = makeBadge("play.fill") }
+        animationBadge?.isHidden = !animated || surface.frame.width < 64
+    }
+
     func showFavorite(_ marked: Bool) {
-        if marked && heart == nil {
-            let badge = NSImageView()
-            badge.image = NSImage(systemSymbolName: "heart.fill", accessibilityDescription: nil)
-            badge.symbolConfiguration = .init(pointSize: 11, weight: .medium)
-            badge.contentTintColor = .white
-            badge.wantsLayer = true
-            badge.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.46).cgColor
-            badge.layer?.cornerRadius = 10
-            badge.setAccessibilityElement(false)
-            addSubview(badge)
-            heart = badge
-            needsLayout = true
-        }
+        if marked && heart == nil { heart = makeBadge("heart.fill") }
         heart?.isHidden = !marked
     }
 
@@ -172,10 +185,12 @@ final class GridPhotoTile: NSCollectionViewItem {
             tile.needsLayout = true
         }
         let name = item.url.lastPathComponent
-        tile.showFavorite(item.isFavorite)
-        tile.setAccessibilityLabel(item.isFavorite ? name + ", Favorite" : name)
-        guard next != request else { return }
         let samePhoto = request?.url == item.url
+        tile.showFavorite(item.isFavorite)
+        tile.showAnimation(item.isAnimated)
+        let label = item.isAnimated ? name + ", Animated" : name
+        tile.setAccessibilityLabel(item.isFavorite ? label + ", Favorite" : label)
+        guard next != request else { return }
         task?.cancel()
         request = next
         if !samePhoto {
@@ -212,6 +227,7 @@ final class GridPhotoTile: NSCollectionViewItem {
         tile.openPhoto = nil
         tile.photoMenu = nil
         tile.showFavorite(false)
+        tile.showAnimation(false)
         tile.unavailable.isHidden = true
         tile.caption.stringValue = ""
         tile.toolTip = nil

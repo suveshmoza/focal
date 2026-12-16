@@ -41,6 +41,7 @@ struct CatalogMetadata {
 }
 
 struct CaptureProperties {
+    var isAnimated = false
     var taken: CatalogValue = .null
     var uprightSize: CGSize = .zero
     var camera = ""
@@ -72,14 +73,14 @@ final class CatalogIndexer {
     init(_ db: LibraryDatabase) throws {
         // A NULL camera means a pre-migration row. Empty strings record that
         // the scan completed but the file had no camera or lens information.
-        known = try db.query("SELECT modified,bytes,identity,camera IS NOT NULL FROM photos WHERE path=?")
+        known = try db.query("SELECT modified,bytes,identity,camera IS NOT NULL,animated FROM photos WHERE path=?")
         update = try db.query("""
-            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation,camera,lens,iso)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation,camera,lens,iso,animated)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(path) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,identity=excluded.identity,
                 filename=excluded.filename,nameOrder=excluded.nameOrder,taken=excluded.taken,
                 pixelWidth=excluded.pixelWidth,pixelHeight=excluded.pixelHeight,orientation=excluded.orientation,
-                camera=excluded.camera,lens=excluded.lens,iso=excluded.iso
+                camera=excluded.camera,lens=excluded.lens,iso=excluded.iso,animated=excluded.animated
             """)
         editsExist = try db.query("SELECT EXISTS(SELECT 1 FROM edits) OR EXISTS(SELECT 1 FROM displaced_edits)")
         favoritesExist = try db.query("SELECT EXISTS(SELECT 1 FROM favorites)")
@@ -135,7 +136,9 @@ final class CatalogIndexer {
     func metadata(for file: CatalogFile) throws -> CatalogMetadata? {
         try known.bind([.text(file.path)])
         if try known.step() {
-            let current = known.double(0) == file.modified && known.integer(1) == file.bytes
+            // Only animation candidates need a second look after upgrading an existing catalog.
+            let needsAnimationCheck = known.isNull(4) && ImageFile.mayAnimate(URL(fileURLWithPath: file.path, isDirectory: false))
+            let current = !needsAnimationCheck && known.double(0) == file.modified && known.integer(1) == file.bytes
                 && known.integer(3) == 1 && (known.isNull(2) ? nil : known.string(2)) == file.identity
             try known.step() // Release the read snapshot before BEGIN IMMEDIATE.
             if current { return nil }
@@ -163,7 +166,7 @@ final class CatalogIndexer {
         let url = URL(fileURLWithPath: file.path, isDirectory: false)
         guard let image = try? ImageFile(url) else { return CaptureProperties() }
         let metadata = CameraMetadata(image.properties)
-        var capture = CaptureProperties(uprightSize: image.uprightSize)
+        var capture = CaptureProperties(isAnimated: image.isAnimated, uprightSize: image.uprightSize)
         capture.camera = LibraryQuery.normalized(metadata.camera)
         capture.lens = LibraryQuery.normalized(metadata.lens)
         if let iso = metadata.iso { capture.iso = .integer(iso) }
@@ -211,7 +214,8 @@ final class CatalogIndexer {
         try update.bind([path, .number(file.modified), .integer(file.bytes), file.identity.map(CatalogValue.text) ?? .null,
                          .text(metadata.filename), .text(metadata.order), capture.taken,
                          .integer(Int(capture.uprightSize.width)), .integer(Int(capture.uprightSize.height)),
-                         LibraryFilters.Orientation.value(for: size), .text(capture.camera), .text(capture.lens), capture.iso])
+                         LibraryFilters.Orientation.value(for: size), .text(capture.camera), .text(capture.lens), capture.iso,
+                         .integer(capture.isAnimated ? 1 : 0)])
         try update.step()
     }
 

@@ -142,6 +142,34 @@ final class PhotoLibrary: ObservableObject {
         record(nil) { try database().favoriteStatus(at: url.path) }
     }
 
+    // nil means the scanner has not classified this GIF or WebP yet.
+    func animationStatus(for url: URL) -> Bool? {
+        return record(nil) {
+            let q = try database().query("SELECT animated FROM photos WHERE path=?", [.text(url.path)])
+            guard try q.step(), !q.isNull(0) else { return ImageFile.mayAnimate(url) ? nil : false }
+            return q.integer(0) != 0
+        }
+    }
+
+    func animatedPhotos(in urls: [URL]) async throws -> Set<URL> {
+        try await withBackgroundDatabase { db in
+            let query = try db.query("SELECT animated FROM photos WHERE path=?")
+            var animated = Set<URL>()
+            for url in urls {
+                try Task.checkCancellation()
+                try query.bind([.text(url.path)])
+                if try query.step(), !query.isNull(0) {
+                    if query.integer(0) != 0 { animated.insert(url) }
+                } else if ImageFile.mayAnimate(url) {
+                    // A group may be shared before an upgraded catalog finishes scanning.
+                    let isAnimated = try autoreleasepool { try ImageFile(url).isAnimated }
+                    if isAnimated { animated.insert(url) }
+                }
+            }
+            return animated
+        }
+    }
+
     func isFavorite(_ url: URL) -> Bool {
         favoriteStatus(for: url) == true
     }

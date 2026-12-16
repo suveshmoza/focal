@@ -123,5 +123,31 @@ func checkInputFormats(in base: URL) async throws {
         try data.write(to: corrupt)
         precondition((try? ImageFile(corrupt)) == nil)
     }
+    try checkAnimationMigration(in: base)
     print("Finder registration, \(files.count) input extensions, rescan, navigation and still exports passed.")
+}
+
+private func checkAnimationMigration(in base: URL) throws {
+    let database = base.appendingPathComponent("AnimationMigration.sqlite")
+    let webp = base.appendingPathComponent("Loop.WebP")
+    let still = base.appendingPathComponent("Static.bmp")
+    try AnimationFixture.webp().write(to: webp)
+    try sampleInput("bmp").write(to: still)
+    let files = [webp, still].map { CatalogFile($0)! }
+    do {
+        let old = try LibraryDatabase(path: database.path)
+        let indexer = try CatalogIndexer(old)
+        for file in files { try indexer.write(indexer.readMetadata(for: file), for: file) }
+        try old.exec("ALTER TABLE photos DROP COLUMN animated; PRAGMA user_version=4")
+    }
+    let db = try LibraryDatabase(path: database.path)
+    let indexer = try CatalogIndexer(db)
+    let cached = try db.count(in: LibraryQuery())
+    let unchanged = try indexer.metadata(for: files[1])
+    precondition(cached == 2 && unchanged == nil, "An upgrade must not invalidate unrelated metadata")
+    guard let metadata = try indexer.metadata(for: files[0]) else { preconditionFailure("Missing WebP backfill") }
+    try indexer.write(metadata, for: files[0])
+    let complete = try indexer.metadata(for: files[0])
+    let page = try db.page(in: LibraryQuery(), offset: 0, limit: 2)
+    precondition(complete == nil && page.filter(\.isAnimated).map(\.url) == [webp])
 }

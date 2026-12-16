@@ -367,11 +367,27 @@ private struct GridHarness: View {
         key(53, "\u{1b}", in: collection, window: window)
         spin(for: 0.05)
         precondition(interaction.selectedPhotos.count == 0 && collection.selectionIndexPaths.isEmpty)
+        checkAnimationBadge(in: pane, folder: imageFolder, pipeline: pipeline)
         let sorted = elapsed.sorted()
         let p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
         print(String(format: "Warm catalog open to first drawable thumbnail in a new window: %.3f s.", windowSeconds))
         print(String(format: "%d synthetic rows, %d AppKit scroll jumps, up to %d visible tiles, median %.2f ms, p95 %.2f ms (main-thread scroll/layout; thumbnail decoding is asynchronous).",
                      total, elapsed.count, maxVisible, sorted[sorted.count / 2], p95))
+    }
+
+    @MainActor static func checkAnimationBadge(in pane: NSView, folder: URL, pipeline: ImagePipeline) {
+        let tile = GridPhotoTile()
+        pane.addSubview(tile.view)
+        defer { tile.clear(); tile.view.removeFromSuperview() }
+        tile.view.frame = NSRect(x: 0, y: 0, width: 120, height: 120)
+        var item = PhotoItem(url: folder.appendingPathComponent("Moving.gif"), modified: .distantPast, isAnimated: true)
+        tile.display(item, edit: PhotoEdit(), pixels: 100, pipeline: pipeline) {}
+        tile.view.layoutSubtreeIfNeeded()
+        let icons = tile.view.subviews.compactMap { $0 as? NSImageView }.filter { !$0.isHidden }
+        precondition(icons.count == 1 && tile.view.accessibilityLabel() == "Moving.gif, Animated")
+        item.isAnimated = false
+        tile.display(item, edit: PhotoEdit(), pixels: 100, pipeline: pipeline) {}
+        precondition(icons[0].isHidden && tile.view.accessibilityLabel() == "Moving.gif")
     }
 
     static func url(_ index: Int, _ folder: URL) -> URL {

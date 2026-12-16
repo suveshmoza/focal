@@ -5,6 +5,7 @@ struct PhotoItem: Identifiable, Hashable, Sendable {
     let url: URL
     let modified: Date
     var isFavorite = false
+    var isAnimated = false
     var id: URL { url }
 }
 
@@ -151,7 +152,7 @@ final class LibraryDatabase {
         let version = try query("PRAGMA user_version")
         guard try version.step() else { return }
         let source = version.integer(0)
-        guard source < 4 else { return }
+        guard source < 5 else { return }
         try transaction {
             if source < 1 {
                 try exec("""
@@ -184,11 +185,16 @@ final class LibraryDatabase {
             }
             // Keep the cached grid readable while the background scanner
             // fills in metadata, including on drives that reconnect later.
+            if source < 4 {
+                try exec("""
+                    ALTER TABLE photos ADD COLUMN camera TEXT;
+                    ALTER TABLE photos ADD COLUMN lens TEXT;
+                    ALTER TABLE photos ADD COLUMN iso INTEGER;
+                    """)
+            }
             try exec("""
-                ALTER TABLE photos ADD COLUMN camera TEXT;
-                ALTER TABLE photos ADD COLUMN lens TEXT;
-                ALTER TABLE photos ADD COLUMN iso INTEGER;
-                PRAGMA user_version=4;
+                ALTER TABLE photos ADD COLUMN animated INTEGER;
+                PRAGMA user_version=5;
                 """)
         }
     }
@@ -340,7 +346,7 @@ final class LibraryDatabase {
     func page(in selection: LibraryQuery, offset: Int, limit: Int) throws -> [PhotoItem] {
         guard offset >= 0, limit > 0 else { return [] }
         let q: CatalogStatement
-        let fields = "path,modified," + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
+        let fields = "path,modified,animated," + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
         if limit <= 512, let ids = try matches(selection) {
             let page = ids.dropFirst(offset).prefix(limit)
             guard !page.isEmpty else { return [] }
@@ -353,7 +359,8 @@ final class LibraryDatabase {
         var items: [PhotoItem] = []
         while try q.step() {
             items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0), isDirectory: false),
-                                   modified: Date(timeIntervalSince1970: q.double(1)), isFavorite: q.integer(2) != 0))
+                                   modified: Date(timeIntervalSince1970: q.double(1)), isFavorite: q.integer(3) != 0,
+                                   isAnimated: q.integer(2) != 0))
         }
         return items
     }
@@ -401,7 +408,7 @@ final class LibraryDatabase {
         // in a period needs a URL or a calendar calculation.
         let rows = try orderedPhotos(LibraryQuery(folder: folder, favoritesOnly: favoritesOnly, filters: filters),
                                      fields: "path,modified,coalesce(taken,modified)")
-        let favorite = try query("SELECT \(LibraryQuery.isFavorite) FROM photos WHERE path=?")
+        let favorite = try query("SELECT \(LibraryQuery.isFavorite),animated FROM photos WHERE path=?")
         var result: [PhotoPeriod] = []
         var hasRow = try rows.step()
         while hasRow {
@@ -411,9 +418,11 @@ final class LibraryDatabase {
             }
             let path = rows.string(0)
             try favorite.bind([.text(path)])
-            let marked = try favorite.step() && favorite.integer(0) != 0
+            let found = try favorite.step()
+            let marked = found && favorite.integer(0) != 0
             let cover = PhotoItem(url: URL(fileURLWithPath: path, isDirectory: false),
-                                  modified: Date(timeIntervalSince1970: rows.double(1)), isFavorite: marked)
+                                  modified: Date(timeIntervalSince1970: rows.double(1)), isFavorite: marked,
+                                  isAnimated: found && favorite.integer(1) != 0)
             let lowerBound = start.timeIntervalSince1970
             var count = 0
             repeat {
