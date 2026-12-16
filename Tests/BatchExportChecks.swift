@@ -39,7 +39,7 @@ func checkBatchExport(_ base: URL) async throws {
     accessory.location.state = .off
     let options = accessory.acceptOptions()!
     precondition(options == ExportOptions(includeCameraDetails: false, includeLocation: false,
-                                          jpegQuality: 72, maxLongEdge: 64))
+                                          quality: 72, maxLongEdge: 64))
     precondition(preferences.integer(forKey: ExportPreferenceKey.quality) == 72)
 
     let first = folder.appendingPathComponent("Lake.jpg")
@@ -98,6 +98,19 @@ func checkBatchExport(_ base: URL) async throws {
     precondition(png.uprightSize == CGSize(width: 40, height: 128))
     precondition(png.properties[kCGImagePropertyGPSDictionary] != nil)
     precondition(!fm.fileExists(atPath: folder.appendingPathComponent("Lake 2.png").path))
+
+    for format: ExportFormat in [.heic] {
+        choose(accessory.format, accessory.format.indexOfItem(withTitle: format.title))
+        precondition(panel.allowedContentTypes.isEmpty && accessory.selectedFormat == format)
+        let batch = await BatchExport.run(targets, to: folder, format: accessory.selectedFormat, options: options)
+        precondition(batch.saved == 2 && batch.failed == 0)
+        let firstCopy = try ImageFile(folder.appendingPathComponent("Lake." + format.rawValue))
+        let secondCopy = try ImageFile(folder.appendingPathComponent("Lake 2." + format.rawValue))
+        precondition(CGImageSourceGetType(firstCopy.source) as String? == format.type.identifier)
+        precondition(firstCopy.uprightSize == CGSize(width: 20, height: 64))
+        precondition(secondCopy.uprightSize == CGSize(width: 64, height: 40))
+        precondition(firstCopy.properties[kCGImagePropertyGPSDictionary] == nil)
+    }
     // A missing selection must not become a copy of another same-named photo.
     let empty = folder.appendingPathComponent("Empty", isDirectory: true)
     let reserved = empty.appendingPathComponent("Lake.jpg")

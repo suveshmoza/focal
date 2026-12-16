@@ -5,6 +5,7 @@ enum ExportPreferenceKey {
     static let camera = "exportIncludeCameraDetails"
     static let location = "exportIncludeLocation"
     static let quality = "exportJPEGQuality"
+    static let heicQuality = "exportHEICQuality"
 }
 
 @MainActor
@@ -35,10 +36,24 @@ private struct SettingsForm: View {
     // Keep an open Settings window in sync when an export changes these defaults.
     @AppStorage(ExportPreferenceKey.camera) private var camera = true
     @AppStorage(ExportPreferenceKey.location) private var location = true
-    @AppStorage(ExportPreferenceKey.quality) private var quality = 94
+    @AppStorage(ExportPreferenceKey.quality) private var jpegQuality = 94
+    @AppStorage(ExportPreferenceKey.heicQuality) private var heicQuality = 94
 
-    private var jpegQuality: Int {
-        (1...100).contains(quality) ? quality : 94
+    private func qualityRow(_ label: String, _ value: Binding<Int>) -> some View {
+        let quality = (1...100).contains(value.wrappedValue) ? value.wrappedValue : 94
+        return LabeledContent(label) {
+            HStack {
+                Slider(value: Binding(get: { Double(quality) }, set: { value.wrappedValue = Int($0.rounded()) }),
+                       in: 1...100)
+                    .accessibilityLabel(label)
+                    .accessibilityValue("\(quality)%")
+                Text("\(quality)%")
+                    .monospacedDigit()
+                    .frame(width: 44, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+            .frame(width: 210)
+        }
     }
 
     var body: some View {
@@ -66,19 +81,8 @@ private struct SettingsForm: View {
                     .help("Show thumbnails below the photo when browsing multiple photos.")
             }
             Section {
-                LabeledContent("JPEG quality") {
-                    HStack {
-                        Slider(value: Binding(get: { Double(jpegQuality) }, set: { quality = Int($0.rounded()) }),
-                               in: 1...100)
-                            .accessibilityLabel("JPEG quality")
-                            .accessibilityValue("\(jpegQuality)%")
-                        Text("\(jpegQuality)%")
-                            .monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
-                            .accessibilityHidden(true)
-                    }
-                    .frame(width: 210)
-                }
+                qualityRow("JPEG quality", $jpegQuality)
+                qualityRow("HEIC quality", $heicQuality)
                 Toggle("Include camera details", isOn: $camera)
                 Toggle("Include location information", isOn: $location)
             } header: {
@@ -89,6 +93,6 @@ private struct SettingsForm: View {
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)
-        .frame(width: 448, height: 480)
+        .frame(width: 448, height: 520)
     }
 }

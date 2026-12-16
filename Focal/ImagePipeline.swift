@@ -132,17 +132,30 @@ extension PhotoEdit {
     }
 }
 
+enum ExportFormat: String, CaseIterable, Sendable {
+    case jpeg = "jpg", png, heic
+
+    var title: String { String(describing: self).uppercased() }
+    var type: UTType {
+        switch self {
+        case .jpeg: return .jpeg
+        case .png: return .png
+        case .heic: return .heic
+        }
+    }
+}
+
 struct ExportOptions: Equatable, Sendable {
     let includeCameraDetails: Bool
     let includeLocation: Bool
-    let jpegQuality: Int
+    let quality: Int
     let maxLongEdge: Int?
 
     init(includeCameraDetails: Bool = true, includeLocation: Bool = true,
-         jpegQuality: Int = 94, maxLongEdge: Int? = nil) {
+         quality: Int = 94, maxLongEdge: Int? = nil) {
         self.includeCameraDetails = includeCameraDetails
         self.includeLocation = includeLocation
-        self.jpegQuality = min(100, max(1, jpegQuality))
+        self.quality = min(100, max(1, quality))
         self.maxLongEdge = maxLongEdge
     }
 
@@ -338,7 +351,7 @@ final class ImagePipeline: @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Focal couldn’t read this image. Check that the file is available and readable."
-            case .unsupportedExport: return "Choose JPEG or PNG as the export format."
+            case .unsupportedExport: return "Choose JPEG, PNG, or HEIC as the export format."
             case .invalidLongEdge: return "Enter a whole number of pixels greater than zero."
             case .originalDestination: return "Choose a different filename to preserve the original photo."
             case .writing: return "The edited photo couldn’t be saved to this location."
@@ -575,8 +588,10 @@ final class ImagePipeline: @unchecked Sendable {
         if options.includeLocation {
             metadata[kCGImagePropertyGPSDictionary] = file.properties[kCGImagePropertyGPSDictionary]
         }
+        if type == .jpeg || type == .heic {
+            metadata[kCGImageDestinationLossyCompressionQuality] = Double(options.quality) / 100
+        }
         if type == .jpeg {
-            metadata[kCGImageDestinationLossyCompressionQuality] = Double(options.jpegQuality) / 100
             metadata[kCGImageDestinationBackgroundColor] = CGColor(gray: 1, alpha: 1)
         }
         CGImageDestinationAddImage(out, result, metadata as CFDictionary)
@@ -619,7 +634,7 @@ final class ImagePipeline: @unchecked Sendable {
             guard sourcePath != destPath, !(sourceID?.isEqual(destID) ?? false) else { throw Failure.originalDestination }
 
             guard let type = UTType(filenameExtension: destination.pathExtension),
-                  [UTType.jpeg, .png].contains(type) else { throw Failure.unsupportedExport }
+                  ExportFormat.allCases.contains(where: { $0.type == type }) else { throw Failure.unsupportedExport }
             if let edge = options.maxLongEdge, edge <= 0 { throw Failure.invalidLongEdge }
             let file = try ImageFile(url)
             let result = try self.renderOriginal(file, edit: edit, export: options)

@@ -148,7 +148,7 @@ struct ImageChecks {
             ExportOptions(includeLocation: false),
             ExportOptions(includeCameraDetails: false, includeLocation: false)
         ]
-        for ext in ["jpg", "png"] {
+        for ext in ["jpg", "png", "heic"] {
             let copy = original.deletingLastPathComponent().appendingPathComponent("metadata." + ext)
             for options in combinations {
                 try await pipeline.export(url: original, edit: edit, to: copy, options: options)
@@ -183,12 +183,12 @@ struct ImageChecks {
     static func checkExportSize(_ original: URL, pipeline: ImagePipeline) async throws {
         let dir = original.deletingLastPathComponent()
         let jpeg = dir.appendingPathComponent("resized.jpg")
-        let png = dir.appendingPathComponent("resized.png")
         let reduced = ExportOptions(maxLongEdge: 64)
         try await pipeline.export(url: original, edit: PhotoEdit(), to: jpeg, options: reduced)
         try check(try ImageFile(jpeg).uprightSize == CGSize(width: 64, height: 40), "Landscape downsample")
         let edit = PhotoEdit(geometry: [.rotateRight, .crop(x: 0.5, y: 0, width: 0.5, height: 1), .flipVertical])
-        for copy in [jpeg, png] {
+        for format in ExportFormat.allCases {
+            let copy = dir.appendingPathComponent("resized." + format.rawValue)
             try await pipeline.export(url: original, edit: edit, to: copy, options: reduced)
             let image = try ImageFile(copy)
             let exif = image.properties[kCGImagePropertyExifDictionary] as? [CFString: Any]
@@ -206,15 +206,18 @@ struct ImageChecks {
             throw CheckError(message: "Accepted an invalid long edge")
         } catch ImagePipeline.Failure.invalidLongEdge {}
         try check(try Data(contentsOf: jpeg) == before, "Invalid dimensions overwrote an existing export")
-        try await pipeline.export(url: original, edit: edit, to: jpeg, options: ExportOptions(jpegQuality: 15))
+        try await pipeline.export(url: original, edit: edit, to: jpeg, options: ExportOptions(quality: 15))
         try check(try Data(contentsOf: jpeg) != before, "JPEG quality had no effect")
 
         let transparent = dir.appendingPathComponent("transparent.png")
         try createPhoto(transparent, type: .png, width: 128, height: 80, alpha: 0.5)
-        try await pipeline.export(url: transparent, edit: PhotoEdit(), to: png, options: ExportOptions(maxLongEdge: 37))
-        let preview = try await pipeline.preview(url: png, edit: PhotoEdit(), pixels: 128)
-        let color = try sample(preview, 0, 0, includeAlpha: true)
-        try check(preview.width == 37 && preview.height == 23 && abs(color[3] - 128) <= 1, "PNG edge transparency")
+        for ext in ["png", "heic"] {
+            let copy = dir.appendingPathComponent("alpha." + ext)
+            try await pipeline.export(url: transparent, edit: PhotoEdit(), to: copy, options: ExportOptions(maxLongEdge: 37))
+            let preview = try await pipeline.preview(url: copy, edit: PhotoEdit(), pixels: 128)
+            let color = try sample(preview, 0, 0, includeAlpha: true)
+            try check(preview.width == 37 && preview.height == 23 && abs(color[3] - 128) <= 1, ext + " edge transparency")
+        }
         let shared = try await pipeline.shareCopy(url: original, edit: edit, in: dir)
         try check(try ImageFile(shared).uprightSize == CGSize(width: 40, height: 128), "Share inherited a resize")
     }

@@ -1,8 +1,6 @@
 import AppKit
 
 enum BatchExport {
-    enum Format: String, Sendable { case jpeg = "jpg", png }
-
     struct Report: Sendable {
         var saved = 0
         var cancelled = false
@@ -12,7 +10,7 @@ enum BatchExport {
     }
 
     // Render one original at a time. Only progress updates cross to the main actor.
-    static func run(_ targets: [PhotoActionTarget], to folder: URL, format: Format, options: ExportOptions,
+    static func run(_ targets: [PhotoActionTarget], to folder: URL, format: ExportFormat, options: ExportOptions,
                     progress: @MainActor @Sendable (Int, String) -> Void = { _, _ in }) async -> Report {
         let destination = ScopedAccess(folder)
         defer { withExtendedLifetime((targets, destination)) {} }
@@ -97,7 +95,7 @@ enum BatchExport {
         let accessory = configure(panel, count: count, preferences: preferences)
         guard await panel.beginSheetModal(for: window) == .OK, let folder = panel.url,
               let options = accessory.acceptOptions() else { return }
-        let format: Format = accessory.format.indexOfSelectedItem == 1 ? .png : .jpeg
+        let format = accessory.selectedFormat
         let alert = NSAlert()
         alert.messageText = "Exporting \(count.formatted()) Photos"
         alert.informativeText = "Completed copies will stay in “\(folder.lastPathComponent)” if you cancel."

@@ -95,7 +95,7 @@ struct WorkspaceChecks {
         first.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         try require(first.dimensions.stringValue == "533 × 800 pixels", "Expected a rounded live size preview")
         let saved = first.acceptOptions()
-        try require(saved == ExportOptions(includeCameraDetails: false, jpegQuality: 73, maxLongEdge: 800),
+        try require(saved == ExportOptions(includeCameraDetails: false, quality: 73, maxLongEdge: 800),
                     "Export did not capture the panel choices")
 
         let cancelled = ExportAccessory(panel: panel, preferences: preferences)
@@ -103,7 +103,7 @@ struct WorkspaceChecks {
         cancelled.location.state = .off
         cancelled.quality.integerValue = 20
         let next = ExportAccessory(panel: panel, preferences: preferences)
-        try require(next.acceptOptions() == ExportOptions(includeCameraDetails: false, jpegQuality: 73),
+        try require(next.acceptOptions() == ExportOptions(includeCameraDetails: false, quality: 73),
                     "Keep accepted quality and metadata, resetting only the size")
         select(next.sizePicker, 1)
         next.longEdge.stringValue = ""
@@ -117,8 +117,26 @@ struct WorkspaceChecks {
         select(next.format, 0)
         try require(!next.view.row(at: 1).isHidden && panel.nameFieldStringValue == "Test.jpg", "JPEG controls missing")
         let final = ExportAccessory(panel: panel, preferences: preferences)
-        try require(final.acceptOptions() == ExportOptions(includeCameraDetails: false, includeLocation: false, jpegQuality: 73),
+        try require(final.acceptOptions() == ExportOptions(includeCameraDetails: false, includeLocation: false, quality: 73),
                     "PNG should remember metadata choices without replacing JPEG quality")
+        try require(final.format.itemTitles == ["JPEG", "PNG", "HEIC"], "Missing export formats")
+        panel.nameFieldStringValue = "Trip.2026.jpg"
+        for (index, type) in ExportFormat.allCases.enumerated() {
+            select(final.format, index)
+            try require(final.selectedFormat == type && panel.allowedContentTypes == [type.type]
+                        && panel.nameFieldStringValue == "Trip.2026." + type.rawValue, "Incorrect extension for " + type.title)
+            try require(final.view.row(at: 1).isHidden == (type != .jpeg && type != .heic), "Unexpected quality control")
+        }
+        select(final.format, 2)
+        final.quality.integerValue = 66
+        select(final.format, 0)
+        try require(final.quality.integerValue == 73, "Switching format lost JPEG quality")
+        select(final.format, 2)
+        try require(final.acceptOptions()?.quality == 66, "Switching format lost HEIC quality")
+        let restored = ExportAccessory(panel: panel, preferences: preferences)
+        select(restored.format, 2)
+        try require(restored.quality.integerValue == 66 && preferences.integer(forKey: ExportPreferenceKey.quality) == 73,
+                    "HEIC quality must persist independently")
     }
 
     private static func checkImmersive(_ library: PhotoLibrary, photos: [URL]) throws {

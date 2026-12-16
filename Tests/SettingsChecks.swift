@@ -55,7 +55,7 @@ func checkSettings() async throws {
     model.showsFilenames = false
     export.location.state = .off
     export.quality.integerValue = 81
-    precondition(export.acceptOptions()?.jpegQuality == 81)
+    precondition(export.acceptOptions()?.quality == 81)
     try await expectSwitches([.off, .on, .off, .off])
     settings.close()
     model.showsFilenames = true

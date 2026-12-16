@@ -919,8 +919,8 @@ final class Workspace: ObservableObject {
         let accessory = ExportAccessory(panel: panel, preferences: preferences)
         panel.title = "Export Edited Copy"
         panel.prompt = "Export"
-        panel.nameFieldStringValue = photo.deletingPathExtension().lastPathComponent + " – Edited.jpg"
-        panel.allowedContentTypes = [.jpeg]
+        panel.nameFieldStringValue = photo.deletingPathExtension().lastPathComponent + " – Edited." + accessory.selectedFormat.rawValue
+        panel.allowedContentTypes = [accessory.selectedFormat.type]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.accessoryView = accessory.view
@@ -960,6 +960,16 @@ final class Workspace: ObservableObject {
     }
 }
 
+private extension ExportFormat {
+    var qualityKey: String? {
+        switch self {
+        case .jpeg: return ExportPreferenceKey.quality
+        case .heic: return ExportPreferenceKey.heicQuality
+        default: return nil
+        }
+    }
+}
+
 @MainActor
 final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate {
     let view: NSGridView
@@ -975,6 +985,8 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
     private weak var panel: NSSavePanel?
     private let preferences: UserDefaults
     private var editedSize: CGSize?
+    private(set) var selectedFormat = ExportFormat.jpeg
+    private var draftQuality = [ExportFormat: Int]()
 
     init(panel: NSSavePanel, preferences: UserDefaults) {
         self.panel = panel
@@ -1000,13 +1012,17 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
         view.row(at: 0).topPadding = 8
         view.row(at: 5).bottomPadding = 8
 
-        format.addItems(withTitles: ["JPEG", "PNG"])
+        format.addItems(withTitles: ExportFormat.allCases.map(\.title))
         format.setAccessibilityLabel("Export format")
         format.target = self
         format.action = #selector(changeFormat)
 
-        let savedQuality = preferences.integer(forKey: ExportPreferenceKey.quality)
-        if (1...100).contains(savedQuality) { quality.integerValue = savedQuality }
+        for type in ExportFormat.allCases {
+            guard let key = type.qualityKey else { continue }
+            let value = preferences.integer(forKey: key)
+            draftQuality[type] = (1...100).contains(value) ? value : 94
+        }
+        quality.integerValue = draftQuality[.jpeg] ?? 94
         quality.widthAnchor.constraint(equalToConstant: 162).isActive = true
         quality.setAccessibilityLabel("JPEG quality")
         quality.isContinuous = true
@@ -1048,14 +1064,14 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
             edge = value
         }
         return ExportOptions(includeCameraDetails: camera.state == .on, includeLocation: location.state == .on,
-                             jpegQuality: Int(quality.doubleValue.rounded()), maxLongEdge: edge)
+                             quality: Int(quality.doubleValue.rounded()), maxLongEdge: edge)
     }
 
     func acceptOptions() -> ExportOptions? {
         guard let options else { return nil }
         preferences.set(options.includeCameraDetails, forKey: ExportPreferenceKey.camera)
         preferences.set(options.includeLocation, forKey: ExportPreferenceKey.location)
-        if format.indexOfSelectedItem == 0 { preferences.set(options.jpegQuality, forKey: ExportPreferenceKey.quality) }
+        if let key = selectedFormat.qualityKey { preferences.set(options.quality, forKey: key) }
         return options
     }
 
@@ -1088,7 +1104,8 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
             return
         }
         let size = options.outputSize(for: editedSize)
-        dimensions.stringValue = "\(Int(size.width)) × \(Int(size.height)) pixels"
+        let suffix = selectedFormat.qualityKey == nil ? " · Lossless" : ""
+        dimensions.stringValue = "\(Int(size.width)) × \(Int(size.height)) pixels" + suffix
     }
 
     @objc private func changeQuality() {
@@ -1106,13 +1123,22 @@ final class ExportAccessory: NSObject, NSOpenSavePanelDelegate, NSTextFieldDeleg
     }
 
     @objc private func changeFormat() {
-        guard let panel else { return }
-        let png = format.indexOfSelectedItem == 1
-        view.row(at: 1).isHidden = png
+        guard let panel, ExportFormat.allCases.indices.contains(format.indexOfSelectedItem) else { return }
+        if selectedFormat.qualityKey != nil { draftQuality[selectedFormat] = Int(quality.doubleValue.rounded()) }
+        selectedFormat = ExportFormat.allCases[format.indexOfSelectedItem]
+        view.row(at: 1).isHidden = selectedFormat.qualityKey == nil
+        if let value = draftQuality[selectedFormat] {
+            quality.integerValue = value
+            quality.setAccessibilityLabel(selectedFormat.title + " quality")
+            changeQuality()
+        }
+        updateDimensions()
         view.setFrameSize(view.fittingSize)
         guard !(panel is NSOpenPanel) else { return }
-        let stem = (panel.nameFieldStringValue as NSString).deletingPathExtension
-        panel.allowedContentTypes = [png ? .png : .jpeg]
-        panel.nameFieldStringValue = stem + (png ? ".png" : ".jpg")
+        let name = panel.nameFieldStringValue as NSString
+        let recognized = ExportFormat.allCases.contains { $0.type == UTType(filenameExtension: name.pathExtension) }
+        let stem = recognized ? name.deletingPathExtension : name as String
+        panel.allowedContentTypes = [selectedFormat.type]
+        panel.nameFieldStringValue = stem + "." + selectedFormat.rawValue
     }
 }
