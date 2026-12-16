@@ -110,6 +110,24 @@ func checkSlideshow() async throws {
     player.step(-1)
     try await wait("Could not recover after an unavailable slide") { player.image?.width == 64 && player.errorMessage == nil }
     precondition(model.photo == urls[1] && model.zoom == .actual && model.position == 1)
+    let animated = root.appendingPathComponent("Moving.gif")
+    try AnimationFixture.gif().write(to: animated)
+    let motion = Slideshow(model: model)
+    defer { motion.stop() }
+    motion.begin([animated, urls[1]])
+    try await wait("No animated slide") { motion.animation.isPlaying && motion.animation.frameIndex > 0 }
+    motion.togglePlayback()
+    let held = motion.image
+    try await Task.sleep(for: .milliseconds(220))
+    precondition(motion.image === held && !motion.animation.isPlaying)
+    motion.togglePlayback()
+    try await wait("Slideshow failed to resume animation") { motion.animation.isPlaying && motion.image !== held }
+    try await wait("A looping GIF delayed the slide timer") { motion.current == urls[1] && motion.image?.width == 64 }
+    precondition(!motion.animation.isPlaying && motion.animation.url == nil)
+    motion.allowsAnimation = false
+    motion.step(-1)
+    try await wait("Static slide poster missing") { motion.animation.isPrepared }
+    precondition(!motion.animation.isPlaying && motion.animation.frameIndex == 0)
     print("Slideshow sources, saved edits, playback controls, timing and recovery passed.")
 }
 

@@ -38,7 +38,16 @@ final class Slideshow: NSObject, ObservableObject, NSWindowDelegate {
 
     @Published private(set) var order: [URL] = []
     @Published private(set) var index = 0
-    @Published private(set) var image: CGImage?
+    // Frame updates should not redraw the controls or reschedule the slide timer.
+    @MainActor final class Frame: ObservableObject {
+        @Published var image: CGImage?
+    }
+    fileprivate let frame = Frame()
+    var image: CGImage? { frame.image }
+    let animation = ImagePlaybackController()
+    var allowsAnimation = true {
+        didSet { animation.setSuspended(paused || !allowsAnimation) }
+    }
     @Published private(set) var errorMessage: String?
     @Published private(set) var paused = false
     @Published private(set) var finished = false
@@ -109,6 +118,7 @@ final class Slideshow: NSObject, ObservableObject, NSWindowDelegate {
     func close() { model.endSlideshow() }
 
     func stop() {
+        animation.stop()
         loading?.cancel()
         prefetch?.cancel()
         timer?.cancel()
@@ -118,7 +128,7 @@ final class Slideshow: NSObject, ObservableObject, NSWindowDelegate {
         window?.contentView = nil
         window?.close()
         window = nil
-        image = nil
+        frame.image = nil
         NSCursor.setHiddenUntilMouseMoves(false)
     }
 
@@ -167,6 +177,7 @@ final class Slideshow: NSObject, ObservableObject, NSWindowDelegate {
         guard !order.isEmpty else { return }
         if !paused { pause(); return }
         paused = false
+        animation.setSuspended(!allowsAnimation)
         showControls()
         if finished {
             index = 0
@@ -178,6 +189,7 @@ final class Slideshow: NSObject, ObservableObject, NSWindowDelegate {
 
     private func pause() {
         paused = true
+        animation.setSuspended(true)
         timer?.cancel()
         preventSleep(false)
         showControls()
@@ -200,6 +212,7 @@ final class Slideshow: NSObject, ObservableObject, NSWindowDelegate {
 
     private func display() {
         guard let url = current else { return }
+        animation.stop()
         ready = false
         finished = false
         errorMessage = nil
@@ -211,13 +224,20 @@ final class Slideshow: NSObject, ObservableObject, NSWindowDelegate {
         loading = Task { [weak self, pixels] in
             defer { withExtendedLifetime(access) {} }
             do {
-                let frame = try await ImagePipeline.shared.preview(url: url, edit: edit, pixels: pixels)
+                let (poster, animated) = try await ImagePipeline.shared.displayPreview(url: url, edit: edit, pixels: pixels)
                 guard !Task.isCancelled, let self else { return }
-                image = frame
+                frame.image = poster
+                if animated, edit == PhotoEdit() {
+                    animation.setSuspended(paused || !allowsAnimation)
+                    animation.load(url: url, pixels: pixels, autoplay: true, access: access) { [weak self] url, _, image in
+                        guard let self, current == url else { return }
+                        frame.image = image
+                    }
+                }
                 if window?.isVisible == true { model.recents.note(url) }
             } catch {
                 guard !Task.isCancelled, let self else { return }
-                image = nil
+                frame.image = nil
                 errorMessage = "Couldn’t open “\(url.lastPathComponent)”."
             }
             self?.ready = true
@@ -286,23 +306,36 @@ private final class SlideshowWindow: NSWindow {
     }
 }
 
+private struct SlideImage: View {
+    @ObservedObject var frame: Slideshow.Frame
+    let title: String
+    let error: String?
+
+    var body: some View {
+        if let image = frame.image {
+            Image(image, scale: 1, label: Text(title)).resizable().scaledToFit()
+        } else if let error {
+            ContentUnavailableView(error, systemImage: "photo.badge.exclamationmark")
+        } else {
+            ProgressView().accessibilityLabel("Preparing slideshow")
+        }
+    }
+}
+
 private struct SlideshowScreen: View {
     @ObservedObject var player: Slideshow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
 
     var body: some View {
         ZStack {
             Color.black
-            if let image = player.image {
-                Image(image, scale: 1, label: Text(player.current?.lastPathComponent ?? "Photo"))
-                    .resizable().scaledToFit()
-            } else if let error = player.errorMessage {
-                ContentUnavailableView(error, systemImage: "photo.badge.exclamationmark")
-            } else {
-                ProgressView().accessibilityLabel("Preparing slideshow")
-            }
+            SlideImage(frame: player.frame, title: player.current?.lastPathComponent ?? "Photo", error: player.errorMessage)
         }
         .ignoresSafeArea()
+        .onChange(of: playAnimatedImages && !reduceMotion, initial: true) { _, enabled in
+            player.allowsAnimation = enabled
+        }
         .contentShape(Rectangle())
         .onTapGesture { player.togglePlayback() }
         .overlay(alignment: .bottom) {
