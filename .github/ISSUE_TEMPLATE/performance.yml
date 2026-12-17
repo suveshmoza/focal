@@ -1,0 +1,49 @@
+name: Performance
+description: Report slow launches, delayed previews, stuttering, or high resource use.
+title: "[Performance] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Use sample files or disposable copies when reproducing the problem.
+        Remove personal images, filenames, paths, location data, and serial numbers from any attachments or logs.
+  - type: input
+    id: build
+    attributes:
+      label: Focal version and build
+      description: Check Focal → About Focal or Finder → Get Info. For source builds, include the commit if known.
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: macOS version and hardware
+      description: Include the Mac model, chip or processor, and memory from About This Mac.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the approximate library size, file format and dimensions, and whether files are on the Mac or an external drive.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: How quickly did this work before, or what response did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Describe the delay or stutter. Does it change when you repeat the same steps?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Measurements
+      description: If available, include elapsed times or Focal’s CPU and memory use in Activity Monitor. Mention whether indexing was active.

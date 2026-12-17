@@ -1,0 +1,49 @@
+name: Crash
+description: Report an unexpected quit at launch or while using Focal.
+title: "[Crash] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Use sample files or disposable copies when reproducing the problem.
+        Remove personal images, filenames, paths, location data, and serial numbers from any attachments or logs.
+  - type: input
+    id: build
+    attributes:
+      label: Focal version and build
+      description: Check Focal → About Focal or Finder → Get Info. For source builds, include the commit if known.
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: macOS version and hardware
+      description: Include the Mac model, chip or processor, and memory from About This Mac.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Mention the last command, media format, and whether this happens every time.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect Focal to do?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: When did Focal quit, and what message did macOS show?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Redacted crash details
+      description: If available, paste only the exception type and the first few frames of the crashed thread from Console → Crash Reports. Avoid full reports and device identifiers.

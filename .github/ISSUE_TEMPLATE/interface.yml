@@ -1,0 +1,49 @@
+name: Interface or accessibility regression
+description: Report a layout, animation, keyboard, or VoiceOver issue.
+title: "[Interface or accessibility regression] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Use sample files or disposable copies when reproducing the problem.
+        Remove personal images, filenames, paths, location data, and serial numbers from any attachments or logs.
+  - type: input
+    id: build
+    attributes:
+      label: Focal version and build
+      description: Check Focal → About Focal or Finder → Get Info. For source builds, include the commit if known.
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: macOS version and hardware
+      description: Include the Mac model, chip or processor, and memory from About This Mac.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include window size or full-screen mode, appearance, and the keys or pointer actions you used. Mention relevant settings such as Reduce Motion.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should appear, receive focus, or be announced?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Describe what changed. Include the last working version if known.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Redacted example
+      description: A cropped screenshot with sample images or the exact VoiceOver announcement can help. Check the toolbar and sidebar for private names.
