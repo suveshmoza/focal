@@ -366,7 +366,7 @@ struct WorkspaceChecks {
         try await eventually("Library indexing timed out.") { !library.isIndexing }
         try require(library.statusMessage == nil, library.statusMessage ?? "Bookmark creation failed.")
         try require(library.count(in: nil) == 5, "Expected five indexed photos.")
-        try require(work.librarySubtitle == "5 photos", "The library subtitle must update after indexing")
+        try require(work.librarySubtitle == "5 items", "The library subtitle must update after indexing")
         try require(!work.handleDrop([nested]) && library.folders.count == 2, "Only onboarding accepts folders")
         library.statusMessage = nil
         try require(work.handleDrop([two, ten]) && work.photo == two && work.total == 2,
@@ -400,9 +400,9 @@ struct WorkspaceChecks {
             throw CatalogError(message: "Missing second folder.")
         }
         work.chooseLibraryFolder(otherID)
-        try require(work.libraryTitle == "Other" && work.librarySubtitle == "1 photo", "Singular folder count")
+        try require(work.libraryTitle == "Other" && work.librarySubtitle == "1 item", "Singular folder count")
         work.chooseLibraryFolder(rootID)
-        try require(work.librarySubtitle == "4 photos", "Folder subtitle must include nested photos")
+        try require(work.librarySubtitle == "4 items", "Folder subtitle must include nested photos")
         try require(work.libraryView == .allPhotos, "Library opens with the full grid")
         work.backToLibrary()
         try require(work.sort == .dateTaken && !work.ascending, "Default to newest capture first")
@@ -491,7 +491,7 @@ struct WorkspaceChecks {
         try require(work.photo == nil && work.folder == rootID && work.selection?.lastPathComponent == ten.lastPathComponent, "Return to library selection")
 
         work.chooseLibraryFolder(nil)
-        try require(work.libraryTitle == "All Photos" && work.librarySubtitle == "5 photos", "Restore library count")
+        try require(work.libraryTitle == "All Photos" && work.librarySubtitle == "5 items", "Restore library count")
         work.openFromGrid(nestedPhoto)
         work.step(1)
         try require(work.photo?.lastPathComponent == otherPhoto.lastPathComponent && work.total == 5, "All Photos crosses library folders.")

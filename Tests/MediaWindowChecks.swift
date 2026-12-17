@@ -131,11 +131,13 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     precondition(model.libraryCount == 1 && library.page(in: model.query, offset: 0, limit: 3).first?.url == video)
     model.setFilters(.init(format: .livePhoto, finderTag: "Ocean"))
     precondition(model.libraryCount == 1 && library.finderTags(for: still) == ["Ocean"])
+    precondition(model.librarySubtitle.hasPrefix("1 photo"))
     model.openFromGrid(still)
     try await wait("Indexed pair was unavailable in the viewer") { model.liveMotion == motion }
     precondition(model.total == 1 && !model.canNext)
     model.backToLibrary()
     model.setFilters(.init())
+    precondition(model.librarySubtitle.hasPrefix("2 items"))
     model.selectedPhotos = PhotoSelection(urls: [still, video])
     let group = model.photoActions.contextMenu(for: still)!
     precondition(group.item(withTitle: "Share…") != nil && !group.items.contains { $0.title.hasPrefix("Export") })

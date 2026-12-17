@@ -228,8 +228,12 @@ final class Workspace: ObservableObject {
 
     var librarySubtitle: String {
         let count = libraryCount
-        var text = count == 1 ? "1 photo" : "\(count.formatted()) photos"
-        if filters.format == .video { text = count == 1 ? "1 video" : "\(count.formatted()) videos" }
+        var text: String
+        switch filters.format {
+        case .video: text = count == 1 ? "1 video" : "\(count.formatted()) videos"
+        case nil: text = count == 1 ? "1 item" : "\(count.formatted()) items"
+        default: text = count == 1 ? "1 photo" : "\(count.formatted()) photos"
+        }
         if libraryView == .allPhotos, selectedPhotos.count > 0 {
             text += " · \(selectedPhotos.count.formatted()) selected"
         } else if library.isIndexing {

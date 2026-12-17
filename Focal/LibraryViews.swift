@@ -254,7 +254,7 @@ struct FocalContent: View {
                     VStack(spacing: 10) {
                         if !model.filters.isEmpty {
                             ContentUnavailableView {
-                                Label("No Matching Photos", systemImage: "line.3.horizontal.decrease.circle")
+                                Label("No Matching Items", systemImage: "line.3.horizontal.decrease.circle")
                             } description: {
                                 Text(model.filters.summary)
                             } actions: {
@@ -276,12 +276,12 @@ struct FocalContent: View {
                             }
                         } else if library.isIndexing {
                             ProgressView().controlSize(.small)
-                            Text("Finding photos…").foregroundStyle(.secondary)
+                            Text("Finding photos and videos…").foregroundStyle(.secondary)
                         } else if model.album != nil {
                             ContentUnavailableView {
                                 Label("Empty Album", systemImage: "rectangle.stack")
                             } description: {
-                                Text("Drag photos onto this album in the sidebar, or select photos and choose File → Add to Album.")
+                                Text("Drag photos or videos onto this album in the sidebar, or choose File → Add to Album.")
                             } actions: {
                                 Button("Browse All Photos") {
                                     model.chooseLibraryFolder(nil)
@@ -292,7 +292,7 @@ struct FocalContent: View {
                             ContentUnavailableView {
                                 Label("No Favorites Yet", systemImage: "heart")
                             } description: {
-                                Text("Select a photo in your library and press F, or click the heart in the viewer.")
+                                Text("Select a photo or video and press F, or click the heart in the viewer.")
                             } actions: {
                                 Button("Browse All Photos") {
                                     model.chooseLibraryFolder(nil)
@@ -300,11 +300,13 @@ struct FocalContent: View {
                                 }
                             }
                         } else {
-                            Image(systemName: "photo.on.rectangle")
-                                .font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
-                            Text("No Photos").font(.title2.weight(.semibold))
-                            Text("Photos and videos in your folders appear here.").foregroundStyle(.secondary)
-                            Button("Add Folder…", action: model.chooseFolders).padding(.top, 6)
+                            ContentUnavailableView {
+                                Label("No Photos or Videos", systemImage: "photo.on.rectangle")
+                            } description: {
+                                Text("Add a folder to see its photos and videos here.")
+                            } actions: {
+                                Button("Add Folder…", action: model.chooseFolders)
+                            }
                         }
                     }
                     .padding(20)
