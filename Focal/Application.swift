@@ -163,6 +163,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     init(model: Workspace, relativeTo previous: NSWindow? = nil) {
         self.model = model
         let source = NSHostingController(rootView: LibrarySidebar(model: model, library: model.library))
+        source.view.setAccessibilityLabel("Library sidebar")
         sidebar = NSSplitViewItem(sidebarWithViewController: source)
         sidebar.minimumThickness = 168
         sidebar.maximumThickness = 320
@@ -480,6 +481,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         }
         if mode != current {
             mode = current
+            split.splitViewItems.last?.viewController.view.setAccessibilityLabel(current.capitalized)
             window.titleVisibility = current == "welcome" || current == "viewer" || current == "video" ? .hidden : .visible
             sidebar.isCollapsed = current != "library" || !model.showLibrarySidebar
             let ids: [String]
