@@ -20,11 +20,6 @@ private struct AlbumRow: View {
                 AlbumDropZone(actions: actions, album: album).padding(-4)
             }
             .help(album.name)
-            .contextMenu {
-                Button("Rename Album…", systemImage: "pencil") { actions.rename(album) }
-                Divider()
-                Button("Delete Album…", systemImage: "trash", role: .destructive) { actions.confirmDelete(album) }
-            }
     }
 }
 
@@ -52,13 +47,23 @@ struct LibrarySidebar: View {
             Section("Library") {
                 Label("All Photos", systemImage: "photo.on.rectangle.angled")
                     .tag(SidebarSource.all)
+                    .contextMenu { openInNewWindow(.folder(nil)) }
                 Label("Favorites", systemImage: "heart")
                     .tag(SidebarSource.favorites)
+                    .contextMenu { openInNewWindow(.favorites) }
             }
             Section {
                 ForEach(library.albums) { album in
                     AlbumRow(album: album, actions: model.albumActions)
                         .tag(SidebarSource.album(album.id))
+                        .contextMenu {
+                            openInNewWindow(.album(album.id))
+                            Button("Rename Album…", systemImage: "pencil") { model.albumActions.rename(album) }
+                            Divider()
+                            Button("Delete Album…", systemImage: "trash", role: .destructive) {
+                                model.albumActions.confirmDelete(album)
+                            }
+                        }
                 }
                 if library.albums.isEmpty {
                     Button("New Album…", systemImage: "plus", action: createAlbum)
@@ -94,9 +99,11 @@ struct LibrarySidebar: View {
                     .tag(SidebarSource.folder(item.id))
                     .help(item.url.path)
                     .contextMenu {
+                        openInNewWindow(.folder(item.id))
                         if !item.isAvailable {
                             Button("Reconnect Folder…") { model.reconnect(item) }
                         }
+                        Divider()
                         Button("Remove from Library") { model.removeFolder(item.id) }
                     }
                 }
@@ -116,6 +123,13 @@ struct LibrarySidebar: View {
 
     private func createAlbum() {
         model.albumActions.newAlbum(photos: model.libraryView == .allPhotos ? model.selectedPhotos.urls : [])
+    }
+
+    private func openInNewWindow(_ request: Workspace.WindowRequest) -> some View {
+        Button("Open in New Window", systemImage: "macwindow.badge.plus") {
+            model.openInNewWindow?(request)
+        }
+        .disabled(model.isEditing || model.showingLibrarySheet)
     }
 
     private func sidebarAction(_ title: LocalizedStringKey, systemImage: String,

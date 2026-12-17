@@ -30,6 +30,7 @@ enum WindowChecks {
         while library.isIndexing && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         let folder = library.folders.first { $0.url == camera }!.id
         let phoneFolder = library.folders.first { $0.url == phone }!.id
+        let album = try await library.createAlbum(named: "Album", photos: [first, other])
         let owner = WindowCoordinator(library: library, preferences: preferences)
         owner.commands.install()
         defer {
@@ -84,6 +85,15 @@ enum WindowChecks {
         precondition(owner.active?.model.photo == second && owner.active?.model.position == 1)
         owner.active?.model.step(-1)
         precondition(owner.active?.model.photo == first && left.model.selection == second)
+        owner.active?.close()
+        left.model.openInNewWindow?(.album(album.id))
+        precondition(owner.active?.model.album == album.id && owner.active?.model.libraryCount == 2)
+        owner.active?.close()
+        left.model.openInNewWindow?(.favorites)
+        precondition(owner.active?.model.favoritesOnly == true && !left.model.favoritesOnly)
+        owner.active?.close()
+        left.model.openInNewWindow?(.folder(phoneFolder))
+        precondition(owner.active?.model.folder == phoneFolder && left.model.folder == folder)
         owner.active?.close()
 
         // A new Finder request must not replace a live draft in another window.

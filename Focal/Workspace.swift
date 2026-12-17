@@ -45,7 +45,7 @@ final class ViewingPreferences: ObservableObject {
 @MainActor
 final class Workspace: ObservableObject {
     enum WindowRequest {
-        case photos(PhotoSelection)
+        case photos(PhotoSelection), folder(UUID?), favorites, album(UUID)
     }
     var openInNewWindow: ((WindowRequest) -> Void)?
     weak var window: NSWindow?
@@ -625,6 +625,9 @@ final class Workspace: ObservableObject {
         libraryView = .allPhotos
         preferredLibraryView = .allPhotos
         switch request {
+        case .folder(let id): chooseLibraryFolder(id)
+        case .favorites: chooseLibraryFolder(nil, favorites: true)
+        case .album(let id): chooseAlbum(id)
         case .photos(let selection):
             guard let target = selection.primary else { return }
             searchInput = source.searchText
