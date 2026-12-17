@@ -91,3 +91,7 @@ $(CHECKS)/sandbox: $(LIBRARY) $(IMAGE) $(VIEWER) Focal/VideoPlayback.swift Focal
 .PHONY: performance-check performance-gate
 performance-check performance-gate: $(CHECKS)/library $(CHECKS)/grid $(CHECKS)/images
 	python3 Scripts/performance.py $(if $(filter performance-gate,$@),--enforce)
+
+.PHONY: dmg
+dmg: app
+	bash Scripts/dmg.sh
