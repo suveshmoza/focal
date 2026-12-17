@@ -300,6 +300,7 @@ private struct GridHarness: View {
         interaction.overlap = insets
         interaction.browsingDates = true
         spin(for: 0.03)
+        precondition(window.firstResponder === window, "Hiding the grid should release focus without selecting another control")
         precondition(scroll.contentInsets.top == insets.top && scroll.contentInsets.bottom == insets.bottom)
         precondition(scroll.isHidden && scroll.isAccessibilityHidden(), "The hidden photo grid should be out of the accessibility tree")
         precondition(menu(at: point) == nil, "Date covers must not expose the underlying photo menu")
@@ -308,6 +309,7 @@ private struct GridHarness: View {
         interaction.selection = url(monthStart, imageFolder)
         interaction.browsingDates = false
         spin(for: 0.05)
+        precondition(window.firstResponder === collection, "Returning from a date view should restore grid focus")
         let selectedMonth = IndexPath(item: monthStart, section: 0)
         precondition(!scroll.isHidden && collection.selectionIndexPaths.contains(selectedMonth))
         func checkSidebarResize(_ check: () -> Void) {

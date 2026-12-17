@@ -1,6 +1,23 @@
 import XCTest
 
 final class JourneyTests: FocalCase {
+    func testLibraryViewFocus() {
+        launch()
+        ready(window.buttons["Bay 2.png"])
+        let tabs = window.toolbars.radioGroups["Library view"].radioButtons
+        let sidebar = window.staticTexts["Favorites"]
+        ready(sidebar)
+        for name in ["Months", "Years", "All Photos", "Years", "Months"] {
+            tabs[name].click()
+        }
+        app.typeKey(.space, modifierFlags: [])
+        tabs["All Photos"].click()
+        XCTAssertTrue(sidebar.isHittable, "Switching views moved keyboard focus to Toggle Sidebar")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        app.typeKey(.space, modifierFlags: [])
+        ready(window.toolbars.buttons["Back to Library"])
+    }
+
     func testWelcome() {
         launch("welcome")
         ready(app.staticTexts["Welcome to Focal"])

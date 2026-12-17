@@ -209,6 +209,11 @@ struct PhotoGrid: NSViewRepresentable {
             scroll.contentInsets = NSEdgeInsets(top: overlap.top, left: 0, bottom: overlap.bottom, right: 0)
             scroll.scrollGrid(to: y)
         }
+        // Hiding a focused grid lets AppKit advance focus to the sidebar toggle.
+        if isBrowsingDates, !scroll.isHidden, let window = scroll.window,
+           let focused = window.firstResponder as? NSView, focused.isDescendant(of: scroll) {
+            window.makeFirstResponder(nil)
+        }
         scroll.isHidden = isBrowsingDates
         scroll.setAccessibilityHidden(isBrowsingDates)
         context.coordinator.update(self)
