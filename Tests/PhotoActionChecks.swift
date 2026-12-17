@@ -167,6 +167,7 @@ struct PhotoActionChecks {
         try await checkFileOperations(base)
         try await checkRotation(base)
         try checkReplacedDraft(base, png: png)
+        try await checkReplacedActions(base, png: png)
         try await checkFavoriteActions(base, png: png)
         try await checkAlbumActions(base, png: png)
         print("Photo action checks passed.")
@@ -435,6 +436,62 @@ struct PhotoActionChecks {
         try fm.removeItem(at: url)
         try fm.moveItem(at: previous, to: url)
         precondition(library.savedEdit(for: url) == saved && model.commit() && library.savedEdit(for: url) == pending)
+    }
+
+    static func checkReplacedActions(_ base: URL, png: Data) async throws {
+        let fm = FileManager.default
+        let url = base.appendingPathComponent("Delayed.png").resolvingSymlinksInPath()
+        let destination = base.appendingPathComponent("Delivery", isDirectory: true)
+        try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+        let library = PhotoLibrary(databaseURL: base.appendingPathComponent("delayed.sqlite"), watchChanges: false)
+        let model = Workspace(library: library)
+        let actions = model.photoActions
+        let missing = PhotoActionTarget(url: url, edit: PhotoEdit())
+        try png.write(to: url)
+        model.openExternal(url)
+        let original = actions.snapshot()!
+        let edited = PhotoActionTarget(url: url, edit: PhotoEdit(exposure: 0.5))
+        let providers = [original, edited].map(PhotoShare.provider(for:))
+        try fm.moveItem(at: url, to: base.appendingPathComponent("Old.png"))
+        try png.write(to: url)
+        let current = actions.snapshot()!
+        precondition(current.source == original.source && current.source != ImageSourceVersion(url))
+        precondition(model.dragPhoto(url) == nil, "A stale viewer must not start a drag")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("untouched", forType: .string)
+        do {
+            try await actions.startCopy(current, to: board).value
+            preconditionFailure("Copied a replacement")
+        } catch ImagePipeline.Failure.sourceChanged {}
+        precondition(board.string(forType: .string) == "untouched")
+        for provider in providers {
+            do {
+                _ = try await sharedBytes(provider)
+                preconditionFailure("Shared a replacement")
+            } catch {}
+        }
+        do {
+            _ = try await PhotoPrinting.operation(for: edited)
+            preconditionFailure("Printed a replacement")
+        } catch ImagePipeline.Failure.sourceChanged {}
+        do {
+            try await PhotoActions.reveal(original) { _ in preconditionFailure("Revealed a replacement") }
+        } catch ImagePipeline.Failure.sourceChanged {}
+        let copy = destination.appendingPathComponent("Copy.png")
+        let open = PhotoOpenWith(model: model, chooseDestination: { _ in copy },
+                                 launch: { _, _ in preconditionFailure("Opened a replacement") })
+        for asCopy in [false, true] {
+            do {
+                try await open.open(edited, in: base, editedCopy: asCopy)
+                preconditionFailure("Open With accepted a replacement")
+            } catch ImagePipeline.Failure.sourceChanged {}
+        }
+        let report = await BatchExport.run([missing, edited], to: destination, format: .png, options: ExportOptions())
+        precondition(report.failed == 2 && report.saved == 0)
+        precondition((try? fm.contentsOfDirectory(atPath: destination.path)) == [])
+        model.openExternal(url)
+        try model.photoActions.snapshot()!.validateSource()
     }
 
     static func checkClipboard(_ actions: PhotoActions, otherWindow: Workspace,

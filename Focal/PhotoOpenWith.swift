@@ -114,10 +114,10 @@ final class PhotoOpenWith: NSObject, NSMenuDelegate {
     func open(_ target: PhotoActionTarget, in application: URL, editedCopy: Bool) async throws {
         defer { withExtendedLifetime(target) {} }
         if !editedCopy {
-            let readable = await Task.detached(priority: .userInitiated) {
-                FileManager.default.isReadableFile(atPath: target.url.path)
+            try await Task.detached(priority: .userInitiated) {
+                try target.validateSource()
+                guard FileManager.default.isReadableFile(atPath: target.url.path) else { throw ImagePipeline.Failure.unreadable }
             }.value
-            guard readable else { throw ImagePipeline.Failure.unreadable }
             try await launch(target.url, application)
             return
         }
@@ -139,7 +139,8 @@ final class PhotoOpenWith: NSObject, NSMenuDelegate {
             includeCameraDetails: model.preferences.object(forKey: ExportPreferenceKey.camera) as? Bool ?? true,
             includeLocation: model.preferences.object(forKey: ExportPreferenceKey.location) as? Bool ?? true
         )
-        try await ImagePipeline.shared.export(url: target.url, edit: target.edit, to: destination, options: options)
+        try await ImagePipeline.shared.export(url: target.url, edit: target.edit, to: destination,
+                                              options: options, source: target.requiredSource())
         do {
             try await launch(destination, application)
         } catch {

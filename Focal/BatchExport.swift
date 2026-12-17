@@ -45,7 +45,8 @@ enum BatchExport {
                     do {
                         try await ImagePipeline.shared.export(url: target.url, edit: target.edit, to: output,
                                                               options: options, replaceExisting: false,
-                                                              frameIndex: target.frameIndex == nil ? nil : 0)
+                                                              frameIndex: target.frameIndex == nil ? nil : 0,
+                                                              source: target.requiredSource())
                         break
                     } catch CocoaError.fileWriteFileExists { continue }
                 }

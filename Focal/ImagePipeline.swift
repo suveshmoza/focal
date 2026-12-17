@@ -611,8 +611,11 @@ final class ImagePipeline: @unchecked Sendable {
         if let location, let version = key.version { diskCache?.write(image, to: location, version: version) }
     }
 
-    func dimensions(url: URL, edit: PhotoEdit) async throws -> CGSize {
-        try await perform(priority: .veryHigh) { _ in edit.outputSize(for: try ImageFile(url).uprightSize) }
+    func dimensions(url: URL, edit: PhotoEdit, source: ImageSourceVersion? = nil) async throws -> CGSize {
+        try await perform(priority: .veryHigh) { _ in
+            try source?.validate(at: url)
+            return edit.outputSize(for: try ImageFile(url).uprightSize)
+        }
     }
 
     func preview(url: URL, edit: PhotoEdit, pixels: Int) async throws -> CGImage {
@@ -751,14 +754,18 @@ final class ImagePipeline: @unchecked Sendable {
         return try render(edit, image: upright, space: raw.colorSpace, export: export)
     }
 
-    func printImage(url: URL, edit: PhotoEdit, frameIndex: Int? = nil) async throws -> CGImage {
+    func printImage(url: URL, edit: PhotoEdit, frameIndex: Int? = nil, source: ImageSourceVersion) async throws -> CGImage {
         try await perform(priority: .high) { _ in
-            try self.renderOriginal(ImageFile(url), edit: edit, frameIndex: frameIndex)
+            try source.validate(at: url)
+            let image = try self.renderOriginal(ImageFile(url), edit: edit, frameIndex: frameIndex)
+            try source.validate(at: url)
+            return image
         }
     }
 
-    func clipboardPNG(url: URL, edit: PhotoEdit, frameIndex: Int? = nil) async throws -> Data {
+    func clipboardPNG(url: URL, edit: PhotoEdit, frameIndex: Int? = nil, source: ImageSourceVersion? = nil) async throws -> Data {
         try await perform(priority: .high) { token in
+            try source?.validate(at: url)
             let image = try self.renderOriginal(ImageFile(url), edit: edit, frameIndex: frameIndex)
             try token.check()
             let data = NSMutableData()
@@ -766,6 +773,7 @@ final class ImagePipeline: @unchecked Sendable {
             else { throw Failure.writing }
             CGImageDestinationAddImage(output, image, nil)
             guard CGImageDestinationFinalize(output) else { throw Failure.writing }
+            try source?.validate(at: url)
             return data as Data
         }
     }
@@ -812,8 +820,9 @@ final class ImagePipeline: @unchecked Sendable {
         guard CGImageDestinationFinalize(out) else { throw Failure.writing }
     }
 
-    func shareCopy(url: URL, edit: PhotoEdit, in directory: URL) async throws -> URL {
+    func shareCopy(url: URL, edit: PhotoEdit, in directory: URL, source: ImageSourceVersion? = nil) async throws -> URL {
         try await perform(priority: .high) { token in
+            try source?.validate(at: url)
             let file = try ImageFile(url)
             let image = try self.renderOriginal(file, edit: edit)
             try token.check()
@@ -823,6 +832,7 @@ final class ImagePipeline: @unchecked Sendable {
             let name = String(url.deletingPathExtension().lastPathComponent.prefix(80)) + " – Edited"
             let output = directory.appendingPathComponent(name).appendingPathExtension(transparent ? "png" : "jpg")
             try self.encode(image, source: file, type: transparent ? .png : .jpeg, to: output)
+            try source?.validate(at: url)
             return output
         }
     }
@@ -838,9 +848,9 @@ final class ImagePipeline: @unchecked Sendable {
 
     func export(url: URL, edit: PhotoEdit, to destination: URL,
                 options: ExportOptions = ExportOptions(), replaceExisting: Bool = true,
-                frameIndex: Int? = nil) async throws {
+                frameIndex: Int? = nil, source: ImageSourceVersion? = nil) async throws {
         try await perform(priority: .high) { token in
-            let fm = FileManager.default
+            try source?.validate(at: url)
             let sourcePath = url.standardizedFileURL.resolvingSymlinksInPath()
             let destPath = destination.standardizedFileURL.resolvingSymlinksInPath()
             let idKey: Set<URLResourceKey> = [.fileResourceIdentifierKey]
@@ -859,26 +869,33 @@ final class ImagePipeline: @unchecked Sendable {
             let result = try self.renderOriginal(file, edit: edit, frameIndex: frameIndex, export: options)
             try token.check()
 
-            // Stage the encode on the destination volume so a failed export leaves an existing file intact.
-            let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                     appropriateFor: destination, create: true)
-            defer { try? fm.removeItem(at: staging) }
-            let temp = staging.appendingPathComponent(destination.lastPathComponent)
-            try self.encode(result, source: file, type: type, to: temp, export: options, check: token.check)
-            try token.check()
-            if !replaceExisting {
-                // Batch exports and file promises have no overwrite confirmation.
-                // An unrelated file can appear between choosing a name and finishing the render.
-                guard renamex_np(temp.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-                    let code = errno
-                    if code == EEXIST { throw CocoaError(.fileWriteFileExists) }
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
-                }
-            } else if fm.fileExists(atPath: destination.path) {
-                _ = try fm.replaceItemAt(destination, withItemAt: temp)
-            } else {
-                try fm.moveItem(at: temp, to: destination)
+            try Self.writeStaged(to: destination, replaceExisting: replaceExisting) { temp in
+                try self.encode(result, source: file, type: type, to: temp, export: options, check: token.check)
+                try token.check()
+                try source?.validate(at: url)
             }
+        }
+    }
+
+    // Publish only after the copy or render passes its final source check.
+    static func writeStaged(to destination: URL, replaceExisting: Bool, write: (URL) throws -> Void) throws {
+        let fm = FileManager.default
+        let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                 appropriateFor: destination, create: true)
+        defer { try? fm.removeItem(at: staging) }
+        let temp = staging.appendingPathComponent(destination.lastPathComponent)
+        try write(temp)
+        if !replaceExisting {
+            // Batch exports and file promises have no overwrite confirmation.
+            guard renamex_np(temp.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                let code = errno
+                if code == EEXIST { throw CocoaError(.fileWriteFileExists) }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+            }
+        } else if fm.fileExists(atPath: destination.path) {
+            _ = try fm.replaceItemAt(destination, withItemAt: temp)
+        } else {
+            try fm.moveItem(at: temp, to: destination)
         }
     }
 }

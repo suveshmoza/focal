@@ -1118,9 +1118,9 @@ final class Workspace: ObservableObject {
         resetHistory()
         isEditing = true
         if cropImmediately { beginCrop() }
-        Task { [weak self] in
-            guard let size = try? await ImagePipeline.shared.dimensions(url: photo, edit: PhotoEdit()),
-                  let self, self.photo == photo else { return }
+        Task { [weak self, viewedSource, photoVisit] in
+            guard let size = try? await ImagePipeline.shared.dimensions(url: photo, edit: PhotoEdit(), source: viewedSource),
+                  let self, self.photoVisit == photoVisit, self.photo == photo, self.isEditing else { return }
             self.sourceSize = size
         }
     }
@@ -1137,7 +1137,7 @@ final class Workspace: ObservableObject {
         let options = ExportOptions(includeCameraDetails: preferences.object(forKey: ExportPreferenceKey.camera) as? Bool ?? true,
                                     includeLocation: preferences.object(forKey: ExportPreferenceKey.location) as? Bool ?? true)
         try await ImagePipeline.shared.export(url: target.url, edit: target.edit, to: destination,
-                                              options: options, frameIndex: index)
+                                              options: options, frameIndex: index, source: target.requiredSource())
         // If navigation won the race, leave the completed copy in the chosen folder.
         guard photoVisit == visit, photo == target.url, !isEditing, openExternal([destination]) else { return }
         beginEditing(cropImmediately: cropImmediately)
@@ -1320,7 +1320,7 @@ final class Workspace: ObservableObject {
         panel.isExtensionHidden = false
         panel.accessoryView = accessory.view
         Task { [weak accessory] in
-            let size = try? await ImagePipeline.shared.dimensions(url: photo, edit: target.edit)
+            let size = try? await ImagePipeline.shared.dimensions(url: photo, edit: target.edit, source: target.requiredSource())
             accessory?.showDimensions(size)
             withExtendedLifetime(target) {}
         }
@@ -1331,7 +1331,7 @@ final class Workspace: ObservableObject {
                 let outputAccess = ScopedAccess(destination)
                 do {
                     try await ImagePipeline.shared.export(url: photo, edit: target.edit, to: destination, options: options,
-                                                          frameIndex: target.frameIndex)
+                                                          frameIndex: target.frameIndex, source: target.requiredSource())
                 } catch { self.message("Couldn’t Export Photo", error.localizedDescription) }
                 withExtendedLifetime((target, outputAccess)) {}
                 self.isExporting = false

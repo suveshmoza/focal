@@ -494,7 +494,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let revision = pasteboard.changeCount
         let operation = Task {
             defer { withExtendedLifetime(target) {} }
-            let png = try await ImagePipeline.shared.clipboardPNG(url: target.url, edit: target.edit, frameIndex: target.frameIndex)
+            let png = try await ImagePipeline.shared.clipboardPNG(url: target.url, edit: target.edit,
+                                                                 frameIndex: target.frameIndex, source: target.requiredSource())
             try Task.checkCancellation()
             guard pasteboard.changeCount == revision else { return }
             pasteboard.clearContents()
@@ -528,6 +529,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 guard FileManager.default.isReadableFile(atPath: url.path) else {
                     throw CatalogError(message: "“\(url.lastPathComponent)” is unavailable. Check the file location or reconnect its drive.")
                 }
+                try target.validateSource()
                 return url
             }
         }.value

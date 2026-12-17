@@ -17,6 +17,7 @@ enum PhotoShare {
                     try Task.checkCancellation()
                     let fm = FileManager.default
                     if original {
+                        try target.validateSource()
                         guard fm.isReadableFile(atPath: target.url.path) else { throw ImagePipeline.Failure.unreadable }
                         completion(target.url, false, nil)
                     } else {
@@ -24,7 +25,8 @@ enum PhotoShare {
                         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
                         // Without openInPlace, NSItemProvider copies the file during the callback.
                         defer { try? fm.removeItem(at: folder) }
-                        let output = try await ImagePipeline.shared.shareCopy(url: target.url, edit: target.edit, in: folder)
+                        let output = try await ImagePipeline.shared.shareCopy(url: target.url, edit: target.edit, in: folder,
+                                                                             source: target.requiredSource())
                         try Task.checkCancellation()
                         completion(output, false, nil)
                     }

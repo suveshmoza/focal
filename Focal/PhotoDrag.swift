@@ -12,10 +12,11 @@ extension Workspace {
             target = current
         } else {
             guard libraryView == .allPhotos, let grant = library.accessCovering(url),
+                  let source = ImageSourceVersion(url),
                   let edit = try? library.loadEdit(for: url) else { return nil }
             let animated = library.animationStatus(for: url)
             guard animated != nil || edit == PhotoEdit() else { return nil }
-            target = PhotoActionTarget(url: url, edit: edit, access: [grant], frameIndex: animated == true ? 0 : nil)
+            target = PhotoActionTarget(url: url, source: source, edit: edit, access: [grant], frameIndex: animated == true ? 0 : nil)
         }
         let options = ExportOptions(
             includeCameraDetails: preferences.object(forKey: ExportPreferenceKey.camera) as? Bool ?? true,
@@ -38,7 +39,7 @@ private final class PhotoPromise: NSObject, NSFilePromiseProviderDelegate {
     }
 
     init?(_ target: PhotoActionTarget, options: ExportOptions) {
-        guard let source = try? PhotoFileSnapshot(target.url) else { return nil }
+        guard let source = try? PhotoFileSnapshot(target) else { return nil }
         self.source = source
         self.target = target
         self.options = options
@@ -72,7 +73,10 @@ private final class PhotoPromise: NSObject, NSFilePromiseProviderDelegate {
         if original {
             defer { withExtendedLifetime((target, access)) {} }
             do {
-                try FileManager.default.copyItem(at: target.url, to: destination)
+                try ImagePipeline.writeStaged(to: destination, replaceExisting: false) { temp in
+                    try FileManager.default.copyItem(at: target.url, to: temp)
+                    try target.validateSource()
+                }
                 completionHandler(nil)
             } catch { completionHandler(error) }
             return
@@ -81,7 +85,7 @@ private final class PhotoPromise: NSObject, NSFilePromiseProviderDelegate {
             defer { withExtendedLifetime((target, access)) {} }
             do {
                 try await ImagePipeline.shared.export(url: target.url, edit: target.edit, to: destination,
-                                                      options: options, replaceExisting: false)
+                                                      options: options, replaceExisting: false, source: target.requiredSource())
                 completionHandler(nil)
             } catch { completionHandler(error) }
         }
