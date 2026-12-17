@@ -89,18 +89,24 @@ final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
     @objc private func open(_ item: NSMenuItem) {
         guard let url = item.representedObject as? URL else { return }
         guard let model = present?() ?? model else { return }
-        if withExtendedLifetime(ScopedAccess(url), { FileManager.default.isReadableFile(atPath: url.path) }) {
-            model.openExternal(url)
+        Self.reopen(url, present: { model.hostWindow }) { [weak model] in model?.openExternal($0) }
+    }
+
+    static func reopen(_ url: URL, present: () -> NSWindow?, open: @escaping (URL) -> Void) {
+        guard url.isFileURL, !url.hasDirectoryPath, SupportedPhotoFiles.contains(url) else { return }
+        let access = ScopedAccess(url)
+        if FileManager.default.isReadableFile(atPath: url.path) {
+            withExtendedLifetime(access) { open(url) }
             return
         }
-        guard let window = model.hostWindow, window.attachedSheet == nil else { return }
+        guard let window = present(), window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
         panel.title = "Locate Photo"
         panel.message = "Select “\(url.lastPathComponent)” to reopen it, or reconnect its drive."
         panel.directoryURL = url.deletingLastPathComponent()
         panel.allowedContentTypes = SupportedPhotoFiles.contentTypes
-        panel.beginSheetModal(for: window) { [weak model] response in
-            if response == .OK, let chosen = panel.url { model?.openExternal(chosen) }
+        panel.beginSheetModal(for: window) { response in
+            if response == .OK, let chosen = panel.url { open(chosen) }
         }
     }
 

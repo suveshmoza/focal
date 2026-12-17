@@ -52,6 +52,17 @@ struct WorkspaceChecks {
         try require(recents.entries(limit: 5).count == 2, "Use the smaller macOS recent item limit")
         history.maximumRecentDocumentCount = 0
         try require(recents.entries(limit: 5).isEmpty, "Disabled history hides previously viewed photos")
+
+        var opened = [URL]()
+        var presentations = 0
+        for url in [remote, readable, first] {
+            RecentPhotos.reopen(url, present: {
+                presentations += 1
+                return nil
+            }, open: { opened.append($0) })
+        }
+        try require(opened == [readable] && presentations == 1,
+                    "Only missing local photos need a recovery window")
     }
 
     private static func checkAdjustmentSidebar(_ model: Workspace) async throws {
