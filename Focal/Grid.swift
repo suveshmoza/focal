@@ -26,6 +26,11 @@ private final class PhotoCollectionView: NSCollectionView {
     var primaryIndex: Int?
     var menuAt: ((IndexPath) -> NSMenu?)?
     var didReflow: (() -> Void)?
+    var didScrollManually: (() -> Void)?
+    override func scrollWheel(with event: NSEvent) {
+        didScrollManually?()
+        super.scrollWheel(with: event)
+    }
     private var beforeClick: PhotoSelection?
     private var laidOutWidth: CGFloat = 0
     override var acceptsFirstResponder: Bool { true }
@@ -191,6 +196,7 @@ struct PhotoGrid: NSViewRepresentable {
         collection.clearSelection = { [weak coordinator] in coordinator?.select([]) }
         collection.menuAt = { [weak coordinator] in coordinator?.menu(at: $0) }
         collection.didReflow = { [weak coordinator] in coordinator?.scheduleRestore() }
+        collection.didScrollManually = { [weak coordinator] in coordinator?.cancelRestoration() }
         scroll.documentView = collection
         coordinator.collection = collection
         return scroll
@@ -229,6 +235,13 @@ struct PhotoGrid: NSViewRepresentable {
         private var refreshTask: Task<Void, Never>?
         private var libraryViewport: CGRect?
         private var restoreScheduled = false
+        private var settleTask: Task<Void, Never>?
+
+        fileprivate func cancelRestoration() {
+            settleTask?.cancel()
+            settleTask = nil
+            libraryViewport = nil
+        }
 
         init(_ parent: PhotoGrid) { self.parent = parent }
 
@@ -237,7 +250,8 @@ struct PhotoGrid: NSViewRepresentable {
             let fromDates = parent.isBrowsingDates && !next.isBrowsingDates
             let leaving = parent.isPresented && !next.isPresented
             let returning = !parent.isPresented && next.isPresented
-            if leaving, libraryViewport == nil {
+            if leaving {
+                cancelRestoration()
                 libraryViewport = collection?.enclosingScrollView?.gridViewport
             }
             let changedQuery = parent.query != next.query || parent.library !== next.library
@@ -327,21 +341,33 @@ struct PhotoGrid: NSViewRepresentable {
                 if self.selected.count == 1, let index = collection.primaryIndex {
                     collection.reveal(IndexPath(item: index, section: 0), .ifHidden)
                 }
+                // If the window itself changed width, the old viewport will
+                // never return. Allow the split view one short settling period.
                 if abs(viewport.width - scroll.contentSize.width) < 1 {
-                    self.libraryViewport = nil
-                    if let onRestoredTile = self.parent.onRestoredTile,
-                       let index = collection.primaryIndex {
-                        let path = IndexPath(item: index, section: 0)
-                        collection.layoutSubtreeIfNeeded()
-                        if let tile = collection.item(at: path) as? GridPhotoTile, tile.url == self.selected.primary {
-                            onRestoredTile(tile)
-                        }
+                    self.finishRestoration()
+                } else if self.settleTask == nil {
+                    self.settleTask = Task { [weak self] in
+                        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                        self?.finishRestoration()
                     }
                 }
             }
         }
 
+        private func finishRestoration() {
+            guard parent.isPresented, libraryViewport != nil else { return }
+            cancelRestoration()
+            guard let collection, let index = collection.primaryIndex,
+                  let onRestoredTile = parent.onRestoredTile else { return }
+            let path = IndexPath(item: index, section: 0)
+            collection.layoutSubtreeIfNeeded()
+            if let tile = collection.item(at: path) as? GridPhotoTile, tile.url == selected.primary {
+                onRestoredTile(tile)
+            }
+        }
+
         private func refresh(resetPosition: Bool) {
+            if resetPosition { cancelRestoration() }
             guard let collection else { return }
             refreshTask?.cancel()
             refreshTask = nil
@@ -642,6 +668,7 @@ struct PhotoGrid: NSViewRepresentable {
         }
 
         fileprivate func stop() {
+            cancelRestoration()
             parent.onDragChange?([])
             refreshTask?.cancel()
             selectionTask?.cancel()

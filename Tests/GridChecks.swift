@@ -279,6 +279,22 @@ private struct GridHarness: View {
                          "Return animation missed the square thumbnail after the sidebar reflow")
             if returningIndex == openedIndex { precondition(abs(savedY - bounds.minY) < 1, "Scroll position was lost") }
         }
+        // A permanent resize while viewing must not leave a pending scroll
+        // restoration that snaps back on the next sidebar movement.
+        interaction.gridVisible = false
+        spin(for: 0.04)
+        window.setContentSize(NSSize(width: 1200, height: 680))
+        spin(for: 0.04)
+        interaction.restored = nil
+        interaction.gridVisible = true
+        spin(for: 0.16)
+        precondition(interaction.restored?.url == interaction.selection)
+        collection.scrollToItems(at: [first], scrollPosition: .top)
+        spin(for: 0.04)
+        window.setContentSize(NSSize(width: 1000, height: 680))
+        spin(for: 0.06)
+        precondition(scroll.contentView.documentVisibleRect.minY < 30, "Stale grid restoration after resize")
+
         // Simulate toolbar and footer overlap in this borderless test window.
         let insets = EdgeInsets(top: 52, leading: 0, bottom: 33, trailing: 0)
         interaction.overlap = insets
