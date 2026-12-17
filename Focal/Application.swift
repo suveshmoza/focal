@@ -20,6 +20,7 @@ enum FocalApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var windows = WindowCoordinator(library: PhotoLibrary())
+    private let startup = FocalInterval("Launch to initial window")
     private var menuBar: FocalMenuBar?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -29,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         menuBar = FocalMenuBar(owner: windows)
         if windows.active == nil { windows.newWindow() }
+        startup.end()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

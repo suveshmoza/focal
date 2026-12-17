@@ -38,6 +38,8 @@ struct LibraryScanner {
     // A temporary table records the traversal. Only changed or newly discovered filenames
     // are written to the persistent catalog, and interrupted scans cannot prune valid rows.
     func scan(_ url: URL, folderRoot: URL) throws {
+        let interval = FocalInterval("Index folder")
+        defer { interval.end() }
         guard !token.isCancelled else { return }
         let folderID = CatalogValue.text(folder.uuidString)
         let path = url.standardizedFileURL.path

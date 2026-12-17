@@ -240,6 +240,8 @@ final class PhotoLibrary: ObservableObject {
     // invalidates the result if a scan changed the catalog in the meantime.
     @discardableResult
     func prepare(_ query: LibraryQuery) async -> Int? {
+        let interval = FocalInterval("Filter library")
+        defer { interval.end() }
         guard let db, let stamp = try? db.revision() else { return nil }
         if !query.isFiltered {
             return try? db.count(in: query)
@@ -259,7 +261,9 @@ final class PhotoLibrary: ObservableObject {
     }
 
     func selectedURLs(in query: LibraryQuery, at indexes: IndexSet) async throws -> [URL] {
-        try await withBackgroundDatabase { try $0.urls(in: query, at: indexes) }
+        let interval = FocalInterval("Resolve selection")
+        defer { interval.end() }
+        return try await withBackgroundDatabase { try $0.urls(in: query, at: indexes) }
     }
 
     func indexedURLs(of urls: Set<URL>, in query: LibraryQuery) async throws -> [(Int, URL)] {

@@ -376,6 +376,8 @@ struct PhotoGrid: NSViewRepresentable {
         }
 
         private func refresh(resetPosition: Bool) {
+            let interval = FocalInterval("Refresh grid")
+            defer { interval.end() }
             if resetPosition { cancelRestoration() }
             guard let collection else { return }
             refreshTask?.cancel()

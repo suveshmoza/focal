@@ -4,6 +4,23 @@ import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import os
+
+/// Static event names only. Never attach file paths, metadata or search terms.
+struct FocalInterval {
+    private static let log = OSSignposter(subsystem: "app.focal.viewer", category: "Performance")
+    private let name: StaticString
+    private let state: OSSignpostIntervalState?
+
+    init(_ name: StaticString) {
+        self.name = name
+        state = Self.log.isEnabled ? Self.log.beginInterval(name, id: Self.log.makeSignpostID()) : nil
+    }
+
+    func end() {
+        if let state { Self.log.endInterval(name, state) }
+    }
+}
 
 /// Geometry is stored in application order. Crop coordinates are fractions of
 /// the upright image as it appeared when the user made the selection.
@@ -574,6 +591,8 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func thumbnail(url: URL, modified: Date, edit: PhotoEdit, pixels: Int) async throws -> CGImage {
+        let interval = FocalInterval("Thumbnail")
+        defer { interval.end() }
         let (cached, generation, key) = try await perform(priority: .normal) { token -> (CGImage?, Int, ImageCacheKey) in
             let key = ImageCacheKey(ThumbnailKey(url: url, date: modified, edit: edit, pixels: pixels),
                                     version: ImageSourceVersion(url))
@@ -623,6 +642,8 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func displayPreview(url: URL, edit: PhotoEdit, pixels: Int) async throws -> (image: CGImage, isAnimated: Bool) {
+        let interval = FocalInterval("Preview")
+        defer { interval.end() }
         // Slideshows show a still poster for the configured slide duration.
         if VideoFile.contains(url) { return (try await VideoFile.poster(url: url, pixels: pixels), false) }
         return try await perform(priority: .veryHigh) { token in
@@ -849,6 +870,8 @@ final class ImagePipeline: @unchecked Sendable {
     func export(url: URL, edit: PhotoEdit, to destination: URL,
                 options: ExportOptions = ExportOptions(), replaceExisting: Bool = true,
                 frameIndex: Int? = nil, source: ImageSourceVersion? = nil) async throws {
+        let interval = FocalInterval("Export")
+        defer { interval.end() }
         try await perform(priority: .high) { token in
             try source?.validate(at: url)
             let sourcePath = url.standardizedFileURL.resolvingSymlinksInPath()

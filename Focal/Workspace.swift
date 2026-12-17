@@ -885,6 +885,8 @@ final class Workspace: ObservableObject {
     }
 
     func step(_ delta: Int) {
+        let interval = FocalInterval("Navigate")
+        defer { interval.end() }
         jump(to: position + delta)
     }
 

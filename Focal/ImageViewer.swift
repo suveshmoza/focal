@@ -177,6 +177,8 @@ struct PhotoCanvas: View {
 
     @MainActor
     private func load(_ request: PreviewRequest) async {
+        let interval = FocalInterval("Viewer request")
+        defer { interval.end() }
         guard !Task.isCancelled else { return }
         if let active = playback.url, active != request.url || request.editing || photo?.request.visit != request.visit {
             playback.stop()
