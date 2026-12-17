@@ -80,3 +80,10 @@ launch-check: $(CHECKS)/launch
 
 $(CHECKS)/launch: Tests/LaunchCheck.swift | $(CHECKS)
 	$(SWIFTC) -parse-as-library $< -o $@
+
+.PHONY: sandbox-check
+sandbox-check: $(CHECKS)/sandbox
+	bash Scripts/sandbox-check.sh $<
+
+$(CHECKS)/sandbox: $(LIBRARY) $(IMAGE) $(VIEWER) Focal/VideoPlayback.swift Focal/PhotoInfo.swift Tests/VideoFixture.swift Tests/SandboxChecks.swift | $(CHECKS)
+	$(SWIFTC) $^ -o $@
