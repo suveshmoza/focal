@@ -449,6 +449,10 @@ private struct GridHarness: View {
         display(raw, side: 48)
         precondition(badge.isHidden, "The badge must not obscure filmstrip thumbnails")
         display(raw, side: 140, caption: true)
+        tile.isSelected = true
+        tile.isSelected = false
+        let caption = tile.view.subviews.compactMap { $0 as? NSTextField }.first { $0 !== badge }
+        precondition(caption?.textColor == NSColor.labelColor, "Filename contrast must survive deselection")
         precondition(!badge.isHidden && badge.frame.maxX == 135 && badge.frame.maxY == tile.view.bounds.maxY - 5)
         display(png, side: 140)
         precondition(badge.isHidden && tile.view.accessibilityLabel() == "000000.png")

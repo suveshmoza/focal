@@ -41,7 +41,7 @@ private final class GridTileView: NSView {
         surface.wantsLayer = true
         surface.layerContentsRedrawPolicy = .onSetNeedsDisplay
         caption.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        caption.textColor = .secondaryLabelColor
+        caption.textColor = .labelColor
         caption.lineBreakMode = .byTruncatingMiddle
         caption.maximumNumberOfLines = 1
         caption.alignment = .center
@@ -205,7 +205,6 @@ final class GridPhotoTile: NSCollectionViewItem {
     override var isSelected: Bool {
         didSet {
             tile.surface.showsSelection = isSelected
-            tile.caption.textColor = isSelected ? .labelColor : .secondaryLabelColor
             tile.setAccessibilitySelected(isSelected)
         }
     }
