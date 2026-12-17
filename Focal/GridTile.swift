@@ -154,6 +154,7 @@ final class GridPhotoTile: NSCollectionViewItem {
     private struct Request: Equatable {
         let url: URL
         let modified: Date
+        let sourceIdentity: String?
         let edit: PhotoEdit
         let pixels: Int
     }
@@ -211,7 +212,7 @@ final class GridPhotoTile: NSCollectionViewItem {
 
     func display(_ item: PhotoItem, edit: PhotoEdit, pixels: Int, pipeline: ImagePipeline,
                  showsFilenames: Bool = true, menu: (() -> NSMenu?)? = nil, open: @escaping () -> Void) {
-        let next = Request(url: item.url, modified: item.modified, edit: edit, pixels: pixels)
+        let next = Request(url: item.url, modified: item.modified, sourceIdentity: item.sourceIdentity, edit: edit, pixels: pixels)
         tile.openPhoto = open
         tile.photoMenu = menu
         // Captions and favorite marks can change without a new image request.
@@ -220,7 +221,7 @@ final class GridPhotoTile: NSCollectionViewItem {
             tile.needsLayout = true
         }
         let name = item.url.lastPathComponent
-        let samePhoto = request?.url == item.url
+        let samePhoto = request?.url == item.url && request?.sourceIdentity == item.sourceIdentity
         if !samePhoto { tile.showRAW(ImageFile.rawExtensions.contains(item.url.pathExtension.lowercased())) }
         tile.showFavorite(item.isFavorite)
         let video = VideoFile.contains(item.url)

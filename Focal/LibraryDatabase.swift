@@ -9,6 +9,8 @@ struct PhotoItem: Identifiable, Hashable, Sendable {
     var isLivePhoto = false
     // Only a catalog page can rule out an edit without a filesystem lookup.
     var mayHaveEdit = true
+    // A rescan can replace a file without changing its path or timestamp.
+    var sourceIdentity: String?
     var id: URL { url }
 }
 
@@ -389,7 +391,7 @@ final class LibraryDatabase {
         let q: CatalogStatement
         let fields = "path,modified,animated,path IN (SELECT still FROM live_pairs),"
             + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
-            + ",EXISTS(SELECT 1 FROM edits WHERE edits.path=photos.path)"
+            + ",EXISTS(SELECT 1 FROM edits WHERE edits.path=photos.path),identity"
         if limit <= 512, let ids = try matches(selection) {
             let page = ids.dropFirst(offset).prefix(limit)
             guard !page.isEmpty else { return [] }
@@ -404,7 +406,7 @@ final class LibraryDatabase {
             items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0), isDirectory: false),
                                    modified: Date(timeIntervalSince1970: q.double(1)), isFavorite: q.integer(4) != 0,
                                    isAnimated: q.integer(2) != 0, isLivePhoto: q.integer(3) != 0,
-                                   mayHaveEdit: q.integer(5) != 0))
+                                   mayHaveEdit: q.integer(5) != 0, sourceIdentity: q.isNull(6) ? nil : q.string(6)))
         }
         return items
     }
@@ -453,7 +455,7 @@ final class LibraryDatabase {
         // in a period needs a URL or a calendar calculation.
         let rows = try orderedPhotos(LibraryQuery(folder: folder, album: album, favoritesOnly: favoritesOnly, filters: filters),
                                      fields: "path,modified,coalesce(taken,modified)")
-        let favorite = try query("SELECT \(LibraryQuery.isFavorite),animated,path IN (SELECT still FROM live_pairs),EXISTS(SELECT 1 FROM edits WHERE edits.path=photos.path) FROM photos WHERE path=?")
+        let favorite = try query("SELECT \(LibraryQuery.isFavorite),animated,path IN (SELECT still FROM live_pairs),EXISTS(SELECT 1 FROM edits WHERE edits.path=photos.path),identity FROM photos WHERE path=?")
         var result: [PhotoPeriod] = []
         var hasRow = try rows.step()
         while hasRow {
@@ -469,7 +471,8 @@ final class LibraryDatabase {
                                   modified: Date(timeIntervalSince1970: rows.double(1)), isFavorite: marked,
                                   isAnimated: found && favorite.integer(1) != 0,
                                   isLivePhoto: found && favorite.integer(2) != 0,
-                                  mayHaveEdit: found && favorite.integer(3) != 0)
+                                  mayHaveEdit: found && favorite.integer(3) != 0,
+                                  sourceIdentity: found && !favorite.isNull(4) ? favorite.string(4) : nil)
             let lowerBound = start.timeIntervalSince1970
             var count = 0
             repeat {

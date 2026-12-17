@@ -385,6 +385,7 @@ private struct GridHarness: View {
         precondition(interaction.selectedPhotos.count == 0 && collection.selectionIndexPaths.isEmpty)
         checkRAWBadge(in: pane, folder: imageFolder, pipeline: pipeline)
         checkAnimationBadge(in: pane, folder: imageFolder, pipeline: pipeline)
+        try checkReplacement(in: pane, folder: imageFolder, pipeline: pipeline)
         let query = LibraryQuery()
         let crossingPage = library.browsingPage(in: query, offset: 126, limit: 4)
         precondition(crossingPage == library.page(in: query, offset: 126, limit: 4))
@@ -396,6 +397,32 @@ private struct GridHarness: View {
         print(String(format: "Warm catalog open to first drawable thumbnail in a new window: %.3f s.", windowSeconds))
         print(String(format: "%d synthetic rows, %d AppKit scroll jumps, up to %d visible tiles, median %.2f ms, p95 %.2f ms (main-thread scroll/layout; thumbnail decoding is asynchronous).",
                      total, elapsed.count, maxVisible, sorted[sorted.count / 2], p95))
+    }
+
+    @MainActor static func checkReplacement(in pane: NSView, folder: URL, pipeline: ImagePipeline) throws {
+        let db = try LibraryDatabase(path: folder.appendingPathComponent("replacement.sqlite").path)
+        let photo = folder.appendingPathComponent("Current.png")
+        let fixture = folder.appendingPathComponent("source.png")
+        let tile = GridPhotoTile()
+        pane.addSubview(tile.view)
+        defer { tile.clear(); tile.view.removeFromSuperview() }
+        var previous: CGImage?
+        for identity in ["first", "second"] {
+            try FileManager.default.copyItem(at: fixture, to: photo)
+            try db.run("INSERT OR REPLACE INTO photos(path,modified,identity) VALUES(?,1,?)",
+                       [.text(photo.path), .text(identity)])
+            let item = try db.page(in: nil, offset: 0, limit: 1)[0]
+            let period = try db.periods(in: nil, by: .month, calendar: .current)[0]
+            precondition(item.sourceIdentity == identity && period.cover == item)
+            tile.display(item, edit: PhotoEdit(), pixels: 64, pipeline: pipeline) {}
+            precondition(tile.thumbnail == nil, "A visible tile retained the previous file’s pixels")
+            let deadline = Date().addingTimeInterval(3)
+            while tile.thumbnail == nil && Date() < deadline { spin(for: 0.01) }
+            guard let current = tile.thumbnail else { preconditionFailure("Missing replacement preview") }
+            precondition(previous !== current)
+            previous = current
+            try FileManager.default.moveItem(at: photo, to: folder.appendingPathComponent(identity + ".png"))
+        }
     }
 
     @MainActor static func checkRAWBadge(in pane: NSView, folder: URL, pipeline: ImagePipeline) {
