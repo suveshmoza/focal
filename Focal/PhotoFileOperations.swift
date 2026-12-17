@@ -5,19 +5,20 @@ import Darwin
 /// path must never inherit a pending Rename, Move to Trash or Undo command.
 struct PhotoFileSnapshot: Sendable {
     let url: URL
-    private let device: dev_t
-    private let inode: ino_t
-    private let created: timespec
+    let version: ImageSourceVersion
 
     init(_ url: URL) throws {
-        var info = stat()
-        guard url.isFileURL, lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+        guard let version = ImageSourceVersion(url) else {
             throw CatalogError(message: "The original photo is unavailable. Check the file or reconnect its drive.")
         }
         self.url = url
-        device = info.st_dev
-        inode = info.st_ino
-        created = info.st_birthtimespec
+        self.version = version
+    }
+
+    init(_ target: PhotoActionTarget) throws {
+        url = target.url
+        version = try target.requiredSource()
+        try version.validate(at: url)
     }
 
     func validate(at location: URL) throws {
@@ -27,8 +28,7 @@ struct PhotoFileSnapshot: Sendable {
     }
 
     func matches(_ current: Self) -> Bool {
-        device == current.device && inode == current.inode &&
-            created.tv_sec == current.created.tv_sec && created.tv_nsec == current.created.tv_nsec
+        version.sameFile(as: current.version)
     }
 
     func destination(named name: String) throws -> URL {
@@ -116,11 +116,11 @@ final class PhotoFileOperations {
     func rotate(_ target: PhotoActionTarget, _ direction: PhotoEdit.QuarterTurn) {
         guard !model.isEditing, !isBusy else { return }
         do {
-            let file = try PhotoFileSnapshot(target.url)
+            let file = try PhotoFileSnapshot(target)
             guard try model.library.loadEdit(for: target.url) == target.edit else {
                 throw CatalogError(message: "The adjustments have changed. Reopen the photo and try again.")
             }
-            try model.saveRotation(target.edit.rotated(direction), for: target.url)
+            try model.saveRotation(target.edit.rotated(direction), for: target.url, source: file.version)
             undoStack.append(.rotation(Rotation(file: file, target: target, direction: direction)))
         } catch { model.message("Couldn’t Rotate Photo", error.localizedDescription) }
     }
@@ -130,7 +130,7 @@ final class PhotoFileOperations {
         for index in undoStack.indices {
             guard case .rotation(var rotation) = undoStack[index], rotation.target.url == old,
                   rotation.file.matches(renamed) else { continue }
-            rotation.target = PhotoActionTarget(url: new, edit: rotation.target.edit,
+            rotation.target = PhotoActionTarget(url: new, source: rotation.file.version, edit: rotation.target.edit,
                                                 access: access.map { [$0] } ?? rotation.target.access)
             undoStack[index] = .rotation(rotation)
         }
@@ -164,7 +164,7 @@ final class PhotoFileOperations {
                 isBusy = false
             }
             do {
-                let file = try await Task.detached { try PhotoFileSnapshot(target.url) }.value
+                let file = try await Task.detached { try PhotoFileSnapshot(target) }.value
                 let reservation = try model.library.beginMoving([file.url])
                 defer { model.library.endMoving(reservation) }
                 guard let name = await askForName(file.url, in: window) else { return }
@@ -201,7 +201,7 @@ final class PhotoFileOperations {
                 var directories = Set<URL>()
                 for target in targets where seen.insert(target.url).inserted {
                     do {
-                        files.append(try PhotoFileSnapshot(target.url))
+                        files.append(try PhotoFileSnapshot(target))
                         if directories.insert(target.url.deletingLastPathComponent()).inserted {
                             parents.append(target)
                         }
@@ -260,7 +260,7 @@ final class PhotoFileOperations {
             guard try model.library.loadEdit(for: target.url) == target.edit.rotated(rotation.direction) else {
                 throw CatalogError(message: "The photo’s adjustments have changed since the rotation.")
             }
-            try model.saveRotation(target.edit, for: target.url)
+            try model.saveRotation(target.edit, for: target.url, source: rotation.file.version)
         case .trash(let batch): restore(batch)
         case .albumRemoval(let album, let members):
             isBusy = true

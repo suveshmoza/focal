@@ -3,6 +3,7 @@ import AppKit
 /// Keep the selected file and its sandbox grant alive across navigation.
 struct PhotoActionTarget: Sendable {
     let url: URL
+    let source: ImageSourceVersion?
     let edit: PhotoEdit
     let access: [ScopedAccess]
     /// nil for a still. Pin the actual displayed frame before a menu or panel can outlive its animation.
@@ -10,10 +11,26 @@ struct PhotoActionTarget: Sendable {
     var transfersOriginal: Bool { frameIndex != nil || edit == PhotoEdit() }
 
     init(url: URL, edit: PhotoEdit, access: [ScopedAccess] = [], frameIndex: Int? = nil) {
+        self.init(url: url, source: ImageSourceVersion(url), edit: edit, access: access, frameIndex: frameIndex)
+    }
+
+    init(url: URL, source: ImageSourceVersion?, edit: PhotoEdit, access: [ScopedAccess], frameIndex: Int? = nil) {
         self.url = url
+        self.source = source
         self.edit = edit
         self.access = access
         self.frameIndex = frameIndex
+    }
+
+    // A file missing at selection time must stay unavailable to this action,
+    // even if a different file appears while a panel is open.
+    func requiredSource() throws -> ImageSourceVersion {
+        guard let source else { throw ImagePipeline.Failure.unreadable }
+        return source
+    }
+
+    func validateSource() throws {
+        try requiredSource().validate(at: url)
     }
 }
 
@@ -74,12 +91,13 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     func snapshot() -> PhotoActionTarget? {
         guard let url = activeURL else { return nil }
+        let source = model.photo == nil ? ImageSourceVersion(url) : model.viewedSource
         let edit = model.photo == nil ? model.library.savedEdit(for: url) : (model.playingOriginal ? PhotoEdit() : model.edit)
         let animated = animationStatus(for: url)
         guard animated != nil || edit == PhotoEdit() else { return nil }
         let showingAnimation = model.photo == url && model.playback.url == url && edit == PhotoEdit()
         let index = showingAnimation ? model.playback.frameIndex : 0
-        return PhotoActionTarget(url: url, edit: edit, access: model.accessForAction(at: url),
+        return PhotoActionTarget(url: url, source: source, edit: edit, access: model.accessForAction(at: url),
                                  frameIndex: animated == true ? index : nil)
     }
 
@@ -417,11 +435,16 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     func targets(for selection: PhotoSelection, access: [ScopedAccess]) async throws -> [PhotoActionTarget] {
+        let sources = await Task.detached(priority: .userInitiated) {
+            selection.urls.map(ImageSourceVersion.init)
+        }.value
         let edits = try await model.library.savedEdits(for: selection.urls)
         let animated = try await model.library.animatedPhotos(in: selection.urls)
         return await Task.detached(priority: .userInitiated) {
-            selection.urls.map { PhotoActionTarget(url: $0, edit: edits[$0] ?? PhotoEdit(), access: access,
-                                                   frameIndex: animated.contains($0) ? 0 : nil) }
+            zip(selection.urls, sources).map { url, source in
+                PhotoActionTarget(url: url, source: source, edit: edits[url] ?? PhotoEdit(), access: access,
+                                  frameIndex: animated.contains(url) ? 0 : nil)
+            }
         }.value
     }
 

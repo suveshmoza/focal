@@ -166,6 +166,7 @@ struct PhotoActionChecks {
         try await checkPhotoDrag(base)
         try await checkFileOperations(base)
         try await checkRotation(base)
+        try checkReplacedDraft(base, png: png)
         try await checkFavoriteActions(base, png: png)
         try await checkAlbumActions(base, png: png)
         print("Photo action checks passed.")
@@ -392,6 +393,48 @@ struct PhotoActionChecks {
         model.revert()
         precondition(!model.canUndo && model.edit == PhotoEdit())
         precondition((try? Data(contentsOf: url)) == original)
+    }
+
+    static func checkReplacedDraft(_ base: URL, png: Data) throws {
+        let fm = FileManager.default
+        let url = base.appendingPathComponent("Draft.png").resolvingSymlinksInPath()
+        let previous = base.appendingPathComponent("Previous draft.png")
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        func createFile() throws {
+            try png.write(to: url)
+            try fm.setAttributes([.modificationDate: stamp], ofItemAtPath: url.path)
+        }
+        try createFile()
+        let library = PhotoLibrary(databaseURL: base.appendingPathComponent("draft.sqlite"), watchChanges: false)
+        let model = Workspace(library: library)
+        let saved = PhotoEdit(exposure: 0.25)
+        try library.saveEdit(saved, for: url)
+        model.openExternal(url)
+        let target = model.photoActions.snapshot()!
+        model.beginEditing()
+        model.updateEdit(PhotoEdit(exposure: 0.5))
+        model.beginCrop()
+        model.moveCrop(to: CGRect(x: 0, y: 0, width: 0.5, height: 1))
+        let pending = model.pendingEdit
+        try fm.moveItem(at: url, to: previous)
+        do {
+            try library.saveEdit(pending, for: url)
+            preconditionFailure("Saved a recipe for a missing file")
+        } catch ImagePipeline.Failure.unreadable {}
+        try createFile()
+        let window = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
+        model.window = window
+        precondition(!model.commit() && model.isEditing && model.isCropping && model.pendingEdit == pending)
+        guard let warning = window.attachedSheet else { preconditionFailure("Expected a changed-file warning") }
+        window.endSheet(warning)
+        precondition(library.savedEdit(for: url) == PhotoEdit(), "A draft followed a same-date replacement")
+        do {
+            _ = try PhotoFileSnapshot(target)
+            preconditionFailure("A stale file action retargeted the replacement")
+        } catch ImagePipeline.Failure.sourceChanged {}
+        try fm.removeItem(at: url)
+        try fm.moveItem(at: previous, to: url)
+        precondition(library.savedEdit(for: url) == saved && model.commit() && library.savedEdit(for: url) == pending)
     }
 
     static func checkClipboard(_ actions: PhotoActions, otherWindow: Workspace,

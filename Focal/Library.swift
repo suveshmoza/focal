@@ -417,21 +417,24 @@ final class PhotoLibrary: ObservableObject {
         }
     }
 
-    func saveEdit(_ edit: PhotoEdit, for url: URL, sender: ObjectIdentifier? = nil) throws {
+    func saveEdit(_ edit: PhotoEdit, for url: URL, sender: ObjectIdentifier? = nil,
+                  expectedSource: ImageSourceVersion? = nil) throws {
         guard !isMoving(url) else {
             throw CatalogError(message: "Finish moving this photo in the other window first.")
         }
         let db = try database()
         let target = canonical(url)
         let path = CatalogValue.text(target.path)
-        let file = edit == PhotoEdit() ? nil : CatalogFile(target)
+        guard let source = expectedSource ?? ImageSourceVersion(url) else { throw ImagePipeline.Failure.unreadable }
         try db.transaction {
+            try source.validate(at: url)
             if edit == PhotoEdit() {
                 try db.run("DELETE FROM edits WHERE path=?", [path])
             } else {
+                guard let file = CatalogFile(target) else { throw ImagePipeline.Failure.unreadable }
                 try db.run("INSERT OR REPLACE INTO edits(path,recipe,identity,movable) VALUES(?,?,?,?)",
-                           [path, .data(try JSONEncoder().encode(edit)), file?.identity.map(CatalogValue.text) ?? .null,
-                            .integer(file?.movable == true ? 1 : 0)])
+                           [path, .data(try JSONEncoder().encode(edit)), file.identity.map(CatalogValue.text) ?? .null,
+                            .integer(file.movable ? 1 : 0)])
             }
             // Use the upright source dimensions, so reverting or changing a
             // crop doesn't require another synchronous read of the image.
@@ -440,6 +443,7 @@ final class PhotoLibrary: ObservableObject {
                 let output = edit.outputSize(for: CGSize(width: size.integer(0), height: size.integer(1)))
                 try db.run("UPDATE photos SET orientation=? WHERE path=?", [LibraryFilters.Orientation.value(for: output), path])
             }
+            try source.validate(at: url)
         }
         revision += 1
         notify(.edited(url, edit, sender: sender))

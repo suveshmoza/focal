@@ -164,6 +164,7 @@ final class Workspace: ObservableObject {
     private var libraryUpdates: AnyCancellable?
     private var cachedCount: (query: LibraryQuery, revision: Int, count: Int)?
     private var initialEdit = PhotoEdit()
+    private(set) var viewedSource: ImageSourceVersion?
     private var history = EditHistory<PhotoEdit>()
     private var cropHistory = EditHistory<CropDraft>()
 
@@ -830,6 +831,7 @@ final class Workspace: ObservableObject {
         didRecordVisit = false
         if photo != url { fitScale = nil }
         isZooming = false
+        viewedSource = ImageSourceVersion(url)
         photo = url
         edit = library.savedEdit(for: url)
         initialEdit = edit
@@ -1057,8 +1059,8 @@ final class Workspace: ObservableObject {
         reconcileEditedPhoto(url)
     }
 
-    func saveRotation(_ next: PhotoEdit, for url: URL) throws {
-        try library.saveEdit(next, for: url, sender: ObjectIdentifier(self))
+    func saveRotation(_ next: PhotoEdit, for url: URL, source: ImageSourceVersion? = nil) throws {
+        try library.saveEdit(next, for: url, sender: ObjectIdentifier(self), expectedSource: source)
         reconcileEditedPhoto(url)
         guard photo == url else { return }
         edit = next
@@ -1066,8 +1068,23 @@ final class Workspace: ObservableObject {
         zoom = .fit
     }
 
+    private func checkedSource(for photo: URL) throws -> ImageSourceVersion {
+        guard let viewedSource else { throw ImagePipeline.Failure.unreadable }
+        try viewedSource.validate(at: photo)
+        return viewedSource
+    }
+
     func beginEditing(target: PhotoActionTarget? = nil, cropImmediately: Bool = false) {
         guard let photo, !viewingVideo, photoActions.canModifyFiles else { return }
+        do {
+            let source = try checkedSource(for: photo)
+            if let target, target.url != photo || target.source != source {
+                throw ImagePipeline.Failure.sourceChanged
+            }
+        } catch {
+            message("Couldn’t Edit Photo", error.localizedDescription)
+            return
+        }
         guard !library.isMoving(photo) else {
             message("Photo in Use", "Finish moving this photo in the other window first.")
             return
@@ -1216,12 +1233,16 @@ final class Workspace: ObservableObject {
             return true
         }
         do {
+            let source = try checkedSource(for: photo)
             let saved = try library.loadEdit(for: photo)
             if saved != initialEdit && saved != pendingEdit {
                 guard confirmReplacement?() ?? confirmReplacingEdits() else { return false }
             }
+            // Keep the draft, crop handles and Undo history intact on failure.
+            if pendingEdit != saved {
+                try library.saveEdit(pendingEdit, for: photo, sender: ObjectIdentifier(self), expectedSource: source)
+            }
             finishCrop(apply: true)
-            if edit != saved { try library.saveEdit(edit, for: photo, sender: ObjectIdentifier(self)) }
             if edit != initialEdit { fileOperations.discardRotations(for: photo) }
             initialEdit = edit
             isEditing = false
@@ -1236,7 +1257,8 @@ final class Workspace: ObservableObject {
     }
 
     func cancelEditing() {
-        if let photo, let saved = try? library.loadEdit(for: photo) { initialEdit = saved }
+        if let photo, (try? checkedSource(for: photo)) != nil,
+           let saved = try? library.loadEdit(for: photo) { initialEdit = saved }
         edit = initialEdit
         isEditing = false
         resetHistory()
@@ -1251,7 +1273,8 @@ final class Workspace: ObservableObject {
             updateEdit(PhotoEdit())
         } else {
             do {
-                try library.saveEdit(PhotoEdit(), for: photo, sender: ObjectIdentifier(self))
+                try library.saveEdit(PhotoEdit(), for: photo, sender: ObjectIdentifier(self),
+                                     expectedSource: checkedSource(for: photo))
                 fileOperations.discardRotations(for: photo)
                 edit = PhotoEdit()
                 initialEdit = edit
