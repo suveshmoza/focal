@@ -121,6 +121,11 @@ final class WindowCoordinator {
     }
 
     func canQuit() -> Bool {
+        // Check every window before prompting about drafts in any of them.
+        if let pending = windows.last(where: { $0.hasPendingWork }) {
+            pending.showPendingWork()
+            return false
+        }
         let frontmost = active
         for controller in windows.reversed() {
             controller.model.endSlideshow()
@@ -333,8 +338,30 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    fileprivate var hasPendingWork: Bool {
+        model.isExporting || model.fileOperations.isBusy || model.photoActions.preparing ||
+            model.photoActions.isChangingFavorites || model.albumActions.isUpdating
+    }
+
+    fileprivate func showPendingWork() {
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+        if let sheet = window?.attachedSheet {
+            sheet.makeKeyAndOrderFront(nil)
+        } else {
+            // Do not start a second sheet while a file operation is preparing one.
+            NSSound.beep()
+            if let window {
+                NSAccessibility.post(element: window, notification: .announcementRequested,
+                                     userInfo: [.announcement: "Wait for the current operation to finish before closing.",
+                                                .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            }
+        }
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        model.finishEditingBeforeLeaving()
+        guard !hasPendingWork else { showPendingWork(); return false }
+        return model.finishEditingBeforeLeaving()
     }
 
     func windowWillClose(_ notification: Notification) {

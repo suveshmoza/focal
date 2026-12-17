@@ -46,7 +46,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let access: [ScopedAccess]
     }
 
-    private var preparing = false
+    private(set) var preparing = false
     // A newer copy in any window must supersede an in-flight clipboard render.
     private static var copyTask: Task<Void, Error>?
     private var favoriteLookup: Task<Void, Never>?

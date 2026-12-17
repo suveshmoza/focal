@@ -48,6 +48,21 @@ enum WindowChecks {
         }
         perform("New Window", in: file)
         let left = owner.active!
+        // Start a real rename sheet, attempt close and quit, then cancel.
+        left.model.fileOperations.rename(PhotoActionTarget(url: first, edit: PhotoEdit()))
+        let window = left.window!
+        let timeout = ContinuousClock.now + .seconds(5)
+        while window.attachedSheet == nil && ContinuousClock.now < timeout {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard let sheet = window.attachedSheet else { preconditionFailure("Missing rename sheet") }
+        precondition(!left.windowShouldClose(window) && !owner.canQuit())
+        window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        while left.model.fileOperations.isBusy && ContinuousClock.now < timeout {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(left.windowShouldClose(window) && files.fileExists(atPath: first.path))
+
         // The standalone checks don't track the main menu. Supply the item
         // AppKit normally adds the first time the View menu opens.
         let toggle = #selector(NSWindow.toggleFullScreen(_:))
