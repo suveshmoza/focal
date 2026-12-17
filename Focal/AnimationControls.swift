@@ -30,7 +30,7 @@ struct AnimationControls: ViewModifier {
         content
             .overlay(alignment: .bottom) {
                 if active && (!immersive || voiceOver) {
-                    panel
+                    controls
                         .fixedSize()
                         .onHover { hovering = $0 }
                         .opacity(visible ? 1 : 0)
@@ -66,51 +66,49 @@ struct AnimationControls: ViewModifier {
         }
     }
 
-    @ViewBuilder private var panel: some View {
-        if #available(macOS 26, *) {
-            controls.glassEffect(.regular, in: .capsule)
-        } else {
-            controls.background(.regularMaterial, in: Capsule())
-        }
-    }
-
     private var controls: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if hasEditedStill && !playingOriginal {
                 Button(action: toggle) { Label("Play Original", systemImage: "play.fill") }
                     .focused($focused, equals: .original)
-                    .padding(.horizontal, 10)
             } else {
                 playbackButton
                 if hasEditedStill {
-                    Divider().frame(height: 16)
                     Button("Show Edited Still", action: showStill)
                         .focused($focused, equals: .still)
-                        .padding(.trailing, 10)
                 }
             }
         }
-        .buttonStyle(.plain)
         .font(.body.weight(.medium))
-        .frame(minHeight: 32)
-        .padding(4)
+        .buttonStyle(.bordered)
     }
 
-    private var playbackButton: some View {
+    @ViewBuilder private var playbackButton: some View {
         let title = player.finished ? "Replay Animation" : player.isPlaying ? "Pause Animation" : "Play Animation"
-        return Button(action: toggle) {
-            if player.finished {
-                Image(systemName: "arrow.counterclockwise").font(.title3.weight(.medium))
-            } else {
-                PlayPauseGlyph(progress: player.isPlaying ? 1 : 0)
-                    .fill(.primary)
-                    .frame(width: 16, height: 16)
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: player.isPlaying)
+        let button = Button(action: toggle) {
+            Group {
+                if player.finished {
+                    Image(systemName: "arrow.counterclockwise").font(.title3.weight(.medium))
+                } else {
+                    PlayPauseGlyph(progress: player.isPlaying ? 1 : 0)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: player.isPlaying)
+                }
             }
+            .foregroundStyle(Color(nsColor: .labelColor))
+            .frame(width: 16, height: 16)
+            .frame(width: 40, height: 40)
+            .contentShape(Circle())
+            .contentShape(.focusEffect, Circle())
         }
-        .buttonStyle(SlideshowButtonStyle())
+        .buttonStyle(.plain)
         .focused($focused, equals: .playback)
         .accessibilityLabel(title)
         .help(title + " (Space)")
+
+        if #available(macOS 26, *) {
+            button.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            button.background(.regularMaterial, in: Circle())
+        }
     }
 }

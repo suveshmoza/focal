@@ -150,8 +150,16 @@ final class JourneyTests: FocalCase {
         app.typeKey(.rightArrow, modifierFlags: [])
         ready(window.staticTexts["Bird.gif"])
         ready(edit)
-        ready(window.buttons.matching(NSPredicate(format: "label ENDSWITH ' Animation'")).firstMatch)
+        let playback = window.buttons.matching(NSPredicate(format: "label ENDSWITH ' Animation'")).firstMatch
+        ready(playback)
+        let initial = playback.label
+        XCTAssertEqual(playback.frame.width, playback.frame.height, accuracy: 1)
+        XCTAssertEqual(playback.frame.width, 40, accuracy: 1)
+        // The glass beside the glyph should respond to clicks.
+        playback.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).click()
+        ready(window.buttons[initial == "Play Animation" ? "Pause Animation" : "Play Animation"])
         app.typeKey(.space, modifierFlags: [])
+        ready(window.buttons[initial])
         app.typeKey(.rightArrow, modifierFlags: [])
         ready(window.staticTexts["Boat.mp4"])
         XCTAssertFalse(edit.exists)

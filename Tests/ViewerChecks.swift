@@ -265,8 +265,7 @@ private struct ViewerHarness: View {
 
     private static func checkControls(_ player: ImagePlaybackController, url: URL) {
         guard !NSWorkspace.shared.isVoiceOverEnabled else { return } // VoiceOver keeps controls visible.
-        // A flat canvas makes the glyph measurable independently of the image,
-        // the system glass material, and the current frame's color.
+        // A flat canvas lets us check visibility independently of the current frame.
         let host = NSHostingView(rootView: Color(.sRGB, red: 1, green: 0, blue: 0)
             .modifier(AnimationControls(player: player, url: url, hasEditedStill: false, playingOriginal: false,
                                         toggle: player.togglePlayback, showStill: {})))
