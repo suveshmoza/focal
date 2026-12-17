@@ -58,6 +58,11 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     window.makeFirstResponder(nil)
     field.removeFromSuperview()
     precondition(!controller.controlOwnsArrows)
+    let edit = window.toolbar?.items.first { $0.itemIdentifier.rawValue == "edit" }?.view as? NSButton
+    ViewerToolbar.resize(window.toolbar!.items, windowWidth: 660)
+    precondition(edit?.imagePosition == .imageOnly && toolbar().last == "info")
+    ViewerToolbar.resize(window.toolbar!.items, windowWidth: 1100)
+    precondition(edit?.imagePosition == .imageLeading)
     let strip = await model.filmstripPage(offset: 0, limit: 3)
     precondition(strip.map(\.url) == [still, video] && strip[0].isLivePhoto)
     let originalMovie = base.appendingPathComponent("Original.MOV")

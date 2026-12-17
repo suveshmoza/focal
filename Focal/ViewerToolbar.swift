@@ -41,6 +41,12 @@ enum ViewerToolbar {
         let zoomWidth = min(PhotoZoomItem.maximumWidth, max(124, available))
         let titleWidth = windowWidth - 2 * (leading + zoomWidth)
         for item in items {
+            // Compact the Edit label before AppKit moves navigation or
+            // share controls into the toolbar overflow.
+            if item.itemIdentifier.rawValue == "edit", let button = item.view as? NSButton {
+                let position: NSControl.ImagePosition = available < PhotoZoomItem.maximumWidth ? .imageOnly : .imageLeading
+                if button.imagePosition != position { button.imagePosition = position }
+            }
             if let zoom = item as? PhotoZoomItem { zoom.widthLimit?.constant = zoomWidth }
             if let title = item as? PhotoTitleItem { title.widthLimit.constant = min(360, max(100, titleWidth)) }
         }
@@ -61,7 +67,7 @@ final class PhotoTitleItem: NSToolbarItem {
         autovalidates = false
         filename.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        count.textColor = .secondaryLabelColor
+        count.textColor = .labelColor
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 0
