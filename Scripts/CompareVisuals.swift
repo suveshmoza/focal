@@ -65,6 +65,51 @@ struct Frame {
         }
         return Double(count) / Double(width * height)
     }
+
+    // Across macOS versions, compare regions rather than exact glyph pixels.
+    // Also flag controls that vanish into the background, even when they
+    // cover too little of the window to change its overall color distribution.
+    func compareLayout(to expected: Frame) -> (fraction: Double, lostDetails: Int) {
+        let side = 12
+        var changed = [CGRect]()
+        var lostDetails = 0
+        for y in stride(from: 0, through: height - side, by: side) {
+            for x in stride(from: 0, through: width - side, by: side) {
+                let a = sample(x, y, side)
+                let b = expected.sample(x, y, side)
+                // Give symbols and labels eight points of positioning slack.
+                let lost = b.range >= 96 && a.range < 48 && sample(x - 8, y - 8, side + 16).range < 48
+                if lost { lostDetails += 1 }
+                if lost || max(abs(a.r - b.r), abs(a.g - b.g), abs(a.b - b.b)) > 48 {
+                    changed.append(CGRect(x: x, y: height - y - side, width: side, height: side))
+                }
+            }
+        }
+        context.setStrokeColor(red: 1, green: 0, blue: 1, alpha: 1)
+        for region in changed { context.stroke(region) }
+        return (Double(changed.count) / Double((width / side) * (height / side)), lostDetails)
+    }
+
+    private func sample(_ x: Int, _ y: Int, _ side: Int) -> (r: Int, g: Int, b: Int, range: Int) {
+        var r = 0, g = 0, b = 0, low = 255, high = 0, count = 0
+        let pixels = rgba
+        for row in max(0, y)..<min(height, y + side) {
+            for column in max(0, x)..<min(width, x + side) {
+                let i = (row * width + column) * 4
+                if pixels[i + 3] < 255 { continue }
+                let red = Int(pixels[i]), green = Int(pixels[i + 1]), blue = Int(pixels[i + 2])
+                r += red
+                g += green
+                b += blue
+                let brightness = (red + 2 * green + blue) / 4
+                low = min(low, brightness)
+                high = max(high, brightness)
+                count += 1
+            }
+        }
+        guard count > 0 else { return (0, 0, 0, 0) }
+        return (r / count, g / count, b / count, high - low)
+    }
 }
 
 let recording = CommandLine.arguments[1] == "visual-record"
@@ -86,17 +131,29 @@ for attachment in results.flatMap(\.attachments) {
 guard files.count == expected.count else { fail("Missing captures: \(Set(expected).subtracting(files.keys))") }
 let manager = FileManager.default
 if recording { try manager.createDirectory(at: baselines, withIntermediateDirectories: true) }
-let comparing = manager.fileExists(atPath: baselines.path)
+let fallback = !recording && !manager.fileExists(atPath: baselines.path)
+let references = fallback ? URL(fileURLWithPath: "Tests/VisualBaselines/macOS-27") : baselines
+guard manager.fileExists(atPath: references.path) else { fail("No reviewed baselines at \(references.path)") }
+if fallback {
+    print("::warning::No reviewed macOS \(major) references. Checking layout against macOS 27. Review \(output.path).")
+}
 var failures = 0
 for key in expected {
     let compact = key.hasSuffix("welcome")
     let frame = Frame(files[key]!, compact: compact)
-    let reference = baselines.appendingPathComponent("\(key).png")
+    let reference = references.appendingPathComponent("\(key).png")
     frame.save(output.appendingPathComponent("\(key).png"))
     if recording {
         frame.save(reference)
         print("Recorded \(key). Review before committing.")
-    } else if comparing {
+    } else if fallback {
+        let result = frame.compareLayout(to: Frame(reference, compact: compact))
+        print("\(key): \(String(format: "%.3f", result.fraction * 100))% changed blocks, \(result.lostDetails) lost detail blocks")
+        if result.fraction > 0.04 || result.lostDetails >= 3 {
+            failures += 1
+            frame.save(output.appendingPathComponent("\(key)-diff.png"))
+        }
+    } else {
         let delta = frame.compare(to: Frame(reference, compact: compact))
         print("\(key): \(String(format: "%.3f", delta * 100))% changed")
         if delta > 0.005 {
@@ -105,7 +162,7 @@ for key in expected {
         }
     }
 }
-if !comparing {
-    print("warning: No macOS \(major) references. Only capture and geometry checks ran. Review \(output.path).")
+if failures > 0 {
+    let threshold = fallback ? "over 4% changed blocks or at least 3 lost detail blocks" : "over 0.5% changed pixels"
+    fail("\(failures) visual checks failed (\(threshold)). Inspect \(output.path)")
 }
-if failures > 0 { fail("\(failures) visual changes exceeded 0.5%. Inspect \(output.path)") }

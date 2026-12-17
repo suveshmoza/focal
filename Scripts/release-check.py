@@ -67,8 +67,10 @@ def report(folder, results):
     if results.get("visual-check"):
         visual = (folder / "visual-check.log").read_text()
         diffs = re.findall(r"([\d.]+)% changed", visual)
-        lines += ["", f"Compared {len(diffs)} captures. Largest difference {max(map(float, diffs)):.3f}%."
-                  if diffs else "Capture and geometry only. This OS needs reviewed visual baselines."]
+        if "::warning::No reviewed" in visual:
+            lines += ["", "Compared regional layouts against macOS 27. Review the captures on this OS before publishing."]
+        elif diffs:
+            lines += ["", f"Compared {len(diffs)} captures. Largest difference {max(map(float, diffs)):.3f}%."]
     if results.get("stress-check"):
         lines += ["", "## Interaction stress", "", "```text",
                   (QUALITY / "stress-check.log").read_text().strip(), "```"]
