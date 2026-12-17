@@ -62,6 +62,7 @@ enum WindowChecks {
             try await Task.sleep(for: .milliseconds(10))
         }
         precondition(left.windowShouldClose(window) && files.fileExists(atPath: first.path))
+        checkLibraryTransition(in: window)
 
         // The standalone checks don't track the main menu. Supply the item
         // AppKit normally adds the first time the View menu opens.
@@ -181,5 +182,27 @@ enum WindowChecks {
         precondition(resumed.folder == folder && resumed.sort == .filename && resumed.libraryView == .months)
         try await checkMediaWindow(owner: owner, base: base)
         print("Window creation, menu routing, folder isolation, photo sets, Finder grants, drafts and close/reopen passed.")
+    }
+
+    private static func checkLibraryTransition(in window: NSWindow) {
+        let split = window.contentViewController as! NSSplitViewController
+        let pane = split.splitViewItems.last!.viewController.view
+        let layer = pane.layer!
+        let transition = LibraryTransition()
+        transition.host = pane
+        func startScale() -> CGFloat? {
+            let zoom = layer.animation(forKey: "libraryZoom") as? CABasicAnimation
+            return (zoom?.fromValue as? CATransform3D)?.m11
+        }
+
+        // Interrupt each animation before the next display frame.
+        transition.change(from: .years, to: .months, reduced: false)
+        precondition((startScale() ?? 1) < 1)
+        transition.change(from: .allPhotos, to: .years, reduced: false)
+        precondition((startScale() ?? 1) > 1)
+        transition.change(from: .years, to: .years, reduced: false)
+        precondition(startScale() == nil && (layer.animation(forKey: kCATransition) as? CATransition)?.type == .fade)
+        transition.change(from: .years, to: .allPhotos, reduced: true)
+        precondition(startScale() == nil && layer.animation(forKey: kCATransition) == nil)
     }
 }

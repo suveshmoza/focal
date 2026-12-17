@@ -1,6 +1,47 @@
 import AppKit
 import QuartzCore
 
+/// Animate the content pane without duplicating the live grid or its responders.
+@MainActor
+final class LibraryTransition {
+    weak var host: NSView?
+
+    func cancel() {
+        host?.layer?.removeAnimation(forKey: kCATransition)
+        host?.layer?.removeAnimation(forKey: "libraryZoom")
+    }
+
+    func change(from previous: LibraryView, to next: LibraryView, reduced: Bool) {
+        cancel()
+        guard !reduced, let host, host.window?.isVisible == true, !host.inLiveResize,
+              let layer = host.layer, !layer.bounds.isEmpty else { return }
+
+        // A sidebar change stays at the same level of detail.
+        let dissolve = CATransition()
+        dissolve.type = .fade
+        dissolve.duration = (previous == next ? FocalMotion.control : .zoom).rawValue
+        dissolve.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(dissolve, forKey: kCATransition)
+        guard previous != next else { return }
+
+        // Scale the incoming content inside the dissolve so the outgoing
+        // pane stays still. AppKit can anchor its layer at a corner.
+        let scale: CGFloat = next.rawValue > previous.rawValue ? 0.975 : 1.025
+        let offset = CGVector(dx: layer.bounds.width * (0.5 - layer.anchorPoint.x),
+                              dy: layer.bounds.height * (0.5 - layer.anchorPoint.y))
+        let zoom = CABasicAnimation(keyPath: "sublayerTransform")
+        zoom.fromValue = CATransform3DMakeAffineTransform(
+            CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                              tx: offset.dx * (1 - scale), ty: offset.dy * (1 - scale))
+        )
+        zoom.toValue = CATransform3DIdentity
+        zoom.isAdditive = true
+        zoom.duration = dissolve.duration
+        zoom.timingFunction = FocalMotion.timing
+        layer.add(zoom, forKey: "libraryZoom")
+    }
+}
+
 /// A short-lived overlay above the split view keeps photo coordinates stable
 /// while AppKit hides the sidebar and SwiftUI changes the content underneath.
 @MainActor

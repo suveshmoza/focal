@@ -13,6 +13,11 @@ private enum SidebarSource: Hashable {
     }
 }
 
+private struct LibraryDestination: Hashable {
+    let source: SidebarSource
+    let view: LibraryView
+}
+
 private struct AlbumRow: View {
     let album: LibraryAlbum
     let actions: AlbumActions
@@ -154,6 +159,7 @@ struct LibrarySidebar: View {
 struct FocalContent: View {
     @ObservedObject var model: Workspace
     @ObservedObject var library: PhotoLibrary
+    let libraryTransition: LibraryTransition
     let photoTransition: PhotoTransition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dropTarget = false
@@ -229,7 +235,8 @@ struct FocalContent: View {
     }
 
     private var libraryPage: some View {
-        VStack(spacing: 0) {
+        let destination = LibraryDestination(source: SidebarSource(model), view: model.libraryView)
+        return VStack(spacing: 0) {
             if let folder = model.selectedFolder, !folder.isAvailable {
                 HStack {
                     Label("Folder offline", systemImage: "externaldrive.badge.exclamationmark")
@@ -251,12 +258,8 @@ struct FocalContent: View {
                             yearToReveal: model.yearToReveal, cellSize: model.cellSize,
                             onSelect: model.openPeriod
                         )
-                        .id(model.libraryView)
-                        .id(model.folder)
-                        .id(model.album)
-                        .id(model.favoritesOnly)
+                        .id(destination)
                         .id(model.filters)
-                        .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.985)))
                     }
                 } else {
                     VStack(spacing: 10) {
@@ -320,9 +323,14 @@ struct FocalContent: View {
                     .padding(20)
                 }
             }
-            .animation(FocalMotion.zoom.animation(reduced: reduceMotion), value: model.libraryView)
         }
         .softScrollEdges()
+        .onChange(of: model.photo == nil ? destination : nil) { previous, next in
+            guard let previous, let next else { return }
+            photoTransition.cancel()
+            libraryTransition.change(from: previous.view, to: next.view, reduced: reduceMotion)
+        }
+        .onDisappear { libraryTransition.cancel() }
     }
 
     @ViewBuilder

@@ -180,6 +180,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     private let split = NSSplitViewController()
     private let sidebar: NSSplitViewItem
     private let timelineLayout = TimelineLayout()
+    private let libraryTransition = LibraryTransition()
     private let photoTransition = PhotoTransition()
     private var subscriptions = Set<AnyCancellable>()
     private var monitor: Any?
@@ -207,6 +208,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         sidebar.animations = ["collapsed": slide]
 
         let content = NSHostingController(rootView: FocalContent(model: model, library: model.library,
+                                                                 libraryTransition: libraryTransition,
                                                                  photoTransition: photoTransition)
             .environment(timelineLayout))
         let contentItem = NSSplitViewItem(contentListWithViewController: content)
@@ -224,6 +226,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         split.addSplitViewItem(sidebar)
         split.addSplitViewItem(contentItem)
         window.contentViewController = split
+        libraryTransition.host = content.view
         window.minSize = NSSize(width: 660, height: 430)
         window.setContentSize(NSSize(width: 1100, height: 735))
         if let previous {
@@ -269,10 +272,14 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { self?.photoTransition.cancel() }
+                if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    self?.libraryTransition.cancel()
+                    self?.photoTransition.cancel()
+                }
             }.store(in: &subscriptions)
         model.$photo.dropFirst().sink { [weak self] next in
             guard let self else { return }
+            if self.model.photo == nil { self.libraryTransition.cancel() }
             self.coordinator?.viewingChanged(opening: next != nil)
             self.photoTransition.change(from: self.model.photo, to: next, in: self.window, fromGrid: self.model.browsingGrid,
                                         background: self.model.viewerBackground.color,
@@ -414,6 +421,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     }
 
     func windowWillClose(_ notification: Notification) {
+        libraryTransition.cancel()
         photoTransition.cancel()
         subscriptions.removeAll()
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
@@ -443,7 +451,10 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         model.video.setSuspended(false)
     }
 
-    func windowWillStartLiveResize(_ notification: Notification) { photoTransition.cancel() }
+    func windowWillStartLiveResize(_ notification: Notification) {
+        libraryTransition.cancel()
+        photoTransition.cancel()
+    }
 
     func windowDidResize(_ notification: Notification) {
         if let window {
@@ -467,6 +478,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toggleSidebar() {
         guard model.photo == nil, !model.library.folders.isEmpty else { return }
+        libraryTransition.cancel()
         model.showLibrarySidebar = sidebar.isCollapsed
         // Resign sidebar focus before AppKit moves it to the toolbar toggle.
         if !model.showLibrarySidebar, let focused = window?.firstResponder as? NSView,
