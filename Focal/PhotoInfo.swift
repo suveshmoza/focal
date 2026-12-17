@@ -10,6 +10,7 @@ struct PhotoMetadata: Sendable {
     let created: Date?
     let modified: Date?
     let profile: String?
+    let finderTags: [String]
     let camera: [(label: String, value: String)]
 }
 
@@ -20,7 +21,10 @@ actor PhotoInfoReader {
 
     func read(_ url: URL) throws -> PhotoMetadata {
         try Task.checkCancellation()
-        let file = try? url.resourceValues(forKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey])
+        var source = url
+        source.removeCachedResourceValue(forKey: .tagNamesKey)
+        let file = try? source.resourceValues(forKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey, .tagNamesKey])
+        let tags = Set(file?.tagNames ?? [])
         try Task.checkCancellation()
         let image = try? ImageFile(url)
         let type = image.flatMap { CGImageSourceGetType($0.source) }.flatMap { UTType($0 as String) }
@@ -28,6 +32,7 @@ actor PhotoInfoReader {
         return PhotoMetadata(url: url, type: type, size: image?.uprightSize, bytes: file?.fileSize,
                              created: file?.creationDate, modified: file?.contentModificationDate,
                              profile: properties[kCGImagePropertyProfileName] as? String,
+                             finderTags: tags.sorted { $0.localizedStandardCompare($1) == .orderedAscending },
                              camera: cameraDetails(properties))
     }
 
@@ -73,6 +78,7 @@ actor PhotoInfoReader {
 
 struct PhotoInfo: View {
     let url: URL
+    var indexedTags: [String]?
     let onClose: () -> Void
     @State private var metadata: PhotoMetadata?
 
@@ -119,6 +125,19 @@ struct PhotoInfo: View {
 
     @ViewBuilder
     private func details(_ info: PhotoMetadata) -> some View {
+        let tags = indexedTags ?? info.finderTags
+        if !tags.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Finder Tags").foregroundStyle(.secondary)
+                ForEach(tags, id: \.self) { tag in
+                    Label {
+                        Text(verbatim: tag).fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "tag").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
         if info.size == nil {
             Text("Image details unavailable.").foregroundStyle(.secondary)
         }

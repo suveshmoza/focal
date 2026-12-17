@@ -45,11 +45,15 @@ struct PhotoInfoChecks {
         let unchanged = try Data(contentsOf: original)
         precondition(unchanged == bytes)
 
+        try (original as NSURL).setResourceValue(["Red", "Blue"], forKey: .tagNamesKey)
+        let refreshed = try await reader.read(original)
+        precondition(Set(refreshed.finderTags) == ["Red", "Blue"], "Info reads Finder tags outside the library")
+
         let plain = directory.appendingPathComponent("Plain.png")
         try write(plain, type: .png, properties: [:])
         let next = try await reader.read(plain)
         precondition(next.type == .png && next.size == CGSize(width: 40, height: 20))
-        precondition(next.camera.isEmpty, "Missing EXIF must not inherit fields from the previous image")
+        precondition(next.camera.isEmpty && next.finderTags.isEmpty, "Missing metadata must not inherit previous fields")
 
         let broken = directory.appendingPathComponent("Broken.jpg")
         try Data([1, 2, 3]).write(to: broken)

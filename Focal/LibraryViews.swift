@@ -410,7 +410,7 @@ struct FocalContent: View {
                         .overlay(alignment: .leading) { Divider() }
                         .transition(.move(edge: .trailing))
                 } else if model.infoVisible {
-                    PhotoInfo(url: url, onClose: model.toggleInfo)
+                    PhotoInfo(url: url, indexedTags: library.finderTags(for: url), onClose: model.toggleInfo)
                         .frame(width: 280)
                         .overlay(alignment: .leading) { Divider() }
                         .transition(.move(edge: .trailing))
