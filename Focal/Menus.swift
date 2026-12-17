@@ -195,7 +195,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
             item.title = model.showsFilmstrip && !model.isImmersive ? "Hide Filmstrip" : "Show Filmstrip"
             return model.photo != nil && !model.isEditing && (model.total > 1 || (model.showsFilmstrip && !model.isImmersive))
         case .immersive:
-            item.keyEquivalent = model.prefersPlaybackFocus ? "" : "\t"
+            item.keyEquivalent = window.tabMovesFocus ? "" : "\t"
             item.title = model.isImmersive ? "Exit Immersive Mode" : "Enter Immersive Mode"
             return model.photo != nil && !model.isEditing && window.window?.isKeyWindow == true
                 && window.window?.attachedSheet == nil && !(window.window?.firstResponder is NSTextView)
@@ -222,8 +222,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if let text = editingText { return text.undoManager?.canRedo == true }
             return model.canRedo
         case .revert: return model.photo != nil && model.viewerReadyForActions && model.pendingEdit != PhotoEdit()
-        case .previous: return model.canPrevious && !window.playerControlFocused
-        case .next: return model.canNext && !window.playerControlFocused
+        case .previous: return model.canPrevious && !window.controlOwnsArrows
+        case .next: return model.canNext && !window.controlOwnsArrows
         case .info:
             item.title = model.infoVisible ? "Hide Info" : "Show Info"
             return model.infoVisible || model.photoActions.activeURL != nil

@@ -255,11 +255,6 @@ final class Workspace: ObservableObject {
     var previewEdit: PhotoEdit { showingOriginal ? PhotoEdit() : (crop?.base ?? edit) }
     var canCompare: Bool { isEditing && pendingEdit != PhotoEdit() }
 
-    var prefersPlaybackFocus: Bool {
-        (playback.isAnimated || viewingVideo || liveMotion != nil)
-            && (NSApp.isFullKeyboardAccessEnabled || NSWorkspace.shared.isVoiceOverEnabled)
-    }
-
     func toggleImagePlayback() {
         guard !isEditing, photo == playback.url, playback.isAnimated else { return }
         if edit != PhotoEdit() && !playingOriginal {

@@ -296,7 +296,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 guard !self.model.animationControlFocused, !(self.window?.firstResponder is NSControl) else { return event }
                 if !event.isARepeat { self.model.toggleImagePlayback() }
             case 48 where !self.model.isEditing:
-                if self.model.prefersPlaybackFocus { return event }
+                if self.tabMovesFocus { return event }
                 if !event.isARepeat { self.model.toggleImmersive() }
             case 53:
                 if event.isARepeat { return nil }
@@ -315,7 +315,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 if self.model.isCropping { self.model.finishCrop(apply: true) }
                 else { self.model.commit() }
             case 123, 124:
-                guard !self.model.isEditing, !self.playerControlFocused else { return event }
+                guard !self.model.isEditing, !self.controlOwnsArrows else { return event }
                 self.model.step(event.keyCode == 123 ? -1 : 1)
             default: return event
             }
@@ -327,11 +327,20 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
-    // Native playback controls use the arrow keys for seeking and volume.
-    var playerControlFocused: Bool {
-        guard model.viewingVideo, let control = window?.firstResponder as? NSControl,
-              let player = window?.contentView?.descendant(AVPlayerView.self) else { return false }
-        return control.isDescendant(of: player)
+    // Give focused controls the same key handling in both the event monitor
+    // and menu validation. Tab is reserved for traversal with keyboard access.
+    var tabMovesFocus: Bool {
+        NSApp.isFullKeyboardAccessEnabled || NSWorkspace.shared.isVoiceOverEnabled ||
+            window?.firstResponder is NSControl || controlOwnsArrows
+    }
+
+    var controlOwnsArrows: Bool {
+        guard let focus = window?.firstResponder as? NSView else { return false }
+        if focus is NSTextView || focus is NSSlider || focus is NSSegmentedControl { return true }
+        if let slider = window?.toolbar?.items.first(where: { $0 is PhotoZoomItem })?.view,
+           focus === slider || focus.isDescendant(of: slider) { return true }
+        guard model.viewingVideo, let player = window?.contentView?.descendant(AVPlayerView.self) else { return false }
+        return focus === player || focus.isDescendant(of: player)
     }
 
     func present() {

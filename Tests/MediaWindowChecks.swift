@@ -49,6 +49,15 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     }
     precondition(!model.needsFolderAccess && library.folders.count == originalCount)
     precondition(!model.accessForAction(at: motion).isEmpty && model.photoActions.canEdit)
+    // A focused text view must keep its cursor keys even when the viewer
+    // has a next photo. Menu validation and the key monitor share this rule.
+    let field = NSTextView(frame: CGRect(x: 0, y: 0, width: 80, height: 24))
+    window.contentView?.addSubview(field)
+    precondition(window.makeFirstResponder(field))
+    precondition(controller.controlOwnsArrows && controller.tabMovesFocus)
+    window.makeFirstResponder(nil)
+    field.removeFromSuperview()
+    precondition(!controller.controlOwnsArrows)
     let strip = await model.filmstripPage(offset: 0, limit: 3)
     precondition(strip.map(\.url) == [still, video] && strip[0].isLivePhoto)
     let originalMovie = base.appendingPathComponent("Original.MOV")
