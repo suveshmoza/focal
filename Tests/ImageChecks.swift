@@ -180,6 +180,24 @@ struct ImageChecks {
             throw CheckError(message: "Clearing followed a symlink to another directory")
         } catch CocoaError.fileReadNoPermission {}
         try check(try await pipeline.thumbnailCacheSize() == bytes, "Clearing a linked directory affected its target")
+
+        // The replacement can arrive before the next scan, with the very same mtime.
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        try fm.setAttributes([.modificationDate: stamp], ofItemAtPath: photo.path)
+        _ = try await thumbnail()
+        _ = try await pipeline.preview(url: photo, edit: edit, pixels: 120)
+        try fm.moveItem(at: photo, to: dir.appendingPathComponent("previous.png"))
+        try createPhoto(photo, type: .png, width: 640, height: 480, grayscale: true)
+        try fm.setAttributes([.modificationDate: stamp], ofItemAtPath: photo.path)
+        let replacement = try await thumbnail()
+        let preview = try await pipeline.preview(url: photo, edit: edit, pixels: 120)
+        try fm.moveItem(at: photo, to: dir.appendingPathComponent("offline.png"))
+        let offline = try await ImagePipeline(thumbnailDirectory: folder)
+            .thumbnail(url: photo, modified: .distantPast, edit: edit, pixels: 120)
+        for image in [replacement, preview, offline] {
+            let rgb = try sample(image, 0.25, 0.25)
+            try check(rgb.max()! - rgb.min()! < 10, "Reused a previous file’s pixels after a same-date replacement")
+        }
     }
 
     static func checkExportMetadata(_ original: URL, pipeline: ImagePipeline) async throws {

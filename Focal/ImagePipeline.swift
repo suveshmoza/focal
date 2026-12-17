@@ -1,5 +1,6 @@
 import CoreImage
 import CryptoKit
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -299,6 +300,40 @@ private final class WorkCancellation: @unchecked Sendable {
     }
 }
 
+/// A path and modification date can both survive replacement. Read the file
+/// directly, since a URL can cache resource values across visits.
+struct ImageSourceVersion: Codable, Hashable, Sendable {
+    private let device: dev_t
+    private let inode: ino_t
+    private let createdSeconds: Int
+    private let createdNanos: Int
+    private let modifiedSeconds: Int
+    private let modifiedNanos: Int
+    private let bytes: off_t
+
+    init?(_ url: URL) {
+        var info = stat()
+        guard url.isFileURL, lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        createdSeconds = info.st_birthtimespec.tv_sec
+        createdNanos = info.st_birthtimespec.tv_nsec
+        modifiedSeconds = info.st_mtimespec.tv_sec
+        modifiedNanos = info.st_mtimespec.tv_nsec
+        bytes = info.st_size
+    }
+
+    func sameFile(as other: Self) -> Bool {
+        device == other.device && inode == other.inode &&
+            createdSeconds == other.createdSeconds && createdNanos == other.createdNanos
+    }
+
+    func validate(at url: URL) throws {
+        guard let current = Self(url) else { throw ImagePipeline.Failure.unreadable }
+        guard current == self else { throw ImagePipeline.Failure.sourceChanged }
+    }
+}
+
 private struct ThumbnailKey: Codable, Hashable {
     let url: URL
     let date: Date
@@ -308,9 +343,16 @@ private struct ThumbnailKey: Codable, Hashable {
 
 private final class ImageCacheKey: NSObject {
     let value: ThumbnailKey
-    init(_ value: ThumbnailKey) { self.value = value }
-    override var hash: Int { value.hashValue }
-    override func isEqual(_ object: Any?) -> Bool { value == (object as? ImageCacheKey)?.value }
+    let version: ImageSourceVersion?
+    init(_ value: ThumbnailKey, version: ImageSourceVersion?) {
+        self.value = value
+        self.version = version
+    }
+    override var hash: Int { value.hashValue ^ version.hashValue }
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? ImageCacheKey else { return false }
+        return value == other.value && version == other.version
+    }
 }
 
 /// Disposable compressed thumbnails. Filenames contain only a hash of the
@@ -334,9 +376,25 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
         return folder.appendingPathComponent(name)
     }
 
-    func read(_ url: URL) -> CGImage? {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+    // Keep the lookup path stable for disconnected volumes. Store the version
+    // beside the encoded pixels so the two are replaced atomically.
+    private struct Entry: Codable {
+        let version: ImageSourceVersion
+        let image: Data
+    }
+
+    func read(_ url: URL, version: ImageSourceVersion?) -> CGImage? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        let pixels: Data
+        if let entry = try? PropertyListDecoder().decode(Entry.self, from: data) {
+            guard version == nil || version == entry.version else { return nil }
+            pixels = entry.image
+        } else {
+            // Legacy thumbnails are usable offline. Refresh them on reconnect.
+            guard version == nil else { return nil }
+            pixels = data
+        }
+        guard let src = CGImageSourceCreateWithData(pixels as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
         else { return nil }
         // Refresh the eviction order at most daily for frequently viewed photos.
@@ -387,33 +445,40 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
         }
     }
 
-    func write(_ image: CGImage, to url: URL) {
+    func write(_ image: CGImage, to url: URL, version: ImageSourceVersion) {
         let encoded = NSMutableData()
         let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
         let type = opaque ? UTType.jpeg : .png
         guard let dest = CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-        guard CGImageDestinationFinalize(dest), encoded.length <= limit else { return }
+        guard CGImageDestinationFinalize(dest),
+              let data = try? PropertyListEncoder().encode(Entry(version: version, image: encoded as Data)),
+              data.count <= limit else { return }
 
         lock.withLock {
             let fm = FileManager.default
             do {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                if fm.fileExists(atPath: url.path) { return }
-                if total == nil || (total ?? 0) + encoded.length > limit {
+                if fm.fileExists(atPath: url.path) {
+                    let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                    guard values.isRegularFile == true, values.isSymbolicLink == false else { return }
+                    if let bytes = values.fileSize { total? -= bytes }
+                }
+                if total == nil || (total ?? 0) + data.count > limit {
                     let entries = try entries()
+                        .filter { $0.url != url }
                     var bytes = entries.reduce(0) { $0 + $1.bytes }
-                    if bytes + encoded.length > limit {
+                    if bytes + data.count > limit {
                         for (file, count, _) in entries.sorted(by: { $0.modified < $1.modified }) {
-                            if bytes + encoded.length <= limit * 3 / 4 { break }
+                            if bytes + data.count <= limit * 3 / 4 { break }
                             try fm.removeItem(at: file)
                             bytes -= count
                         }
                     }
                     total = bytes
                 }
-                try (encoded as Data).write(to: url, options: .atomic)
-                total = (total ?? 0) + encoded.length
+                try data.write(to: url, options: .atomic)
+                total = (total ?? 0) + data.count
             } catch {
                 total = nil
             }
@@ -439,10 +504,11 @@ final class ImagePipeline: @unchecked Sendable {
         .appendingPathComponent("Focal/Thumbnails-v1", isDirectory: true))
 
     enum Failure: LocalizedError {
-        case unreadable, unsupportedRAW, unsupportedExport, invalidLongEdge, webPSize, originalDestination, writing
+        case unreadable, sourceChanged, unsupportedRAW, unsupportedExport, invalidLongEdge, webPSize, originalDestination, writing
         var errorDescription: String? {
             switch self {
             case .unreadable: return "Focal couldn’t read this image. Check that the file is available and readable."
+            case .sourceChanged: return "The original file has changed. Reopen it and try again."
             case .unsupportedRAW: return "macOS couldn’t decode this RAW photo. Check that the file is complete and your camera is supported."
             case .unsupportedExport: return "Choose JPEG, PNG, HEIC, TIFF, or WebP as the export format."
             case .invalidLongEdge: return "Enter a whole number of pixels greater than zero."
@@ -508,28 +574,31 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func thumbnail(url: URL, modified: Date, edit: PhotoEdit, pixels: Int) async throws -> CGImage {
-        let key = ImageCacheKey(ThumbnailKey(url: url, date: modified, edit: edit, pixels: pixels))
-        if let found = thumbnails.object(forKey: key) { return found }
-        let (cached, generation) = try await perform(priority: .normal) { token -> (CGImage?, Int) in
+        let (cached, generation, key) = try await perform(priority: .normal) { token -> (CGImage?, Int, ImageCacheKey) in
+            let key = ImageCacheKey(ThumbnailKey(url: url, date: modified, edit: edit, pixels: pixels),
+                                    version: ImageSourceVersion(url))
             let generation = self.thumbnailGeneration
-            if let found = self.thumbnails.object(forKey: key) { return (found, generation) }
+            if let found = self.thumbnails.object(forKey: key) { return (found, generation, key) }
             let location = self.diskCache?.location(for: key.value)
-            if let location, let hit = self.diskCache?.read(location) {
+            if let location, let hit = self.diskCache?.read(location, version: key.version) {
                 self.thumbnails.setObject(hit, forKey: key, cost: hit.bytesPerRow * hit.height)
-                return (hit, generation)
+                return (hit, generation, key)
             }
-            guard !VideoFile.contains(url) else { return (nil, generation) }
+            guard let version = key.version else { throw Failure.unreadable }
+            guard !VideoFile.contains(url) else { return (nil, generation, key) }
             let file = try ImageFile(url)
             let decoded = try file.preview(pixels, edit: edit, thumbnail: true, check: token.check)
             try token.check()
             let result = try self.apply(edit, to: decoded)
             try token.check()
+            try version.validate(at: url)
             self.storeThumbnail(result, key: key, location: location)
-            return (result, generation)
+            return (result, generation, key)
         }
         if let cached { return cached }
         let poster = try await VideoFile.poster(url: url, pixels: pixels)
         return try await perform(priority: .normal) { _ in
+            try key.version?.validate(at: url)
             if generation == self.thumbnailGeneration {
                 self.storeThumbnail(poster, key: key, location: self.diskCache?.location(for: key.value))
             }
@@ -539,7 +608,7 @@ final class ImagePipeline: @unchecked Sendable {
 
     private func storeThumbnail(_ image: CGImage, key: ImageCacheKey, location: URL?) {
         thumbnails.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
-        if let location { diskCache?.write(image, to: location) }
+        if let location, let version = key.version { diskCache?.write(image, to: location, version: version) }
     }
 
     func dimensions(url: URL, edit: PhotoEdit) async throws -> CGSize {
@@ -574,12 +643,8 @@ final class ImagePipeline: @unchecked Sendable {
     private func previewSource(url: URL, edit: PhotoEdit, pixels: Int, token: WorkCancellation) throws -> PreviewSource {
         var geometryOnly = PhotoEdit()
         geometryOnly.geometry = edit.geometry
-        // A slide may disappear or change between prefetch and display. A URL
-        // can cache resource values for the entire lifetime of a browsing set.
-        var source = url
-        source.removeCachedResourceValue(forKey: .contentModificationDateKey)
-        let date = try source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
-        let key = ImageCacheKey(ThumbnailKey(url: url, date: date, edit: geometryOnly, pixels: 0))
+        guard let version = ImageSourceVersion(url) else { throw Failure.unreadable }
+        let key = ImageCacheKey(ThumbnailKey(url: url, date: .distantPast, edit: geometryOnly, pixels: 0), version: version)
         let wanted = max(1, pixels)
         // A nearby prefetched decode can serve a smaller viewport immediately.
         if let cached = previewSources.object(forKey: key) {
@@ -589,6 +654,7 @@ final class ImagePipeline: @unchecked Sendable {
         let file = try ImageFile(url)
         let decoded = try file.preview(wanted, edit: edit, check: token.check)
         try token.check()
+        try version.validate(at: url)
         let cost = decoded.bytesPerRow * decoded.height
         let size = edit.outputSize(for: file.uprightSize)
         let fullLength = Int(max(size.width, size.height))
