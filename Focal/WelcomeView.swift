@@ -17,7 +17,7 @@ struct WelcomeView: View {
                     .font(.system(size: compact ? 30 : 36, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
                     .padding(.top, compact ? 12 : 22)
-                Text("Choose folders to build your photo library.")
+                Text("Add folders to your library or open individual photos and videos.")
                     .font(.system(size: compact ? 14 : 15))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
@@ -32,18 +32,20 @@ struct WelcomeView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.15, green: 0.43, blue: 0.32))
                     .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("welcome.choose")
                     .accessibilityHint("Adds photos and videos from the selected folders and their subfolders.")
                     Button(action: model.choosePhoto) {
                         Label("Open Files…", systemImage: "photo")
                             .frame(minWidth: 126)
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier("welcome.open")
                     .accessibilityHint("Opens photos and videos without adding their folders to the library.")
                 }
                 .controlSize(compact ? .large : .extraLarge)
                 .padding(.top, compact ? 20 : 28)
 
-                Text(isTargeted ? "Drop to add folders or open files" : "Drag folders, photos, or videos into this window")
+                Text(isTargeted ? "Drop to add folders or open files" : "Or drag files and folders here")
                     .font(.callout)
                     .foregroundStyle(isTargeted ? .primary : .secondary)
                     .padding(.top, compact ? 12 : 17)
