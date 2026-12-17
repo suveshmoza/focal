@@ -441,9 +441,17 @@ final class PhotoFileOperations {
         alert.messageText = files.count == 1
             ? "Move “\(files[0].url.lastPathComponent)” to Trash?"
             : "Move \(files.count.formatted()) files to Trash?"
-        alert.informativeText = files.count == 1
-            ? "This moves the original file to Trash."
-            : "This moves the original files to Trash."
+        if files.count == 1 {
+            let url = files[0].url
+            let movie = (model.photo == url ? model.liveMotion : nil) ?? model.library.liveMotion(for: url)
+            if let movie {
+                alert.informativeText = "Only the still photo will move to Trash. The Live Photo video “\(movie.lastPathComponent)” will stay in its folder."
+            } else {
+                alert.informativeText = "This moves the original file to Trash."
+            }
+        } else {
+            alert.informativeText = "Only the selected files will move to Trash. Paired Live Photo videos stay in their folders."
+        }
         alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
