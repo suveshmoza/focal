@@ -225,7 +225,8 @@ final class GridPhotoTile: NSCollectionViewItem {
         tile.showFavorite(item.isFavorite)
         let video = VideoFile.contains(item.url)
         let badge: (symbol: String, label: String)?
-        if video { badge = ("video.fill", "Video") }
+        if item.isLivePhoto { badge = ("livephoto", "Live Photo") }
+        else if video { badge = ("video.fill", "Video") }
         else if item.isAnimated { badge = ("play.fill", "Animated") }
         else { badge = nil }
         tile.showMediaBadge(badge?.symbol)

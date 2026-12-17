@@ -115,9 +115,15 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     func favoriteStatus(for url: URL) -> Bool? {
         let revision = model.library.revision
         if let cached = favoritePhoto, cached.url == url, cached.revision == revision { return cached.status }
-        let status = model.library.favoriteStatus(for: url)
+        let status = model.library.favoriteStatus(for: libraryItem(for: url))
         favoritePhoto = (url, revision, status)
         return status
+    }
+
+    // An explicitly opened motion file still belongs to the Live Photo in
+    // the grid. Keep album and favorite membership on that visible item.
+    func libraryItem(for url: URL) -> URL {
+        LivePhoto.isMotion(url) ? model.library.liveStill(for: url) ?? url : url
     }
 
     func prepareFavoriteSelection() {
@@ -145,6 +151,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     private func toggleFavorites(_ urls: [URL]) {
         guard canModifyFiles, !urls.isEmpty else { return }
+        let urls = urls.count == 1 ? [libraryItem(for: urls[0])] : urls
         let status = allMarked(urls)
         if urls.count == 1 && status == nil { return }
         isChangingFavorites = true
@@ -196,7 +203,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             }
             add(.info, model.infoVisible ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
             addFavorite(to: menu, target: target)
-            model.albumActions.addCommands(to: menu, photos: [url])
+            model.albumActions.addCommands(to: menu, photos: [libraryItem(for: url)])
             menu.addItem(.separator())
             if video {
                 add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: target)

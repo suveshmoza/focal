@@ -141,7 +141,8 @@ final class PhotoLibrary: ObservableObject {
         record(nil) {
             let rows = try database().query("""
                 SELECT DISTINCT tag FROM photos
-                LEFT JOIN finder_tags ON finder_tags.path=photos.path
+                LEFT JOIN live_pairs ON still=photos.path
+                LEFT JOIN finder_tags ON finder_tags.path IN (photos.path,motion)
                 WHERE photos.path=? AND finderTagStamp IS NOT NULL ORDER BY tag
                 """, [.text(url.path)])
             guard try rows.step() else { return nil }
@@ -219,6 +220,24 @@ final class PhotoLibrary: ObservableObject {
 
     func favoriteStatus(for url: URL) -> Bool? {
         record(nil) { try database().favoriteStatus(at: url.path) }
+    }
+
+    func liveMotion(for still: URL) -> URL? {
+        record(nil) {
+            let row = try database().query("SELECT motion FROM live_pairs WHERE still=?", [.text(still.path)])
+            return try row.step() ? URL(fileURLWithPath: row.string(0), isDirectory: false) : nil
+        }
+    }
+
+    nonisolated func livePhotoPairs(in urls: [URL]) async -> [URL: URL] {
+        await LivePhoto.pairs(in: urls, catalogPath: databasePath)
+    }
+
+    func liveStill(for motion: URL) -> URL? {
+        record(nil) {
+            let row = try database().query("SELECT still FROM live_pairs WHERE motion=?", [.text(motion.path)])
+            return try row.step() ? URL(fileURLWithPath: row.string(0), isDirectory: false) : nil
+        }
     }
 
     // nil means the scanner has not classified this GIF or WebP yet.

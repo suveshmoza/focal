@@ -4,7 +4,7 @@ BUILD := .build
 CHECKS := $(BUILD)/checks
 SWIFTC := xcrun swiftc -O -swift-version 5 -target $(shell uname -m)-apple-macosx14.0 -module-cache-path $(CHECKS)/modules
 LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift Focal/LibraryQuery.swift Focal/LibraryMetadata.swift Focal/PhotoSelection.swift
-LIBRARY += Focal/LibraryAlbums.swift
+LIBRARY += Focal/LibraryAlbums.swift Focal/LivePhoto.swift
 IMAGE := Focal/ImagePipeline.swift Focal/WebPEncoder.swift Focal/BitmapSource.swift Focal/ImagePlayback.swift Focal/VideoFile.swift
 VIEWER := Focal/CropSelection.swift Focal/ImageViewer.swift Focal/PlaybackStyle.swift Focal/AnimationControls.swift
 WORKSPACE := $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/LibraryControls.swift Focal/MetadataSearch.swift Focal/RecentPhotos.swift Focal/PhotoFileOperations.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Focal/PhotoActions.swift Focal/PhotoShare.swift
@@ -56,7 +56,7 @@ $(CHECKS)/video: $(IMAGE) $(VIEWER) Focal/VideoPlayback.swift Tests/VideoFixture
 $(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift Tests/VideoFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift Tests/AlbumChecks.swift | $(CHECKS)
+$(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift Tests/AlbumChecks.swift Tests/LivePhotoChecks.swift Tests/VideoFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/workspace: $(WORKSPACE) Tests/WorkspaceChecks.swift Tests/WindowSyncChecks.swift Tests/FilmstripChecks.swift Tests/SettingsChecks.swift Tests/SlideshowChecks.swift Tests/FilterChecks.swift Tests/StraightenChecks.swift Tests/FormatChecks.swift Tests/AnimationFixture.swift | $(CHECKS)

@@ -6,6 +6,7 @@ struct PhotoItem: Identifiable, Hashable, Sendable {
     let modified: Date
     var isFavorite = false
     var isAnimated = false
+    var isLivePhoto = false
     var id: URL { url }
 }
 
@@ -169,7 +170,7 @@ final class LibraryDatabase {
         let version = try query("PRAGMA user_version")
         guard try version.step() else { return }
         let source = version.integer(0)
-        guard source < 6 else { return }
+        guard source < 7 else { return }
         try transaction {
             if source < 1 {
                 try exec("""
@@ -215,7 +216,10 @@ final class LibraryDatabase {
             if source < 6 {
                 try exec("ALTER TABLE photos ADD COLUMN finderTagStamp REAL")
             }
-            try exec("PRAGMA user_version=6")
+            if source < 7 {
+                try installLivePhotos()
+            }
+            try exec("PRAGMA user_version=7")
         }
     }
 
@@ -369,7 +373,7 @@ final class LibraryDatabase {
 
     func count(in selection: LibraryQuery) throws -> Int {
         if let ids = try matches(selection) { return ids.count }
-        let q = try query("SELECT count(*) FROM photos")
+        let q = try query("SELECT (SELECT count(*) FROM photos) - (SELECT count(*) FROM live_pairs)")
         return try q.step() ? q.integer(0) : 0
     }
 
@@ -380,7 +384,8 @@ final class LibraryDatabase {
     func page(in selection: LibraryQuery, offset: Int, limit: Int) throws -> [PhotoItem] {
         guard offset >= 0, limit > 0 else { return [] }
         let q: CatalogStatement
-        let fields = "path,modified,animated," + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
+        let fields = "path,modified,animated,path IN (SELECT still FROM live_pairs),"
+            + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
         if limit <= 512, let ids = try matches(selection) {
             let page = ids.dropFirst(offset).prefix(limit)
             guard !page.isEmpty else { return [] }
@@ -393,8 +398,8 @@ final class LibraryDatabase {
         var items: [PhotoItem] = []
         while try q.step() {
             items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0), isDirectory: false),
-                                   modified: Date(timeIntervalSince1970: q.double(1)), isFavorite: q.integer(3) != 0,
-                                   isAnimated: q.integer(2) != 0))
+                                   modified: Date(timeIntervalSince1970: q.double(1)), isFavorite: q.integer(4) != 0,
+                                   isAnimated: q.integer(2) != 0, isLivePhoto: q.integer(3) != 0))
         }
         return items
     }
@@ -443,7 +448,7 @@ final class LibraryDatabase {
         // in a period needs a URL or a calendar calculation.
         let rows = try orderedPhotos(LibraryQuery(folder: folder, album: album, favoritesOnly: favoritesOnly, filters: filters),
                                      fields: "path,modified,coalesce(taken,modified)")
-        let favorite = try query("SELECT \(LibraryQuery.isFavorite),animated FROM photos WHERE path=?")
+        let favorite = try query("SELECT \(LibraryQuery.isFavorite),animated,path IN (SELECT still FROM live_pairs) FROM photos WHERE path=?")
         var result: [PhotoPeriod] = []
         var hasRow = try rows.step()
         while hasRow {
@@ -457,7 +462,8 @@ final class LibraryDatabase {
             let marked = found && favorite.integer(0) != 0
             let cover = PhotoItem(url: URL(fileURLWithPath: path, isDirectory: false),
                                   modified: Date(timeIntervalSince1970: rows.double(1)), isFavorite: marked,
-                                  isAnimated: found && favorite.integer(1) != 0)
+                                  isAnimated: found && favorite.integer(1) != 0,
+                                  isLivePhoto: found && favorite.integer(2) != 0)
             let lowerBound = start.timeIntervalSince1970
             var count = 0
             repeat {
@@ -479,7 +485,7 @@ final class LibraryDatabase {
         guard try lookup.step() else { return nil }
         let id = lookup.integer(0)
         if let ids = try matches(selection) { return ids.firstIndex(of: id) }
-        let rows = try query("SELECT rowid FROM photos ORDER BY " + selection.order)
+        let rows = try orderedPhotos(selection, fields: "rowid")
         var index = 0
         while try rows.step() {
             if rows.integer(0) == id { return index }

@@ -444,6 +444,7 @@ struct LibraryChecks {
             try await reconnectVolume(base)
             return
         }
+        try await checkLivePhotos(base)
         let root = base.appendingPathComponent("Photos", isDirectory: true)
         let sub = root.appendingPathComponent("Day", isDirectory: true)
         let hidden = root.appendingPathComponent(".hidden", isDirectory: true)

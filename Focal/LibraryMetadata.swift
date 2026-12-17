@@ -43,6 +43,7 @@ enum CatalogMetadata {
 
 struct CaptureProperties {
     var isAnimated = false
+    var liveIdentifier: String?
     var taken: CatalogValue = .null
     var uprightSize: CGSize = .zero
     var camera = ""
@@ -78,18 +79,18 @@ final class CatalogIndexer {
     init(_ db: LibraryDatabase) throws {
         // A NULL camera means a pre-migration row. Empty strings record that
         // the scan completed but the file had no camera or lens information.
-        known = try db.query("SELECT modified,bytes,identity,camera IS NOT NULL,animated,finderTagStamp FROM photos WHERE path=?")
+        known = try db.query("SELECT modified,bytes,identity,camera IS NOT NULL,animated,finderTagStamp,liveID FROM photos WHERE path=?")
         stampTags = try db.query("UPDATE photos SET finderTagStamp=? WHERE path=?")
         clearTags = try db.query("DELETE FROM finder_tags WHERE path=?")
         addTag = try db.query("INSERT OR IGNORE INTO finder_tags(path,tag) VALUES(?,?)")
         update = try db.query("""
-            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation,camera,lens,iso,animated,finderTagStamp)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation,camera,lens,iso,animated,finderTagStamp,liveID)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(path) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,identity=excluded.identity,
                 filename=excluded.filename,nameOrder=excluded.nameOrder,taken=excluded.taken,
                 pixelWidth=excluded.pixelWidth,pixelHeight=excluded.pixelHeight,orientation=excluded.orientation,
                 camera=excluded.camera,lens=excluded.lens,iso=excluded.iso,animated=excluded.animated,
-                finderTagStamp=excluded.finderTagStamp
+                finderTagStamp=excluded.finderTagStamp,liveID=excluded.liveID
             """)
         editsExist = try db.query("SELECT EXISTS(SELECT 1 FROM edits) OR EXISTS(SELECT 1 FROM displaced_edits)")
         membershipsExist = try db.query("SELECT EXISTS(SELECT 1 FROM favorites) OR EXISTS(SELECT 1 FROM album_items)")
@@ -150,9 +151,14 @@ final class CatalogIndexer {
     func metadata(for file: CatalogFile) throws -> CatalogMetadata? {
         try known.bind([.text(file.path)])
         if try known.step() {
-            // Only animation candidates need a second look after upgrading an existing catalog.
-            let needsAnimationCheck = known.isNull(4) && ImageFile.mayAnimate(URL(fileURLWithPath: file.path, isDirectory: false))
-            let current = !needsAnimationCheck && known.double(0) == file.modified && known.integer(1) == file.bytes
+            // Recheck only files eligible for metadata added since their last scan.
+            var needsBackfill = false
+            if known.isNull(4) || known.isNull(6) {
+                let url = URL(fileURLWithPath: file.path, isDirectory: false)
+                needsBackfill = (known.isNull(4) && ImageFile.mayAnimate(url))
+                    || (known.isNull(6) && (LivePhoto.isStill(url) || LivePhoto.isMotion(url)))
+            }
+            let current = !needsBackfill && known.double(0) == file.modified && known.integer(1) == file.bytes
                 && known.integer(3) == 1 && (known.isNull(2) ? nil : known.string(2)) == file.identity
             // Finder changes file attributes without touching the photo's
             // modification date. Backfill tags without reopening the image.
@@ -196,12 +202,14 @@ final class CatalogIndexer {
         if VideoFile.contains(url) {
             guard let movie = VideoFile.metadata(url) else { return CaptureProperties() }
             var capture = CaptureProperties(uprightSize: movie.uprightSize)
+            if LivePhoto.isMotion(url) { capture.liveIdentifier = movie.contentIdentifier }
             if let date = movie.creationDate { capture.taken = .number(date.timeIntervalSince1970) }
             return capture
         }
         guard let image = try? ImageFile(url) else { return CaptureProperties() }
         let metadata = CameraMetadata(image.properties)
         var capture = CaptureProperties(isAnimated: image.isAnimated, uprightSize: image.uprightSize)
+        if LivePhoto.isStill(url) { capture.liveIdentifier = LivePhoto.stillIdentifier(image.properties) }
         capture.camera = LibraryQuery.normalized(metadata.camera)
         capture.lens = LibraryQuery.normalized(metadata.lens)
         if let iso = metadata.iso { capture.iso = .integer(iso) }
@@ -273,7 +281,8 @@ final class CatalogIndexer {
                          .text(filename), .text(order), capture.taken,
                          .integer(Int(capture.uprightSize.width)), .integer(Int(capture.uprightSize.height)),
                          LibraryFilters.Orientation.value(for: size), .text(capture.camera), .text(capture.lens), capture.iso,
-                         .integer(capture.isAnimated ? 1 : 0), .number(file.attributeChanged)])
+                         .integer(capture.isAnimated ? 1 : 0), .number(file.attributeChanged),
+                         .text(LivePhoto.key(file.path, identifier: capture.liveIdentifier))])
         try update.step()
     }
 

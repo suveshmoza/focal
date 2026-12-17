@@ -30,7 +30,7 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
     // A Finder-only grant cannot create permanent library membership.
     private var selection: [URL] {
         if let photo = model.photo {
-            return model.photoActions.favoriteStatus(for: photo) == nil ? [] : [photo]
+            return model.photoActions.favoriteStatus(for: photo) == nil ? [] : [model.photoActions.libraryItem(for: photo)]
         }
         return model.libraryView == .allPhotos ? model.selectedPhotos.urls : []
     }

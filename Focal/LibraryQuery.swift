@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// AVFoundation checks individual movie codecs when playback starts.
 enum SupportedPhotoFiles {
     private static let readers = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
-    static let formats = LibraryFilters.Format.allCases.filter { !$0.supportedTypes.isEmpty }
+    static let formats = LibraryFilters.Format.allCases.filter { $0 == .livePhoto || !$0.supportedTypes.isEmpty }
     private static let types = formats.flatMap(\.supportedTypes)
     private static let extensions = Set(types.flatMap(\.extensions))
     static let contentTypes = types.compactMap { UTType($0.identifier) }
@@ -125,6 +125,7 @@ struct LibraryFilters: Hashable, Sendable {
         case bmp = "BMP"
         case raw = "RAW"
         case video = "Video"
+        case livePhoto = "Live Photos"
 
         typealias FileType = (identifier: String, extensions: [String])
 
@@ -142,6 +143,7 @@ struct LibraryFilters: Hashable, Sendable {
             case .bmp: return [(UTType.bmp.identifier, ["bmp", "dib"])]
             case .raw: return [(UTType.rawImage.identifier, ImageFile.rawExtensions)]
             case .video: return VideoFile.types
+            case .livePhoto: return [] // These are pairs of existing file types.
             }
         }
 
@@ -234,7 +236,7 @@ struct LibraryQuery: Hashable, Sendable {
     }
 
     var filter: (sql: String, values: [CatalogValue]) {
-        var predicates: [String] = []
+        var predicates = ["photos.path NOT IN (SELECT motion FROM live_pairs)"]
         var values: [CatalogValue] = []
         if let album {
             predicates.append("(photos.path,\(Self.membershipIdentity)) IN (SELECT path,identity FROM album_items WHERE album=?)")
@@ -253,7 +255,9 @@ struct LibraryQuery: Hashable, Sendable {
                 """
             predicates.append(edits == .edited ? edited : "NOT " + edited)
         }
-        if let format = filters.format {
+        if filters.format == .livePhoto {
+            predicates.append("photos.path IN (SELECT still FROM live_pairs)")
+        } else if let format = filters.format {
             // RAW has dozens of extensions. Compare the suffix once per
             // length instead of scanning the whole name for every pattern.
             let groups = Dictionary(grouping: format.extensions, by: \.count)
@@ -269,7 +273,11 @@ struct LibraryQuery: Hashable, Sendable {
             values.append(.text(orientation.rawValue))
         }
         if let tag = filters.finderTag {
-            predicates.append("photos.path IN (SELECT path FROM finder_tags WHERE tag=?)")
+            // A tag on either component identifies the single Live Photo.
+            predicates.append("""
+                photos.path IN (SELECT coalesce(still,path) FROM finder_tags
+                                LEFT JOIN live_pairs ON motion=path WHERE tag=?)
+                """)
             values.append(.text(tag.precomposedStringWithCanonicalMapping))
         }
         let metadata = filters.metadata
@@ -313,6 +321,6 @@ struct LibraryQuery: Hashable, Sendable {
             predicates.append("instr(filename,?)>0")
             values.append(.text(Self.normalized(search)))
         }
-        return (predicates.isEmpty ? "" : " WHERE " + predicates.joined(separator: " AND "), values)
+        return (" WHERE " + predicates.joined(separator: " AND "), values)
     }
 }
