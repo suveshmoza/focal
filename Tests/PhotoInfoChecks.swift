@@ -64,6 +64,9 @@ struct PhotoInfoChecks {
 
         let video = directory.appendingPathComponent("Portrait.mov")
         try await VideoFixture.write(video, portrait: true)
+        try (video as NSURL).setResourceValue(["Blue", "Green"], forKey: .tagNamesKey)
+        let combined = try await reader.read(original, motion: video)
+        precondition(combined.finderTags == ["Blue", "Green", "Red"], "Combine tags when a Live Photo opens outside the library")
         let clip = try await reader.read(video)
         precondition(clip.type == .quickTimeMovie && clip.size == CGSize(width: 96, height: 128))
         precondition(abs((clip.duration ?? 0) - 1) < 0.1 && clip.camera.isEmpty && info.duration == nil)

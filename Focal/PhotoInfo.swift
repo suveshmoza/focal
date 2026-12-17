@@ -20,12 +20,16 @@ struct PhotoMetadata: Sendable {
 actor PhotoInfoReader {
     static let shared = PhotoInfoReader()
 
-    func read(_ url: URL) throws -> PhotoMetadata {
+    func read(_ url: URL, motion: URL? = nil) throws -> PhotoMetadata {
         try Task.checkCancellation()
         var source = url
         source.removeCachedResourceValue(forKey: .tagNamesKey)
         let file = try? source.resourceValues(forKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey, .tagNamesKey])
-        let tags = Set(file?.tagNames ?? [])
+        var tags = Set(file?.tagNames ?? [])
+        if var motion {
+            motion.removeCachedResourceValue(forKey: .tagNamesKey)
+            tags.formUnion((try? motion.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? [])
+        }
         try Task.checkCancellation()
         let isVideo = VideoFile.contains(url)
         let movie = isVideo ? VideoFile.metadata(url) : nil
@@ -83,6 +87,7 @@ actor PhotoInfoReader {
 
 struct PhotoInfo: View {
     let url: URL
+    var motion: URL?
     var indexedTags: [String]?
     let onClose: () -> Void
     @State private var metadata: PhotoMetadata?
@@ -122,8 +127,8 @@ struct PhotoInfo: View {
             }
             .id(url)
         }
-        .task(id: url) {
-            guard let result = try? await PhotoInfoReader.shared.read(url), !Task.isCancelled else { return }
+        .task(id: [url, motion]) {
+            guard let result = try? await PhotoInfoReader.shared.read(url, motion: motion), !Task.isCancelled else { return }
             metadata = result
         }
     }
@@ -148,6 +153,7 @@ struct PhotoInfo: View {
         }
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
             if let format = info.type?.localizedDescription { row("Format", format) }
+            if let motion { row("Live Photo", motion.lastPathComponent) }
             if let seconds = info.duration, seconds.isFinite, seconds > 0 {
                 let duration = Duration.seconds(seconds)
                 row("Duration", duration.formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond)))
