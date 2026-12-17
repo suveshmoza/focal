@@ -156,7 +156,7 @@ final class PhotoFileOperations {
     }
 
     func rename(_ target: PhotoActionTarget) {
-        guard !model.isEditing, !isBusy, let window = NSApp.mainWindow else { return }
+        guard !model.isEditing, !isBusy, let window = model.hostWindow else { return }
         isBusy = true
         Task { [model] in
             defer {
@@ -184,7 +184,7 @@ final class PhotoFileOperations {
     }
 
     func trash(_ targets: [PhotoActionTarget]) {
-        guard !model.isEditing, !isBusy, !targets.isEmpty, let window = NSApp.mainWindow else { return }
+        guard !model.isEditing, !isBusy, !targets.isEmpty, let window = model.hostWindow else { return }
         isBusy = true
         Task { [model] in
             defer {
@@ -467,7 +467,7 @@ final class PhotoFileOperations {
         scroll.documentView = text
         alert.accessoryView = scroll
         alert.addButton(withTitle: "OK")
-        if let window = NSApp.mainWindow { alert.beginSheetModal(for: window) }
+        if let window = model.hostWindow { alert.beginSheetModal(for: window) }
         else { alert.runModal() }
     }
 }

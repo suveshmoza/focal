@@ -21,10 +21,10 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     private var available: Bool {
         !isUpdating && !model.isEditing && !model.showingLibrarySheet && model.slideshow == nil
-            && (!NSApp.isRunning || NSApp.mainWindow != nil)
+            && (!NSApp.isRunning || model.window?.isVisible == true)
             && !model.library.folders.isEmpty && !model.fileOperations.isBusy
             && !(NSApp.keyWindow?.windowController is SettingsWindow)
-            && NSApp.keyWindow?.attachedSheet == nil && NSApp.modalWindow == nil
+            && model.hostWindow?.attachedSheet == nil && NSApp.modalWindow == nil
     }
 
     // A Finder-only grant cannot create permanent library membership.
@@ -70,7 +70,7 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
 
     func confirmDelete(_ album: LibraryAlbum) {
-        guard available, let window = NSApp.mainWindow else { return }
+        guard available, let window = model.hostWindow else { return }
         let alert = NSAlert()
         alert.messageText = "Delete “\(album.name)”?"
         alert.informativeText = "Your photos will stay in the library and in any other albums."
@@ -101,7 +101,7 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private func notify(_ message: String) {
         noticeTask?.cancel()
         model.albumNotice = message
-        if let window = NSApp.mainWindow {
+        if let window = model.hostWindow {
             NSAccessibility.post(element: window, notification: .announcementRequested,
                                  userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         }
@@ -172,8 +172,8 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
         if item.action == #selector(create(_:)) {
             return model.photo == nil ? !model.selectedPhotos.isResolving : !selection.isEmpty
         }
-        guard currentAlbum != nil, !(NSApp.keyWindow?.firstResponder is NSTextView),
-              !(NSApp.keyWindow?.firstResponder is NSTableView) else { return false }
+        guard currentAlbum != nil, !(model.hostWindow?.firstResponder is NSTextView),
+              !(model.hostWindow?.firstResponder is NSTableView) else { return false }
         return item.representedObject is Target || !selection.isEmpty
     }
 

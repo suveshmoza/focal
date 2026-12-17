@@ -5,7 +5,7 @@ final class PhotoPrinting: NSObject {
     private(set) var isBusy = false
 
     func printPhoto(_ target: PhotoActionTarget, model: Workspace) {
-        guard !isBusy, !model.isEditing, let window = NSApp.mainWindow, window.attachedSheet == nil else { return }
+        guard !isBusy, !model.isEditing, let window = model.hostWindow, window.attachedSheet == nil else { return }
         isBusy = true
         Task {
             do {

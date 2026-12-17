@@ -8,15 +8,15 @@ final class PhotoOpenWith: NSObject, NSMenuDelegate {
     private let launch: (URL, URL) async throws -> Void
 
     init(model: Workspace,
-         chooseDestination: @escaping @MainActor (NSSavePanel) async -> URL? = { panel in
-             guard let window = NSApp.mainWindow, window.attachedSheet == nil else { return nil }
-             return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
-         },
+         chooseDestination: (@MainActor (NSSavePanel) async -> URL?)? = nil,
          launch: @escaping @MainActor (URL, URL) async throws -> Void = { file, app in
              _ = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: .init())
          }) {
         self.model = model
-        self.chooseDestination = chooseDestination
+        self.chooseDestination = chooseDestination ?? { [weak model] panel in
+            guard let window = model?.hostWindow, window.attachedSheet == nil else { return nil }
+            return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
+        }
         self.launch = launch
     }
 
@@ -34,7 +34,7 @@ final class PhotoOpenWith: NSObject, NSMenuDelegate {
     // this when it opens, before we need to look up compatible applications.
     func updateAvailability(in menu: NSMenu, enabled: Bool = true) {
         guard let item = menu.items.first(where: { $0.submenu?.delegate === self }) else { return }
-        item.isEnabled = enabled && model.photoActions.activeURL != nil && NSApp.keyWindow?.attachedSheet == nil
+        item.isEnabled = enabled && model.photoActions.activeURL != nil && model.hostWindow?.attachedSheet == nil
     }
 
     private func snapshot(in menu: NSMenu) -> PhotoActionTarget? {

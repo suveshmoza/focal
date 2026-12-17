@@ -44,6 +44,9 @@ final class ViewingPreferences: ObservableObject {
 
 @MainActor
 final class Workspace: ObservableObject {
+    weak var window: NSWindow?
+    var hostWindow: NSWindow? { window ?? NSApp.mainWindow }
+
     let library: PhotoLibrary
     lazy var photoActions = PhotoActions(model: self)
     lazy var albumActions = AlbumActions(model: self)
@@ -298,7 +301,7 @@ final class Workspace: ObservableObject {
     }
 
     func startSlideshow(selection: PhotoSelection? = nil) {
-        guard canPlaySlideshow, slideshow == nil, let screen = NSApp.mainWindow?.screen ?? NSScreen.main else { return }
+        guard canPlaySlideshow, slideshow == nil, let screen = hostWindow?.screen ?? NSScreen.main else { return }
         let player = Slideshow(model: self)
         slideshow = player
         player.present(slideshowSource(selection: selection), on: screen)
@@ -723,7 +726,7 @@ final class Workspace: ObservableObject {
     private func prefetchNeighbors() {
         prefetch?.cancel()
         let adjacent = [position + 1, position - 1].compactMap { url(at: $0) }
-        let window = NSApp.mainWindow
+        let window = hostWindow
         let size = window?.contentView?.bounds.size ?? CGSize(width: 800, height: 600)
         let pixels = Int(max(size.width, size.height) * (window?.backingScaleFactor ?? 2))
         let requests = adjacent.map { ($0, library.savedEdit(for: $0)) }
@@ -1098,7 +1101,7 @@ final class Workspace: ObservableObject {
         guard !isEditing, !isExporting, !targets.isEmpty else { return }
         isExporting = true
         defer { isExporting = false }
-        await BatchExport.present(targets, preferences: preferences)
+        await BatchExport.present(targets, preferences: preferences, in: hostWindow)
     }
 
     func exportCopy(_ target: PhotoActionTarget) {
@@ -1139,13 +1142,13 @@ final class Workspace: ObservableObject {
         alert.messageText = title
         alert.informativeText = detail
         alert.addButton(withTitle: "OK")
-        if let window = NSApp.mainWindow, window.attachedSheet == nil {
+        if let window = hostWindow, window.attachedSheet == nil {
             alert.beginSheetModal(for: window)
         } else { alert.runModal() }
     }
 
     private func present(_ panel: NSSavePanel, onAccept: @escaping () -> Void) {
-        if let window = NSApp.mainWindow {
+        if let window = hostWindow {
             panel.beginSheetModal(for: window) { if $0 == .OK { onAccept() } }
         } else if panel.runModal() == .OK { onAccept() }
     }

@@ -136,6 +136,7 @@ struct FocalContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dropTarget = false
     @State private var previewImage: CGImage?
+    @State private var libraryMessage: String?
 
     var body: some View {
         ZStack {
@@ -184,13 +185,25 @@ struct FocalContent: View {
         } isTargeted: { targeted in
             dropTarget = targeted
         }
-        .alert("Photo Library", isPresented: Binding(get: { library.statusMessage != nil }, set: {
-            if !$0 { library.statusMessage = nil }
-        })) {
-            Button("OK") { library.statusMessage = nil }
-        } message: {
-            Text(library.statusMessage ?? "")
+        .task(id: library.statusMessage) { showLibraryMessage() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in
+            showLibraryMessage()
         }
+        .alert("Photo Library", isPresented: Binding(get: { libraryMessage != nil }, set: {
+            if !$0 { libraryMessage = nil }
+        })) {
+            Button("OK") { libraryMessage = nil }
+        } message: {
+            Text(libraryMessage ?? "")
+        }
+    }
+
+    // A scan can finish before the first window appears. Let only the main
+    // window consume the shared status, even if others show the same folder.
+    private func showLibraryMessage() {
+        guard model.window?.isMainWindow == true, let message = library.statusMessage else { return }
+        library.statusMessage = nil
+        libraryMessage = message
     }
 
     private var libraryPage: some View {

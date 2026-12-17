@@ -252,11 +252,12 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard !model.isEditing, !model.showingLibrarySheet,
+        guard !model.isEditing, !model.showingLibrarySheet, !NSApp.isRunning || model.window?.isVisible == true,
               !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
+        let window = model.hostWindow
         if item.action == #selector(toggleSlideshow(_:)) {
             item.title = model.slideshow == nil ? "Play Slideshow" : "End Slideshow"
-            return model.slideshow != nil || (model.canPlaySlideshow && !preparing && NSApp.keyWindow?.attachedSheet == nil)
+            return model.slideshow != nil || (model.canPlaySlideshow && !preparing && window?.attachedSheet == nil)
         }
         guard model.slideshow == nil, let command = Command(rawValue: item.tag) else { return false }
         let target = item.representedObject as? PhotoActionTarget
@@ -274,15 +275,15 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 item.title = title
                 item.image = NSImage(systemSymbolName: status == true ? "heart.slash" : "heart", accessibilityDescription: nil)
             }
-            return (urls.count > 1 || status != nil) && canModifyFiles && NSApp.keyWindow?.attachedSheet == nil
-                && !(NSApp.keyWindow?.firstResponder is NSTextView)
+            return (urls.count > 1 || status != nil) && canModifyFiles && window?.attachedSheet == nil
+                && !(window?.firstResponder is NSTextView)
         case .edit: return single && canEdit
         case .trash, .rename, .rotateLeft, .rotateRight:
             if command == .rotateLeft || command == .rotateRight {
                 guard let url = target?.url ?? activeURL, animationStatus(for: url) == false else { return false }
             }
-            guard NSApp.keyWindow?.attachedSheet == nil,
-                  !((NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
+            guard window?.attachedSheet == nil,
+                  !((window?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
             return canModifyFiles && (command == .trash ? any : single)
         case .share, .reveal, .open: return any && !preparing
         case .export:
@@ -290,7 +291,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             let animated = target.map { $0.frameIndex != nil } ?? (activeURL.flatMap(animationStatus) == true)
             item.title = animated ? "Export Current Frame…" : exportTitle(count: count)
             return any && !model.isExporting && !preparing
-        case .printPhoto: return single && !printing.isBusy && NSApp.keyWindow?.attachedSheet == nil && NSApp.modalWindow == nil
+        case .printPhoto: return single && !printing.isBusy && window?.attachedSheet == nil && NSApp.modalWindow == nil
         default: return single
         }
     }
@@ -394,7 +395,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     private func share(_ targets: [PhotoActionTarget]) {
-        guard let window = NSApp.mainWindow, let anchor = shareAnchor(in: window) else { return }
+        guard let window = model.hostWindow, let anchor = shareAnchor(in: window) else { return }
         picker?.close()
         let picker = NSSharingServicePicker(items: targets.map(PhotoShare.provider(for:)))
         self.picker = picker

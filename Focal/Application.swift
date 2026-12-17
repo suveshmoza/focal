@@ -95,6 +95,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         super.init(window: window)
+        model.window = window
         split.splitView.isVertical = true
         split.splitView.wantsLayer = true
         split.addSplitViewItem(sidebar)

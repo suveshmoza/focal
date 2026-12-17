@@ -89,8 +89,8 @@ enum BatchExport {
     }
 
     @MainActor
-    static func present(_ targets: [PhotoActionTarget], preferences: UserDefaults) async {
-        guard let window = NSApp.mainWindow, window.attachedSheet == nil else { return }
+    static func present(_ targets: [PhotoActionTarget], preferences: UserDefaults, in window: NSWindow?) async {
+        guard let window, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
         let count = targets.count
         let accessory = configure(panel, count: count, preferences: preferences)
