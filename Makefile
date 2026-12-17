@@ -68,7 +68,8 @@ $(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift Tests/SharingCheck
 $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/windows: $(WORKSPACE) Focal/Application.swift Focal/Menus.swift Focal/FocalMenuBar.swift Focal/LibraryViews.swift Focal/PhotoTimeline.swift Focal/PhotoTransition.swift Focal/PhotoInfo.swift Focal/WelcomeView.swift Focal/Grid.swift Focal/GridLayout.swift Tests/WindowChecks.swift Tests/MenuBarChecks.swift Tests/MediaWindowChecks.swift Tests/VideoFixture.swift | $(CHECKS)
+WINDOWS := $(WORKSPACE) Focal/Application.swift Focal/Menus.swift Focal/FocalMenuBar.swift Focal/LibraryViews.swift Focal/PhotoTimeline.swift Focal/PhotoTransition.swift Focal/PhotoInfo.swift Focal/WelcomeView.swift Focal/Grid.swift Focal/GridLayout.swift Tests/VideoFixture.swift
+$(CHECKS)/windows: $(WINDOWS) Tests/WindowChecks.swift Tests/MenuBarChecks.swift Tests/MediaWindowChecks.swift | $(CHECKS)
 	$(SWIFTC) -D FOCAL_WINDOW_CHECKS $^ -o $@
 
 $(CHECKS)/grid: $(LIBRARY) $(IMAGE) $(GRID) Tests/GridChecks.swift | $(CHECKS)
@@ -103,3 +104,11 @@ ui-check visual-check visual-record accessibility-check:
 .PHONY: address thread analyze
 address thread analyze:
 	bash Scripts/diagnostics.sh $@
+
+.PHONY: stress-check endurance-check
+stress-check endurance-check: $(CHECKS)/stress
+	mkdir -p .build/quality
+	/bin/bash -o pipefail -c '$< $(if $(filter endurance-check,$@),--endurance) 2>&1 | tee .build/quality/$@.log'
+
+$(CHECKS)/stress: $(WINDOWS) Tests/AnimationFixture.swift Tests/RawFixture.swift Tests/StressChecks.swift | $(CHECKS)
+	$(SWIFTC) -D FOCAL_WINDOW_CHECKS $^ -o $@
