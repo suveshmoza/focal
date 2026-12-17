@@ -792,7 +792,9 @@ final class Workspace: ObservableObject {
             if matches {
                 // The workspace owns the motion grant. SwiftUI may reuse an
                 // overlay if the editor was opened and closed in one transition.
-                video.load(url: motion, livePhoto: true, access: grants)
+                video.load(url: motion, livePhoto: true, access: access + grants) {
+                    await LivePhoto.matches(still: photo, motion: motion)
+                }
                 liveMotion = motion
             }
         }

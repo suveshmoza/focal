@@ -12,6 +12,7 @@ final class VideoPlaybackController: ObservableObject {
     private(set) var url: URL?
     private var visit: UUID?
     private var livePhoto = false
+    private var validateMotion: (@Sendable () async -> Bool)?
     private var access: [any Sendable] = []
     private var task: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
@@ -20,12 +21,14 @@ final class VideoPlaybackController: ObservableObject {
 
     deinit { task?.cancel() }
 
-    func load(url: URL, visit: UUID = UUID(), livePhoto: Bool = false, access: [any Sendable] = []) {
+    func load(url: URL, visit: UUID = UUID(), livePhoto: Bool = false, access: [any Sendable] = [],
+              validateMotion: (@Sendable () async -> Bool)? = nil) {
         stop()
         self.visit = visit
         self.url = url
         self.access = access
         self.livePhoto = livePhoto
+        self.validateMotion = validateMotion
         if !livePhoto { prepare(url) }
     }
 
@@ -36,6 +39,7 @@ final class VideoPlaybackController: ObservableObject {
         reset()
         self.visit = nil
         url = nil
+        validateMotion = nil
         access = []
     }
 
@@ -86,9 +90,16 @@ final class VideoPlaybackController: ObservableObject {
 
     private func prepare(_ url: URL) {
         phase = .loading
-        task = Task { [weak self, access] in
+        task = Task { [weak self, access, validateMotion] in
             defer { withExtendedLifetime(access) {} }
             guard url.isFileURL else { self?.reset(to: .failed); return }
+            // Finder may have replaced either component since we displayed
+            // the still. Verify the pair before starting motion or audio.
+            if let validateMotion {
+                let matches = await validateMotion()
+                guard !Task.isCancelled else { return }
+                guard matches else { self?.reset(to: .failed); return }
+            }
             let asset = AVURLAsset(url: url)
             let videos = try? await asset.loadTracks(withMediaType: .video)
             guard !Task.isCancelled, let self else { return }

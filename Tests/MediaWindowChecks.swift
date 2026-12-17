@@ -51,6 +51,14 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     precondition(!model.accessForAction(at: motion).isEmpty && model.photoActions.canEdit)
     let strip = await model.filmstripPage(offset: 0, limit: 3)
     precondition(strip.map(\.url) == [still, video] && strip[0].isLivePhoto)
+    let originalMovie = base.appendingPathComponent("Original.MOV")
+    try FileManager.default.moveItem(at: motion, to: originalMovie)
+    try await VideoFixture.write(motion, identifier: UUID().uuidString)
+    model.video.togglePlayback()
+    try await wait("A different movie replaced the Live Photo") { model.video.phase == .failed }
+    precondition(model.video.player == nil)
+    try FileManager.default.removeItem(at: motion)
+    try FileManager.default.moveItem(at: originalMovie, to: motion)
     model.video.togglePlayback()
     try await wait("The Live Photo should play in place") { nativePlayer()?.controlsStyle == AVPlayerViewControlsStyle.none }
     let firstVisit = model.photoVisit
