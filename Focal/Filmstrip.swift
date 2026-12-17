@@ -246,17 +246,17 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
               source?.count == model.total else { return }
         let momentum = !event.momentumPhase.isEmpty
         let phase = momentum ? event.momentumPhase : event.phase
+        let ended = phase == .ended || phase == .cancelled
         if wheelPosition?.rounded() != CGFloat(model.position) || event.phase == .began { resetWheel() }
         // Don't let an old gesture continue after a click, key press or change of session.
-        if momentum && wheelPosition == nil { return }
+        if (momentum || ended) && wheelPosition == nil { return }
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
         let delta = abs(dx) >= abs(dy) ? dx : dy
-        let ended = phase == .ended || phase == .cancelled
         guard delta != 0 || ended else { return }
         let change = event.hasPreciseScrollingDeltas ? -delta / StripLayout.pitch : -delta
         let precise = event.hasPreciseScrollingDeltas && !phase.isEmpty
-        let start = wheelPosition ?? CGFloat(model.position)
+        let start = wheelPosition ?? (precise ? contentView.bounds.minX / StripLayout.pitch : CGFloat(model.position))
         let position = min(CGFloat(model.total - 1), max(0, start + change))
         let index = Int(position.rounded())
         wheelPosition = position
@@ -297,11 +297,20 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
     }
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt paths: Set<IndexPath>) {
-        guard let path = paths.first, path.item != model.position else { return }
+        guard let path = paths.first else { return }
         if let url = (collectionView.item(at: path) as? GridPhotoTile)?.url {
-            model.jump(to: path.item, matching: url)
+            select(path.item, matching: url)
         }
         if model.position != path.item { strip.selectionIndexes = IndexSet(integer: model.position) }
+    }
+
+    private func select(_ index: Int, matching url: URL) {
+        guard model.filmstripVisible, source?.session == model.filmstripRevision,
+              source?.count == model.total else { return }
+        resetWheel()
+        let previous = model.position
+        model.jump(to: index, matching: url)
+        if model.position == previous { centerSelection(animated: true) }
     }
 
     private func configureVisible(page: Int? = nil) {
@@ -320,8 +329,8 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         // Decode once for the largest, aspect-filled thumbnail, including on Retina.
         let edit = item.mayHaveEdit ? model.library.savedEdit(for: item.url) : PhotoEdit()
         tile.display(item, edit: edit, pixels: 192, pipeline: .shared,
-                     showsFilenames: false) { [weak model] in
-            model?.jump(to: index, matching: item.url)
+                     showsFilenames: false) { [weak self] in
+            self?.select(index, matching: item.url)
         }
     }
 

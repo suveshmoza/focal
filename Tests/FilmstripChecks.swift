@@ -140,6 +140,11 @@ func checkFilmstrip() async throws {
     wheel(0, horizontal: 36, phase: .changed)
     wheel(0, phase: .ended)
     try await wait("Trackpad reversal should settle at the nearest photo") { selected(3) }
+    wheel(0, horizontal: -14, phase: .began)
+    precondition(tile(7)!.view.accessibilityPerformPress())
+    wheel(0, phase: .ended)
+    try await wait("An interrupted gesture overrode the chosen thumbnail") { selected(7) }
+    checkVisibleTiles()
     model.jump(to: count - 10)
     try await wait("A distant jump didn't center its thumbnail") { selected(count - 10) }
     for _ in 0..<16 { model.step(1) }
