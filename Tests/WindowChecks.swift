@@ -48,6 +48,18 @@ enum WindowChecks {
         }
         perform("New Window", in: file)
         let left = owner.active!
+        // The standalone checks don't track the main menu. Supply the item
+        // AppKit normally adds the first time the View menu opens.
+        let toggle = #selector(NSWindow.toggleFullScreen(_:))
+        let fullScreen = NSMenuItem(title: "Enter Full Screen", action: toggle, keyEquivalent: "f")
+        fullScreen.keyEquivalentModifierMask = .function
+        view.addItem(fullScreen)
+        func checkFullScreenItem() {
+            let matches = view.items.filter { $0.action == toggle }
+            precondition(matches.count == 1 && matches.first === fullScreen,
+                         "The View menu must retain exactly one native full-screen command")
+        }
+        checkFullScreenItem()
         left.model.chooseLibraryFolder(folder)
         left.model.setSort(.filename)
         left.model.changeLibraryView(.months)
@@ -57,6 +69,7 @@ enum WindowChecks {
         precondition(file.item(withTitle: "New Album…")?.keyEquivalentModifierMask == .command)
         perform("New Window", in: file)
         let right = owner.active!
+        checkFullScreenItem()
         precondition(owner.windows.count == 2 && right !== left && right.model !== left.model)
         precondition(right.window?.frame.origin != left.window?.frame.origin)
         precondition(right.model.library === library && right.model.hostWindow === right.window)
@@ -71,6 +84,7 @@ enum WindowChecks {
         precondition(left.model.searchText == "Trip")
         // Route native commands through the active window, including its nested menus.
         left.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification))
+        checkFullScreenItem()
         precondition(file.item(withTitle: "Open in New Window")?.target === left.model.photoActions)
         precondition(view.item(withTitle: "Sort By")?.submenu?.items.first?.target === left.libraryControls)
         perform("Open in New Window", in: file)
@@ -122,6 +136,7 @@ enum WindowChecks {
         perform("New Window", in: file)
         precondition(owner.windows.count == 1 && owner.active?.model.photo == nil)
         let reopened = owner.active!.model
+        checkFullScreenItem()
         precondition(reopened.folder == folder && reopened.sort == .filename)
         precondition(reopened.libraryView == .months && reopened.searchInput.isEmpty)
         let peer = owner.newWindow()

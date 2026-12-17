@@ -61,8 +61,12 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         window = next
         file.removeAllItems()
         edit.removeAllItems()
+        // AppKit inserts its full-screen command lazily. Keep that same
+        // responder-chain item when rebuilding the window-specific commands.
+        let fullScreen = view.items.first { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }
         view.removeAllItems()
         buildCommands()
+        if let fullScreen { view.addItem(fullScreen) }
     }
 
     private func buildCommands() {
@@ -137,7 +141,6 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         view.addItem(.separator())
         add(.immersive, "Enter Immersive Mode", to: view, key: "\t", modifiers: [])
         model.photoActions.addSlideshow(to: view)
-        view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.control,.command]
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
