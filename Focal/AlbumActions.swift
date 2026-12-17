@@ -85,8 +85,6 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
     func delete(_ album: LibraryAlbum) {
         update {
             try await self.model.library.deleteAlbum(album.id)
-            self.model.fileOperations.discardAlbumRemovals(for: album.id)
-            if self.model.album == album.id { self.model.chooseLibraryFolder(nil) }
         }
     }
 
@@ -224,8 +222,6 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
             let removed = try await self.model.library.removePhotos(target.photos, from: album.id)
             guard !removed.isEmpty else { return }
             self.model.fileOperations.recordAlbumRemoval(removed, from: album.id)
-            let urls = await Task.detached { Set(removed.map(\.url)) }.value
-            self.model.didRemoveFromAlbum(album.id, urls: urls)
             self.notify("Removed from “\(album.name)”")
         }
     }

@@ -186,6 +186,7 @@ final class Workspace: ObservableObject {
                 self?.photoActions.prepareFavoriteSelection()
             }
         viewingUpdates = viewing.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        library.observe(self)
     }
 
     var selectedFolder: LibraryFolder? { library.folders.first { $0.id == folder } }
@@ -441,12 +442,35 @@ final class Workspace: ObservableObject {
 
     func removeFolder(_ id: UUID) {
         library.removeFolder(id)
-        guard !library.folders.contains(where: { $0.id == id }) else { return }
-        if folder == id || library.folders.isEmpty {
-            chooseLibraryFolder(nil)
-            if library.folders.isEmpty { setFilters(LibraryFilters()) }
-            search("")
-            changeLibraryView(.allPhotos)
+    }
+
+    func didRemoveFolder(_ id: UUID, access: ScopedAccess?) {
+        // An open photo can still be edited or exported until this viewer
+        // closes. A removed folder must not become a new browsing grant.
+        if let photo, let access, pathIsWithin(photo.path, directory: access.url.path),
+           library.accessCovering(photo) == nil {
+            fileGrants[photo] = access
+            if case .grid = origin {
+                origin = .externalSet
+                siblings = [photo]
+                position = 0
+                total = 1
+                selection = nil
+            }
+        }
+        guard folder == id || library.folders.isEmpty else { return }
+        if library.folders.isEmpty { filters = LibraryFilters() }
+        search("")
+        changeLibraryView(.allPhotos)
+        returnToAllPhotos()
+    }
+
+    func returnToAllPhotos() {
+        chooseLibraryFolder(nil)
+        if let photo, case .grid = origin {
+            origin = .grid(query)
+            selection = photo
+            reconcileGridPosition()
         }
     }
 
@@ -762,7 +786,7 @@ final class Workspace: ObservableObject {
             position = siblings.firstIndex(of: active) ?? 0
         }
         if current == old {
-            show(new)
+            if isEditing { photo = new } else { show(new) }
             if case .finder = origin, let access {
                 folderGrant = access
                 listSiblings(of: new)
@@ -789,7 +813,10 @@ final class Workspace: ObservableObject {
     }
 
     private func removeFromBrowsingSet(_ urls: Set<URL>, rememberForUndo: Bool) {
-        let remaining = selectedPhotos.urls.filter { !urls.contains($0) }
+        // Removing a favorite or album member elsewhere must not dismiss a
+        // live editing session. Recheck that photo when its editor closes.
+        let draft = editingPhoto
+        let remaining = selectedPhotos.urls.filter { $0 == draft || !urls.contains($0) }
         if remaining.count != selectedPhotos.count {
             selectedPhotos = PhotoSelection(urls: remaining, primary: selection.flatMap { urls.contains($0) ? nil : $0 })
         }
@@ -801,10 +828,10 @@ final class Workspace: ObservableObject {
             if rememberForUndo {
                 for (i, url) in siblings.enumerated() where urls.contains(url) { removedFromSet[url] = i }
             }
-            siblings.removeAll { urls.contains($0) }
+            siblings.removeAll { $0 != draft && urls.contains($0) }
             total = siblings.count
         }
-        guard urls.contains(current) else {
+        guard current != draft && urls.contains(current) else {
             if let index = siblings.firstIndex(of: current) { position = index }
             reconcileGridPosition()
             return
@@ -822,6 +849,7 @@ final class Workspace: ObservableObject {
             reconcileGridPosition()
         } else {
             let restored = urls.compactMap { url in removedFromSet.removeValue(forKey: url).map { ($0, url) } }
+            guard !restored.isEmpty else { return }
             for (index, url) in restored.sorted(by: { $0.0 < $1.0 }) {
                 siblings.insert(url, at: min(index, siblings.count))
             }
@@ -835,13 +863,23 @@ final class Workspace: ObservableObject {
     }
 
     private func reconcileEditedPhoto(_ url: URL) {
-        guard filters.edits != nil || filters.orientation != nil,
+        guard filters.edits != nil || filters.orientation != nil || showingFavorites || album != nil,
               photo == nil || browsingGrid, library.index(of: url, in: query) == nil else { return }
         removeFromBrowsingSet([url], rememberForUndo: false)
     }
 
+    func receiveSavedEdit(_ saved: PhotoEdit, for url: URL) {
+        guard editingPhoto != url else { return }
+        if photo == url && edit != saved {
+            if edit.geometry != saved.geometry { zoom = .fit }
+            edit = saved
+            initialEdit = saved
+        }
+        reconcileEditedPhoto(url)
+    }
+
     func saveRotation(_ next: PhotoEdit, for url: URL) throws {
-        try library.saveEdit(next, for: url)
+        try library.saveEdit(next, for: url, sender: ObjectIdentifier(self))
         reconcileEditedPhoto(url)
         guard photo == url else { return }
         edit = next
@@ -851,6 +889,10 @@ final class Workspace: ObservableObject {
 
     func beginEditing(target: PhotoActionTarget? = nil, cropImmediately: Bool = false) {
         guard let photo, photoActions.canModifyFiles else { return }
+        guard !library.isMoving(photo) else {
+            message("Photo in Use", "Finish moving this photo in the other window first.")
+            return
+        }
         if target?.frameIndex != nil || photoActions.animationStatus(for: photo) != false {
             guard !isExporting else { return }
             guard let snapshot = target ?? photoActions.snapshot(), snapshot.url == photo else { return }
@@ -985,11 +1027,21 @@ final class Workspace: ObservableObject {
     }
 
     @discardableResult
-    func commit() -> Bool {
+    func commit(confirmReplacement: (() -> Bool)? = nil) -> Bool {
         guard let photo else { return false }
-        finishCrop(apply: true)
+        // An untouched editor should adopt any newer save, without publishing
+        // a redundant edit that would invalidate a peer's rotation history.
+        if pendingEdit == initialEdit {
+            cancelEditing()
+            return true
+        }
         do {
-            try library.saveEdit(edit, for: photo)
+            let saved = try library.loadEdit(for: photo)
+            if saved != initialEdit && saved != pendingEdit {
+                guard confirmReplacement?() ?? confirmReplacingEdits() else { return false }
+            }
+            finishCrop(apply: true)
+            if edit != saved { try library.saveEdit(edit, for: photo, sender: ObjectIdentifier(self)) }
             if edit != initialEdit { fileOperations.discardRotations(for: photo) }
             initialEdit = edit
             isEditing = false
@@ -1003,9 +1055,11 @@ final class Workspace: ObservableObject {
     }
 
     func cancelEditing() {
+        if let photo, let saved = try? library.loadEdit(for: photo) { initialEdit = saved }
         edit = initialEdit
         isEditing = false
         resetHistory()
+        if let photo { reconcileEditedPhoto(photo) }
     }
 
     func revert() {
@@ -1015,7 +1069,7 @@ final class Workspace: ObservableObject {
             updateEdit(PhotoEdit())
         } else {
             do {
-                try library.saveEdit(PhotoEdit(), for: photo)
+                try library.saveEdit(PhotoEdit(), for: photo, sender: ObjectIdentifier(self))
                 fileOperations.discardRotations(for: photo)
                 edit = PhotoEdit()
                 initialEdit = edit

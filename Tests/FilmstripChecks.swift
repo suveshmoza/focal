@@ -160,7 +160,6 @@ func checkFilmstrip() async throws {
     precondition(tile(0)?.view.subviews.compactMap { $0 as? NSImageView }.contains { !$0.isHidden } == true,
                  "The filmstrip did not show the favorite badge")
     try await library.setFavorite(false, for: [url(8)])
-    model.didRemoveFavorites([url(8)])
     try await wait("Removing a favorite left the filmstrip out of sync") { selected(0) && tile(1)?.url == url(2) }
     precondition(model.photo == url(4))
     model.openExternal([url(9), url(2)])

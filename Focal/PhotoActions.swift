@@ -144,9 +144,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 let remove: Bool
                 if let status { remove = status }
                 else { remove = try await model.library.allFavorites(urls) }
-                let removed = remove && model.showingFavorites ? await Task.detached { Set(urls) }.value : []
                 try await model.library.setFavorite(!remove, for: urls)
-                if !removed.isEmpty { model.didRemoveFavorites(removed) }
                 prepareFavoriteSelection()
             } catch {
                 model.message("Couldn’t Update Favorites", error.localizedDescription)

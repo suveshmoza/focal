@@ -1,8 +1,57 @@
 import AppKit
 import Foundation
 
+// A revision invalidates the grid, but an open viewer also needs the identity
+// of the changed file. Send these only after the catalog transaction succeeds.
+@MainActor
+protocol LibraryObserver: AnyObject {
+    var editingPhoto: URL? { get }
+    func libraryDidChange(_ change: PhotoLibrary.Change)
+}
+
 @MainActor
 final class PhotoLibrary: ObservableObject {
+    enum Change {
+        case edited(URL, PhotoEdit, sender: ObjectIdentifier?)
+        case renamed(URL, URL, ScopedAccess?)
+        case trashed(Set<URL>)
+        case restored([URL])
+        case removedFavorites(Set<URL>)
+        case removedFromAlbum(UUID, Set<URL>)
+        case deletedAlbum(UUID)
+        case removedFolder(UUID, ScopedAccess?)
+    }
+
+    private let observers = NSHashTable<AnyObject>.weakObjects()
+    private var moving = [UUID: Set<URL>]()
+
+    func observe(_ observer: any LibraryObserver) { observers.add(observer) }
+
+    func notify(_ change: Change) {
+        for case let observer as any LibraryObserver in observers.allObjects {
+            observer.libraryDidChange(change)
+        }
+    }
+
+    // A file can be edited in another window while a confirmation sheet is
+    // open. Reserve the affected URLs before yielding for a rename or Trash.
+    func beginMoving(_ urls: Set<URL>) throws -> UUID {
+        for case let observer as any LibraryObserver in observers.allObjects {
+            if let url = observer.editingPhoto, urls.contains(url) {
+                throw CatalogError(message: "Finish editing “\(url.lastPathComponent)” in the other window first.")
+            }
+        }
+        guard moving.values.allSatisfy({ $0.isDisjoint(with: urls) }) else {
+            throw CatalogError(message: "Another window is already moving one of these photos.")
+        }
+        let id = UUID()
+        moving[id] = urls
+        return id
+    }
+
+    func isMoving(_ url: URL) -> Bool { moving.values.contains { $0.contains(url) } }
+    func endMoving(_ id: UUID) { moving[id] = nil }
+
     @Published private(set) var folders: [LibraryFolder] = []
     @Published private(set) var albums: [LibraryAlbum] = []
     @Published private(set) var revision = 0
@@ -183,8 +232,12 @@ final class PhotoLibrary: ObservableObject {
 
     func setFavorite(_ favorite: Bool, for urls: [URL]) async throws {
         guard !urls.isEmpty else { return }
-        try await withBackgroundDatabase { try $0.setFavorite(favorite, for: urls) }
+        let removed = try await withBackgroundDatabase { db -> Set<URL> in
+            try db.setFavorite(favorite, for: urls)
+            return favorite ? [] : Set(urls)
+        }
         revision += 1
+        if !removed.isEmpty { notify(.removedFavorites(removed)) }
     }
 
     @discardableResult
@@ -205,6 +258,7 @@ final class PhotoLibrary: ObservableObject {
         try await withBackgroundDatabase { try $0.deleteAlbum(id) }
         albums = try database().albums()
         revision += 1
+        notify(.deletedAlbum(id))
     }
 
     func containsPhoto(_ url: URL, in album: UUID) -> Bool {
@@ -220,8 +274,14 @@ final class PhotoLibrary: ObservableObject {
     @discardableResult
     func removePhotos(_ urls: [URL], from album: UUID) async throws -> [AlbumMember] {
         guard !urls.isEmpty else { return [] }
-        let removed = try await withBackgroundDatabase { try $0.removePhotos(urls, from: album) }
-        if !removed.isEmpty { revision += 1 }
+        let (removed, paths) = try await withBackgroundDatabase { db in
+            let members = try db.removePhotos(urls, from: album)
+            return (members, Set(members.map(\.url)))
+        }
+        if !removed.isEmpty {
+            revision += 1
+            notify(.removedFromAlbum(album, paths))
+        }
         return removed
     }
 
@@ -263,7 +323,10 @@ final class PhotoLibrary: ObservableObject {
         }
     }
 
-    func saveEdit(_ edit: PhotoEdit, for url: URL) throws {
+    func saveEdit(_ edit: PhotoEdit, for url: URL, sender: ObjectIdentifier? = nil) throws {
+        guard !isMoving(url) else {
+            throw CatalogError(message: "Finish moving this photo in the other window first.")
+        }
         let db = try database()
         let target = canonical(url)
         let path = CatalogValue.text(target.path)
@@ -285,6 +348,7 @@ final class PhotoLibrary: ObservableObject {
             }
         }
         revision += 1
+        notify(.edited(url, edit, sender: sender))
     }
 
     func containsAuthorized(_ url: URL) -> Bool {
@@ -375,11 +439,12 @@ final class PhotoLibrary: ObservableObject {
         cancel(id)
         do {
             try database().run("DELETE FROM folders WHERE id=?", [.text(id.uuidString)])
-            access.removeValue(forKey: id)
+            let lease = access.removeValue(forKey: id)
             bookmarks.removeValue(forKey: id)
             writableFolders.remove(id)
             folders.removeAll { $0.id == id }
             revision += 1
+            notify(.removedFolder(id, lease))
             rebuildWatch()
         } catch { statusMessage = error.localizedDescription }
     }

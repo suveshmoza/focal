@@ -165,6 +165,8 @@ final class PhotoFileOperations {
             }
             do {
                 let file = try await Task.detached { try PhotoFileSnapshot(target.url) }.value
+                let reservation = try model.library.beginMoving([file.url])
+                defer { model.library.endMoving(reservation) }
                 guard let name = await askForName(file.url, in: window) else { return }
                 let destination = try file.destination(named: name)
                 guard destination != file.url else { return }
@@ -172,7 +174,7 @@ final class PhotoFileOperations {
                 guard !model.isEditing else { return }
                 try await Task.detached { try file.move(from: file.url, to: destination) }.value
                 await record([file.url: destination])
-                model.didRenamePhoto(from: file.url, to: destination, access: grants.first)
+                model.library.notify(.renamed(file.url, destination, grants.first))
             } catch is CancellationError {
                 return
             } catch {
@@ -191,7 +193,7 @@ final class PhotoFileOperations {
             }
             // Resolve one permission request per distinct parent off the main
             // thread. A Select All command can include an entire archive.
-            let (files, parents, unavailable) = await Task.detached {
+            let (files, parents, unavailable, requested) = await Task.detached {
                 var files = [PhotoFileSnapshot]()
                 var parents = [PhotoActionTarget]()
                 var failures = [String]()
@@ -205,12 +207,14 @@ final class PhotoFileOperations {
                         }
                     } catch { failures.append("\(target.url.path) — \(error.localizedDescription)") }
                 }
-                return (files, parents, failures)
+                return (files, parents, failures, seen)
             }.value
             var failures = unavailable
             if !files.isEmpty {
-                guard !model.isEditing, await confirmTrash(files, in: window) else { return }
                 do {
+                    let reservation = try model.library.beginMoving(requested)
+                    defer { model.library.endMoving(reservation) }
+                    guard !model.isEditing, await confirmTrash(files, in: window) else { return }
                     let grants = try await authorize(parents, in: window)
                     guard !model.isEditing else { return }
                     let (batch, errors) = await Self.recycle(files, grants: grants)
@@ -232,7 +236,7 @@ final class PhotoFileOperations {
         model.retainSessionGrants(batch.grants)
         undoStack.append(.trash(batch))
         await record(moves, trashing: true)
-        model.didTrashPhotos(Set(moves.keys))
+        model.library.notify(.trashed(Set(moves.keys)))
     }
 
     func undo() {
@@ -287,7 +291,7 @@ final class PhotoFileOperations {
             let result = await Task.detached { batch.restore() }.value
             if !result.moves.isEmpty {
                 await record(result.moves)
-                model.didRestorePhotos(Array(result.moves.values))
+                model.library.notify(.restored(Array(result.moves.values)))
             }
             report(result.failures, title: "Couldn’t Restore All Photos",
                    hint: "Open Trash in Finder, select the remaining photos and choose File → Put Back.")
