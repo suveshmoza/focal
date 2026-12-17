@@ -118,6 +118,29 @@ private final class PhotoCollectionView: NSCollectionView {
     override func selectAll(_ sender: Any?) { chooseAll?() }
 }
 
+// Resolve the URLs and media types together before publishing a bulk
+// selection. Restoring an unchanged set can reuse its original snapshot.
+private struct GridSelectionSnapshot: Sendable {
+    let indexes: IndexSet
+    let primary: Int?
+    let anchor: Int?
+    let selection: PhotoSelection
+
+    init(_ rows: [(Int, URL)], matching target: PhotoSelection) {
+        let lead = rows.first { $0.1 == target.primary } ?? rows.first
+        let start = rows.first { $0.1 == target.anchor } ?? lead
+        indexes = IndexSet(rows.map(\.0))
+        primary = lead?.0
+        anchor = start?.0
+        let urls = rows.map(\.1)
+        if !target.isResolving, target.primary == lead?.1, target.anchor == start?.1, urls == target.urls {
+            selection = target
+        } else {
+            selection = PhotoSelection(urls: urls, primary: lead?.1, anchor: start?.1)
+        }
+    }
+}
+
 struct PhotoGrid: NSViewRepresentable {
     @ObservedObject var library: PhotoLibrary
     let query: LibraryQuery
@@ -363,7 +386,7 @@ struct PhotoGrid: NSViewRepresentable {
                 let rows = target.urls.compactMap { url in
                     library.index(of: url, in: query).map { ($0, url) }
                 }.sorted { $0.0 < $1.0 }
-                restore(rows, matching: target, reveal: reveal)
+                restore(GridSelectionSnapshot(rows, matching: target), matching: target, reveal: reveal)
                 return
             }
             // Reordering or rescanning must not retarget a selection by row.
@@ -373,24 +396,24 @@ struct PhotoGrid: NSViewRepresentable {
                     let urls = await Task.detached { Set(target.urls) }.value
                     try Task.checkCancellation()
                     let rows = try await library.indexedURLs(of: urls, in: query)
+                    try Task.checkCancellation()
+                    let snapshot = await Task.detached { GridSelectionSnapshot(rows, matching: target) }.value
                     guard !Task.isCancelled, self?.parent.selection == target else { return }
-                    self?.restore(rows, matching: target, reveal: reveal)
+                    self?.restore(snapshot, matching: target, reveal: reveal)
                 } catch {
                     if !Task.isCancelled { library.statusMessage = error.localizedDescription }
                 }
             }
         }
 
-        private func restore(_ rows: [(Int, URL)], matching target: PhotoSelection,
+        private func restore(_ snapshot: GridSelectionSnapshot, matching target: PhotoSelection,
                              reveal: PhotoCollectionView.Reveal?) {
-            guard let collection, (rows.last?.0 ?? -1) < count else { return }
-            let primary = rows.first { $0.1 == target.primary } ?? rows.first
-            let anchor = rows.first { $0.1 == target.anchor } ?? primary
-            highlight(IndexSet(rows.map(\.0)), primary: primary?.0, anchor: anchor?.0)
-            if let reveal, let index = primary?.0 {
+            guard let collection, (snapshot.indexes.last ?? -1) < count else { return }
+            highlight(snapshot.indexes, primary: snapshot.primary, anchor: snapshot.anchor)
+            if let reveal, let index = snapshot.primary {
                 collection.reveal(IndexPath(item: index, section: 0), reveal)
             }
-            let restored = PhotoSelection(urls: rows.map(\.1), primary: primary?.1, anchor: anchor?.1)
+            let restored = snapshot.selection
             if restored != target {
                 // A library refresh can happen inside updateNSView.
                 DispatchQueue.main.async { [weak self, query = parent.query] in
@@ -480,6 +503,10 @@ struct PhotoGrid: NSViewRepresentable {
             selectionTask = Task { [weak self] in
                 do {
                     let urls = try await library.selectedURLs(in: query, at: next)
+                    try Task.checkCancellation()
+                    let selection = await Task.detached {
+                        PhotoSelection(urls: urls, primary: url, anchor: anchorURL)
+                    }.value
                     guard !Task.isCancelled, let self, self.indexes == next else { return }
                     // A scan can alter the ordering while the snapshot loads.
                     // Never run a queued action if the clicked photo changed.
@@ -488,7 +515,7 @@ struct PhotoGrid: NSViewRepresentable {
                         self.select([])
                         return
                     }
-                    self.publish(PhotoSelection(urls: urls, primary: url, anchor: anchorURL))
+                    self.publish(selection)
                     if let path = self.pendingOpen {
                         self.pendingOpen = nil
                         self.open(path)
@@ -508,7 +535,7 @@ struct PhotoGrid: NSViewRepresentable {
         private func focus(_ path: IndexPath, url: URL, beforeClick: PhotoSelection? = nil) -> Bool {
             if let group = beforeClick ?? group(at: path.item), group.urls.contains(url) {
                 collection?.primaryIndex = path.item
-                publish(PhotoSelection(urls: group.urls, primary: url, anchor: group.anchor))
+                publish(group.focusing(url))
                 if beforeClick != nil { reconcileSelection() }
             } else if indexes.contains(path.item) && selected.count == 0 {
                 return false

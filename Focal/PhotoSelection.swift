@@ -4,7 +4,7 @@ import Foundation
 /// index paths. The primary photo drives keyboard navigation and menus.
 struct PhotoSelection: Equatable, Sendable {
     let urls: [URL]
-    let primary: URL?
+    private(set) var primary: URL?
     let anchor: URL?
     let containsVideo: Bool
     private(set) var isResolving = false
@@ -25,5 +25,11 @@ struct PhotoSelection: Equatable, Sendable {
         self.primary = primary ?? urls.first
         self.anchor = anchor ?? self.primary
         containsVideo = urls.contains(where: VideoFile.contains)
+    }
+
+    func focusing(_ url: URL) -> Self {
+        var copy = self
+        copy.primary = url
+        return copy
     }
 }
