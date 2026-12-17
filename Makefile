@@ -12,7 +12,7 @@ GRID := Focal/Grid.swift Focal/GridLayout.swift Focal/GridTile.swift
 WORKSPACE += Focal/GridTile.swift Focal/Filmstrip.swift
 WORKSPACE += Focal/Settings.swift Focal/PhotoPrinting.swift Focal/PhotoOpenWith.swift
 WORKSPACE += Focal/Slideshow.swift Focal/BatchExport.swift Focal/PhotoDrag.swift
-WORKSPACE += Focal/AlbumActions.swift Focal/WindowSync.swift
+WORKSPACE += Focal/AlbumActions.swift Focal/WindowSync.swift Focal/VideoPlayback.swift
 
 .PHONY: app check benchmark volume-check
 
@@ -50,7 +50,7 @@ $(CHECKS)/images: $(IMAGE) Tests/ImageChecks.swift Tests/RawChecks.swift Tests/R
 $(CHECKS)/playback: $(IMAGE) Tests/PlaybackChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/video: $(IMAGE) Tests/VideoFixture.swift Tests/VideoChecks.swift | $(CHECKS)
+$(CHECKS)/video: $(IMAGE) $(VIEWER) Focal/VideoPlayback.swift Tests/VideoFixture.swift Tests/VideoChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift Tests/VideoFixture.swift | $(CHECKS)
