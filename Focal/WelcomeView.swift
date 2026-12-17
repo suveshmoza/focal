@@ -18,9 +18,8 @@ struct WelcomeView: View {
                     .accessibilityAddTraits(.isHeader)
                     .padding(.top, compact ? 12 : 22)
                 Text("Add folders to your library or open individual photos and videos.")
-                    .font(.system(size: compact ? 14 : 15))
+                    .font(.system(size: compact ? 14 : 15, weight: .medium))
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 9)
 
@@ -46,8 +45,8 @@ struct WelcomeView: View {
                 .padding(.top, compact ? 20 : 28)
 
                 Text(isTargeted ? "Drop to add folders or open files" : "Or drag files and folders here")
-                    .font(.callout)
-                    .foregroundStyle(isTargeted ? .primary : .secondary)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary.opacity(isTargeted ? 1 : 0.82))
                     .padding(.top, compact ? 12 : 17)
             }
             .padding(.bottom, geometry.safeAreaInsets.top)
