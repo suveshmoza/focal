@@ -225,7 +225,7 @@ struct PhotoCanvas: View {
                 return
             }
             let (image, animated) = try await ImagePipeline.shared.displayPreview(
-                url: request.url, edit: request.edit, pixels: pixels, source: source)
+                url: request.url, edit: request.edit, pixels: pixels, source: source, adjusting: request.adjusting)
             try Task.checkCancellation()
             photo = DisplayPhoto(request: request, image: image, fullSize: size)
             if !request.editing, animated || ImageFile.mayAnimate(request.url) {

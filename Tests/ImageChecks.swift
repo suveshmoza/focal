@@ -408,6 +408,11 @@ struct ImageChecks {
         let largePreview = try await pipeline.preview(url: large, edit: PhotoEdit(), pixels: 2048)
         try check(largePreview.width == 1536 && largePreview.height == 2048, "48 MP viewer preview dimensions")
         let viewerTime = ProcessInfo.processInfo.systemUptime - viewerStart
+        let scrub = try await pipeline.displayPreview(url: large, edit: PhotoEdit(exposure: 0.2),
+                                                     pixels: 1536, adjusting: true)
+        try check(scrub.image.width == 1152 && scrub.image.height == 1536, "A cached fit preview exceeded the drag budget")
+        let sharp = try await pipeline.preview(url: large, edit: PhotoEdit(), pixels: 2048)
+        try check(sharp.height == 2048, "Finishing an adjustment left the reduced preview visible")
         var largeEdit = PhotoEdit()
         largeEdit.geometry.append(.rotateRight)
         largeEdit.crop(to: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))

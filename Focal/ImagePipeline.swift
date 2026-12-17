@@ -642,13 +642,14 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func displayPreview(url: URL, edit: PhotoEdit, pixels: Int,
-                        source: ImageSourceVersion? = nil) async throws -> (image: CGImage, isAnimated: Bool) {
+                        source: ImageSourceVersion? = nil, adjusting: Bool = false) async throws -> (image: CGImage, isAnimated: Bool) {
         let interval = FocalInterval("Preview")
         defer { interval.end() }
         // Slideshows show a still poster for the configured slide duration.
         if VideoFile.contains(url) { return (try await VideoFile.poster(url: url, pixels: pixels), false) }
         return try await perform(priority: .veryHigh) { token in
-            let decoded = try self.previewSource(url: url, edit: edit, pixels: pixels, token: token, source: source)
+            let decoded = try self.previewSource(url: url, edit: edit, pixels: pixels, token: token,
+                                                 source: source, adjusting: adjusting)
             try token.check()
             return (try self.apply(edit, to: decoded.image), decoded.isAnimated)
         }
@@ -666,17 +667,28 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     private func previewSource(url: URL, edit: PhotoEdit, pixels: Int, token: WorkCancellation,
-                               source: ImageSourceVersion? = nil) throws -> PreviewSource {
+                               source: ImageSourceVersion? = nil, adjusting: Bool = false) throws -> PreviewSource {
         var geometryOnly = PhotoEdit()
         geometryOnly.geometry = edit.geometry
         guard let version = ImageSourceVersion(url) else { throw Failure.unreadable }
         if let source, source != version { throw Failure.sourceChanged }
-        let key = ImageCacheKey(ThumbnailKey(url: url, date: .distantPast, edit: geometryOnly, pixels: 0), version: version)
         let wanted = max(1, pixels)
+        func cacheKey(_ size: Int) -> ImageCacheKey {
+            ImageCacheKey(ThumbnailKey(url: url, date: .distantPast, edit: geometryOnly, pixels: size), version: version)
+        }
+        var key = cacheKey(0)
         // A nearby prefetched decode can serve a smaller viewport immediately.
         if let cached = previewSources.object(forKey: key) {
             let effective = min(wanted, cached.fullLength)
-            if cached.pixels >= effective, cached.pixels - effective <= effective { return cached }
+            if cached.pixels == effective { return cached }
+            if !adjusting, cached.pixels > effective, cached.pixels - effective <= effective { return cached }
+        }
+        // A warm Retina preview can be twice the requested length. Keep the
+        // drag-sized decode separate so each tick stays within its render
+        // budget and releasing the slider restores the sharp image immediately.
+        if adjusting {
+            key = cacheKey(wanted)
+            if let cached = previewSources.object(forKey: key) { return cached }
         }
         let file = try ImageFile(url)
         let decoded = try file.preview(wanted, edit: edit, check: token.check)
