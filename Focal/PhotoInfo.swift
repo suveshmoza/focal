@@ -141,7 +141,7 @@ struct PhotoInfo: View {
         let tags = indexedTags ?? info.finderTags
         if !tags.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Finder Tags").foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                Text("Finder Tags").foregroundStyle(.primary.opacity(0.82)).accessibilityAddTraits(.isHeader)
                 ForEach(tags, id: \.self) { tag in
                     Label {
                         Text(verbatim: tag).fixedSize(horizontal: false, vertical: true)
@@ -152,7 +152,7 @@ struct PhotoInfo: View {
             }
         }
         if info.size == nil {
-            Text("Media details unavailable.").foregroundStyle(.secondary)
+            Text("Media details unavailable.").foregroundStyle(.primary.opacity(0.82))
         }
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
             if let format = info.type?.localizedDescription { row("Format", format) }
@@ -181,14 +181,14 @@ struct PhotoInfo: View {
         }
         Divider()
         VStack(alignment: .leading, spacing: 6) {
-            Text("File path").foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            Text("File path").foregroundStyle(.primary.opacity(0.82)).accessibilityAddTraits(.isHeader)
             Text(verbatim: info.url.path).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func row(_ label: String, _ value: String) -> some View {
         GridRow(alignment: .firstTextBaseline) {
-            Text(label).foregroundStyle(.secondary).fixedSize()
+            Text(label).foregroundStyle(.primary.opacity(0.82)).fixedSize()
             Text(verbatim: value).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
