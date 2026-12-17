@@ -28,6 +28,38 @@ final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
         controller.noteNewRecentDocumentURL(url)
     }
 
+    // Build both menus from AppKit's current list. Keep the original URLs
+    // for sandbox access and avoid touching disconnected drives during tracking.
+    func entries(limit: Int) -> [(url: URL, title: String)] {
+        let count = min(limit, controller.maximumRecentDocumentCount)
+        guard count > 0 else { return [] }
+        var seen = Set<String>()
+        var urls = [URL]()
+        for url in controller.recentDocumentURLs {
+            guard url.isFileURL, !url.hasDirectoryPath, SupportedPhotoFiles.contains(url),
+                  seen.insert(url.standardized.path).inserted else { continue }
+            urls.append(url)
+            if urls.count == count { break }
+        }
+
+        // Use the shortest folder suffix that distinguishes matching names.
+        let groups = Dictionary(grouping: urls, by: \.lastPathComponent)
+        return urls.map { url in
+            let name = url.lastPathComponent
+            guard let matches = groups[name], matches.count > 1 else { return (url, name) }
+            let parent = url.deletingLastPathComponent()
+            let parts = parent.pathComponents
+            let others = matches.filter { $0 != url }.map { $0.deletingLastPathComponent().pathComponents }
+            for depth in 1..<parts.count {
+                let suffix = parts.suffix(depth)
+                if !others.contains(where: { $0.suffix(depth) == suffix }) {
+                    return (url, "\(name) — \(suffix.joined(separator: "/"))")
+                }
+            }
+            return (url, "\(name) — \(parent.path)")
+        }
+    }
+
     func menu(present: @escaping () -> Workspace?) -> NSMenu {
         self.present = present
         let menu = NSMenu(title: "Open Recent")
@@ -38,17 +70,14 @@ final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let urls = controller.recentDocumentURLs.filter(SupportedPhotoFiles.contains).prefix(controller.maximumRecentDocumentCount)
-        let counts = Dictionary(grouping: urls, by: \.lastPathComponent)
-        for url in urls {
-            let name = url.lastPathComponent
-            let label = counts[name]?.count == 1 ? name : "\(name) — \(url.deletingLastPathComponent().path)"
-            let item = menu.addItem(withTitle: label, action: #selector(open(_:)), keyEquivalent: "")
+        let photos = entries(limit: .max)
+        for (url, title) in photos {
+            let item = menu.addItem(withTitle: title, action: #selector(open(_:)), keyEquivalent: "")
             item.toolTip = url.path
             item.target = self
             item.representedObject = url
         }
-        if !urls.isEmpty { menu.addItem(.separator()) }
+        if !photos.isEmpty { menu.addItem(.separator()) }
         let clear = menu.addItem(withTitle: "Clear Menu", action: #selector(clear(_:)), keyEquivalent: "")
         clear.target = self
     }

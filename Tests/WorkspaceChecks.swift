@@ -33,6 +33,27 @@ struct WorkspaceChecks {
         }
     }
 
+    private static func checkRecentPhotos(in base: URL, readable: URL) throws {
+        let history = TestHistory()
+        let recents = RecentPhotos(controller: history)
+        let first = base.appendingPathComponent("West/Trip/Lake.png", isDirectory: false)
+        let second = base.appendingPathComponent("East/Trip/Lake.png", isDirectory: false)
+        let remote = URL(string: "https://example.invalid/Lake.png")!
+        history.maximumRecentDocumentCount = 8
+        history.recentDocumentURLs = [remote, base.appendingPathComponent("notes.txt"), first, first,
+                                      second, readable] + (1...4).map { base.appendingPathComponent("\($0).jpg") }
+        let entries = recents.entries(limit: 5)
+        try require(entries.count == 5 && entries.prefix(3).map(\.url) == [first, second, readable],
+                    "Recent photos must filter unsupported URLs and duplicates before applying the limit")
+        try require(entries.prefix(2).map(\.title) == ["Lake.png — West/Trip", "Lake.png — East/Trip"],
+                    "Use only enough of the parent folder to distinguish duplicate filenames")
+        try require(recents.entries(limit: 1).first?.title == "Lake.png", "A unique visible name needs no suffix")
+        history.maximumRecentDocumentCount = 2
+        try require(recents.entries(limit: 5).count == 2, "Use the smaller macOS recent item limit")
+        history.maximumRecentDocumentCount = 0
+        try require(recents.entries(limit: 5).isEmpty, "Disabled history hides previously viewed photos")
+    }
+
     private static func checkAdjustmentSidebar(_ model: Workspace) async throws {
         let root = NSHostingView(rootView: PhotoEditor(model: model, image: nil).frame(width: 272))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 272, height: 640),
@@ -222,6 +243,7 @@ struct WorkspaceChecks {
         let work = Workspace(library: library, preferences: prefs)
         let history = TestHistory()
         work.recents = RecentPhotos(model: work, controller: history)
+        try checkRecentPhotos(in: base, readable: two)
         try checkExportAccessory(prefs)
         try checkImmersive(library, photos: [two, ten])
         try await checkSlideshow()
@@ -317,7 +339,8 @@ struct WorkspaceChecks {
         menu.performActionForItem(at: 0)
         try require(work.photo == two && work.total == 1 && work.needsFolderAccess, "Open Recent uses normal viewing")
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "Clear Menu"))
-        try require(history.recentDocumentURLs.isEmpty, "Clear the system list")
+        try require(history.recentDocumentURLs.isEmpty && work.recents.entries(limit: 5).isEmpty,
+                    "Clear Menu must empty both recent photo lists")
         work.backToLibrary()
         let target = outside.resolvingSymlinksInPath().standardizedFileURL
         try require(work.handleDrop([outside]) && work.photo == target && work.needsFolderAccess &&
