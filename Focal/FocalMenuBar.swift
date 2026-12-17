@@ -5,12 +5,14 @@ import Combine
 @MainActor
 final class FocalMenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private unowned let owner: WindowCoordinator
+    private let recents: RecentPhotos
     private var preference: AnyCancellable?
     private var visibility: AnyCancellable?
     private(set) var statusItem: NSStatusItem?
 
-    init(owner: WindowCoordinator) {
+    init(owner: WindowCoordinator, recents: RecentPhotos? = nil) {
         self.owner = owner
+        self.recents = recents ?? RecentPhotos()
         super.init()
         preference = owner.viewing.$showsMenuBarItem.removeDuplicates().sink { [weak self] enabled in
             self?.setEnabled(enabled)
@@ -62,6 +64,21 @@ final class FocalMenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
         add("Open Photos…", "photo.badge.plus", #selector(openPhotos))
         add("New Window", "macwindow.badge.plus", #selector(newWindow))
 
+        // Use the same history as File → Open Recent. Don't open files or
+        // decode thumbnails while the user tracks the menu.
+        let photos = recents.entries(limit: 5)
+        if !photos.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: "Recent Photos"))
+            for (url, title) in photos {
+                let label = title.count > 48 ? "\(title.prefix(25))…\(title.suffix(20))" : title
+                let item = menu.addItem(withTitle: label, action: #selector(openRecent(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = url
+                item.toolTip = url.path
+                item.setAccessibilityLabel(title)
+            }
+        }
         menu.addItem(.separator())
         add("Settings…", "gearshape", #selector(settings))
         add("Quit Focal", "power", #selector(quit))
@@ -96,6 +113,19 @@ final class FocalMenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
     @objc private func newWindow() {
         activate()
         owner.newWindow()
+    }
+
+    @objc private func openRecent(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        activate()
+        RecentPhotos.reopen(url, present: {
+            if owner.active?.window?.attachedSheet != nil || owner.active?.model.showingLibrarySheet == true {
+                return owner.newWindow().window
+            }
+            return owner.presentLibrary().window
+        }, open: { [weak owner] url in
+            owner?.openExternal([url])
+        })
     }
 
     @objc private func settings() {

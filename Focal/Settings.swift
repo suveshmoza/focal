@@ -70,6 +70,7 @@ private struct SettingsForm: View {
         Form {
             Section("General") {
                 Toggle("Show Focal in the menu bar", isOn: $model.showsMenuBarItem)
+                    .help("Open recent photos from the menu bar while Focal is running.")
             }
             Section {
                 LabeledContent("Thumbnail size") {
