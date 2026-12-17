@@ -21,9 +21,14 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     let folder = base.appendingPathComponent("Media", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let still = folder.appendingPathComponent("Beach.jpg")
+    let motion = folder.appendingPathComponent("A.MOV")
     let video = folder.appendingPathComponent("Sunset.mp4")
-    try VideoFixture.writeStill(still, identifier: UUID().uuidString)
+    let identifier = UUID().uuidString
+    try VideoFixture.writeStill(still, identifier: identifier)
+    try await VideoFixture.write(motion, identifier: identifier)
     try await VideoFixture.write(video, portrait: true)
+    try (motion as NSURL).setResourceValue(["Ocean"], forKey: .tagNamesKey)
+
     let controller = owner.newWindow()
     defer { controller.close() }
     let model = controller.model
@@ -35,11 +40,21 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     func toolbar() -> [String] { window.toolbar!.items.map { $0.itemIdentifier.rawValue } }
     func nativePlayer() -> AVPlayerView? { window.contentView?.descendant(AVPlayerView.self) }
 
-    precondition(model.handleDrop([video, still, video]))
-    precondition(model.total == 2 && model.photo == still && model.photoActions.canEdit)
+    // A single file grant must never authorize probing its containing folder.
+    precondition(model.openExternal([still]) && model.needsFolderAccess && model.liveMotion == nil)
+    model.backToLibrary()
+    precondition(model.handleDrop([motion, video, still, motion]))
+    try await wait("The Finder set should collapse the two components into a Live Photo") {
+        model.total == 2 && model.photo == still && model.liveMotion == motion && model.video.url == motion
+    }
     precondition(!model.needsFolderAccess && library.folders.count == originalCount)
+    precondition(!model.accessForAction(at: motion).isEmpty && model.photoActions.canEdit)
+    let strip = await model.filmstripPage(offset: 0, limit: 3)
+    precondition(strip.map(\.url) == [still, video] && strip[0].isLivePhoto)
+    model.video.togglePlayback()
+    try await wait("The Live Photo should play in place") { nativePlayer()?.controlsStyle == AVPlayerViewControlsStyle.none }
     model.step(1)
-    try await wait("Native movie viewer did not replace the photo") {
+    try await wait("Native movie viewer did not replace the Live Photo") {
         model.photo == video && model.video.url == video && model.video.phase == .ready &&
             nativePlayer()?.controlsStyle == .floating && history.recentDocumentURLs.last == video
     }
@@ -64,11 +79,25 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     model.step(-1)
     model.step(1)
     model.step(-1)
-    try await wait("Rapid navigation failed to restore the photo") {
-        model.video.url == nil && toolbar().contains("edit")
+    try await wait("Rapid navigation failed to restore the Live Photo") {
+        model.video.url == motion && model.video.phase == .idle && toolbar().contains("edit")
     }
     precondition(previous?.currentItem == nil && model.photo == still && !model.viewingVideo)
+    model.beginEditing()
+    precondition(model.isEditing && model.video.url == nil)
+    try await Task.sleep(for: .milliseconds(100))
+    model.cancelEditing()
+    try await wait("Live Photo control did not return after Cancel") { model.video.url == motion }
+    let renamed = folder.appendingPathComponent("Beach 2.jpg")
+    let grant = ScopedAccess(folder)
+    try FileManager.default.moveItem(at: still, to: renamed)
+    model.didRenamePhoto(from: still, to: renamed, access: grant)
+    try await wait("Renaming an external still lost its movie") { model.photo == renamed && model.liveMotion == motion }
+    try FileManager.default.moveItem(at: renamed, to: still)
+    model.didRenamePhoto(from: renamed, to: still, access: grant)
+    try await wait("Renaming back lost the Live Photo") { model.liveMotion == motion }
     model.backToLibrary()
+    precondition(model.video.url == nil && model.liveMotion == nil)
 
     library.addFolders([folder])
     try await wait("Media indexing timed out") { !library.isIndexing }
@@ -78,9 +107,29 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     model.setSort(.filename)
     model.setFilters(.init(format: .video, orientation: .portrait))
     precondition(model.libraryCount == 1 && library.page(in: model.query, offset: 0, limit: 3).first?.url == video)
+    model.setFilters(.init(format: .livePhoto, finderTag: "Ocean"))
+    precondition(model.libraryCount == 1 && library.finderTags(for: still) == ["Ocean"])
+    model.openFromGrid(still)
+    try await wait("Indexed pair was unavailable in the viewer") { model.liveMotion == motion }
+    precondition(model.total == 1 && !model.canNext)
+    model.backToLibrary()
     model.setFilters(.init())
     model.selectedPhotos = PhotoSelection(urls: [still, video])
     let group = model.photoActions.contextMenu(for: still)!
     precondition(group.item(withTitle: "Share…") != nil && !group.items.contains { $0.title.hasPrefix("Export") })
-    print("Video toolbar, original-file actions, scoped browsing and rapid navigation passed.")
+    precondition(model.openExternal([still]))
+    try await wait("Folder listing included both Live Photo components") { model.liveMotion == motion && model.total == 2 }
+    model.step(1)
+    precondition(model.photo == video)
+    precondition(model.openExternal([motion]))
+    try await wait("An explicitly opened MOV should remain playable") {
+        model.photo == motion && model.total == 2 && model.video.phase == .ready
+    }
+    model.photoActions.perform(.favorite)
+    try await wait("The visible Live Photo should receive the favorite") {
+        !model.photoActions.isChangingFavorites && library.isFavorite(still)
+    }
+    precondition(!library.isFavorite(motion) && model.photoActions.favoriteStatus(for: motion) == true)
+    model.backToLibrary()
+    print("Video toolbar, original-file actions, Live Photo controls, scoped browsing and rapid navigation passed.")
 }

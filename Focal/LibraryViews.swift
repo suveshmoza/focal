@@ -387,6 +387,11 @@ struct FocalContent: View {
                             .padding(.top, 12).allowsHitTesting(false)
                     }
                 }
+                .overlay {
+                    if let motion = model.liveMotion, !model.isEditing {
+                        LivePhotoOverlay(player: model.video, url: motion)
+                    }
+                }
         }
     }
 

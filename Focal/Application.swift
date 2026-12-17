@@ -278,7 +278,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 return nil
             }
             switch event.keyCode {
-            case 49 where !self.model.isEditing && self.model.viewingVideo && self.model.video.phase != .failed:
+            case 49 where !self.model.isEditing && (self.model.liveMotion != nil ||
+                                                    (self.model.viewingVideo && self.model.video.phase != .failed)):
                 guard !(self.window?.firstResponder is NSControl) else { return event }
                 if !event.isARepeat { self.model.video.togglePlayback() }
             case 49 where !self.model.isEditing && self.model.playback.isAnimated:
@@ -292,6 +293,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 if self.model.showingOriginal { self.model.compare(false) }
                 else if self.model.isCropping { self.model.finishCrop(apply: false) }
                 else if self.model.isEditing { self.model.cancelEditing() }
+                else if self.model.liveMotion != nil, [.loading, .ready].contains(self.model.video.phase) {
+                    self.model.video.togglePlayback()
+                }
                 else if self.model.isImmersive { self.model.toggleImmersive() }
                 else if self.model.isShowingInfo { self.model.toggleInfo() }
                 else { self.model.backToLibrary() }

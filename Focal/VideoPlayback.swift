@@ -2,7 +2,8 @@ import AVKit
 import Combine
 import SwiftUI
 
-/// One transport per window. Opening a movie never starts its audio.
+/// One transport per window. A Live Photo holds its still on screen until
+/// requested, so stepping through a folder never starts a movie or its audio.
 @MainActor
 final class VideoPlaybackController: ObservableObject {
     enum Phase { case idle, loading, ready, failed }
@@ -10,6 +11,7 @@ final class VideoPlaybackController: ObservableObject {
     private(set) var player: AVPlayer?
     private(set) var url: URL?
     private var visit: UUID?
+    private var livePhoto = false
     private var access: [any Sendable] = []
     private var task: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
@@ -18,12 +20,13 @@ final class VideoPlaybackController: ObservableObject {
 
     deinit { task?.cancel() }
 
-    func load(url: URL, visit: UUID = UUID(), access: [any Sendable] = []) {
+    func load(url: URL, visit: UUID = UUID(), livePhoto: Bool = false, access: [any Sendable] = []) {
         stop()
         self.visit = visit
         self.url = url
         self.access = access
-        prepare(url)
+        self.livePhoto = livePhoto
+        if !livePhoto { prepare(url) }
     }
 
     // Disappearance of an outgoing view can follow appearance of its
@@ -37,8 +40,15 @@ final class VideoPlaybackController: ObservableObject {
     }
 
     func togglePlayback() {
-        guard url != nil else { return }
-        if phase == .loading || suspended {
+        guard let url else { return }
+        if livePhoto {
+            if phase == .loading || phase == .ready {
+                reset()
+            } else {
+                playWhenReady = true
+                prepare(url)
+            }
+        } else if phase == .loading || suspended {
             playWhenReady.toggle()
         } else if let player, let item = player.currentItem {
             if player.timeControlStatus == .paused {
@@ -111,6 +121,14 @@ final class VideoPlaybackController: ObservableObject {
                 guard let self, let item, player?.currentItem === item else { return }
                 reset(to: .failed)
             }.store(in: &observers)
+        if livePhoto {
+            center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self, weak item] _ in
+                    guard let self, let item, player?.currentItem === item else { return }
+                    reset()
+                }.store(in: &observers)
+        }
     }
 }
 
@@ -126,7 +144,7 @@ struct VideoCanvas: View {
         ZStack {
             Color.black
             if player.url == url, player.phase == .ready, let movie = player.player {
-                MovieSurface(player: movie, menu: { photoMenu?(url) })
+                MovieSurface(player: movie, livePhoto: false, menu: { photoMenu?(url) })
                     .onAppear(perform: onReady)
             } else if player.url == url, player.phase == .failed {
                 ContentUnavailableView {
@@ -150,8 +168,49 @@ struct VideoCanvas: View {
     }
 }
 
+struct LivePhotoOverlay: View {
+    @ObservedObject var player: VideoPlaybackController
+    let url: URL
+
+    private var active: Bool { player.phase == .loading || player.phase == .ready }
+    private var title: String { active ? "Stop Live Photo" : "Play Live Photo" }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if player.url == url, player.phase == .ready, let movie = player.player {
+                MovieSurface(player: movie, livePhoto: true, menu: nil)
+                    .background(.black)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            Button(action: player.togglePlayback) {
+                HStack(spacing: 5) {
+                    Image(systemName: "livephoto")
+                    Text("Live")
+                    if player.phase == .loading {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: active ? "stop.fill" : "play.fill").imageScale(.small)
+                    }
+                    if player.phase == .failed { Text("Motion unavailable. Retry") }
+                }
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.phase == .failed ? "Motion unavailable. Retry Live Photo" : title)
+            .help(title + " (Space)")
+            .padding(14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
 private struct MovieSurface: NSViewRepresentable {
     let player: AVPlayer
+    let livePhoto: Bool
     let menu: (() -> NSMenu?)?
 
     final class Surface: AVPlayerView {
@@ -161,8 +220,8 @@ private struct MovieSurface: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Surface {
         let view = Surface()
-        view.controlsStyle = .floating
-        view.updatesNowPlayingInfoCenter = true
+        view.controlsStyle = livePhoto ? .none : .floating
+        view.updatesNowPlayingInfoCenter = !livePhoto
         view.allowsVideoFrameAnalysis = false
         view.videoGravity = .resizeAspect
         return view

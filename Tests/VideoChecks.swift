@@ -23,8 +23,9 @@ private struct VideoChecks {
 
         try await checkFiles(movie, video, m4v, invalid, identifier)
         try await checkPlayback(video)
+        try await checkLivePhoto(movie)
         try await checkNavigation(movie, video, invalid)
-        print("Video posters, playback controls, suspension and rapid navigation passed.")
+        print("Video posters, playback controls, suspension, Live Photo replay and rapid navigation passed.")
     }
 
     private static func checkFiles(_ movie: URL, _ video: URL, _ m4v: URL, _ invalid: URL,
@@ -89,13 +90,36 @@ private struct VideoChecks {
     }
 
     @MainActor
+    private static func checkLivePhoto(_ url: URL) async throws {
+        let live = VideoPlaybackController()
+        defer { live.stop() }
+        live.load(url: url, livePhoto: true)
+        precondition(live.phase == .idle && live.player == nil, "Motion loaded before play was requested")
+        live.togglePlayback()
+        live.togglePlayback()
+        precondition(live.phase == .idle)
+        live.togglePlayback()
+        try await wait("Live Photo did not start") { live.phase == .ready && live.player?.rate == 1 }
+        try await wait("Still did not return after motion") { live.phase == .idle }
+        precondition(live.url == url && live.player == nil)
+        live.togglePlayback()
+        try await wait("Live Photo did not replay") { live.phase == .ready }
+        live.togglePlayback()
+        precondition(live.phase == .idle && live.player == nil)
+    }
+
+    @MainActor
     private static func checkNavigation(_ movie: URL, _ video: URL, _ invalid: URL) async throws {
         let transport = VideoPlaybackController()
         defer { transport.stop() }
         transport.load(url: invalid)
         try await wait("Unreadable movie never failed") { transport.phase == .failed }
+        transport.load(url: invalid, livePhoto: true)
+        transport.togglePlayback()
+        try await wait("Broken Live motion never failed") { transport.phase == .failed }
+        precondition(transport.player == nil)
         for _ in 0..<10 {
-            transport.load(url: movie)
+            transport.load(url: movie, livePhoto: true)
             transport.togglePlayback()
             transport.load(url: invalid)
         }

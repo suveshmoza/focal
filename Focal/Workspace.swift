@@ -63,6 +63,9 @@ final class Workspace: ObservableObject {
     let playback = ImagePlaybackController()
     let video = VideoPlaybackController()
     var viewingVideo: Bool { photo.map(VideoFile.contains) ?? false }
+    @Published private(set) var liveMotion: URL?
+    private var finderPairs: [URL: URL] = [:]
+    private var motionLookup: Task<Void, Never>?
     var animationControlFocused = false
     private(set) var photoVisit = 0
     @Published var playingOriginal = false {
@@ -198,6 +201,7 @@ final class Workspace: ObservableObject {
             .debounce(for: .milliseconds(120), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 self?.reconcileGridPosition()
+                self?.refreshLivePhoto()
                 self?.photoActions.prepareFavoriteSelection()
             }
         viewingUpdates = viewing.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
@@ -251,7 +255,7 @@ final class Workspace: ObservableObject {
     var canCompare: Bool { isEditing && pendingEdit != PhotoEdit() }
 
     var prefersPlaybackFocus: Bool {
-        (playback.isAnimated || viewingVideo)
+        (playback.isAnimated || viewingVideo || liveMotion != nil)
             && (NSApp.isFullKeyboardAccessEnabled || NSWorkspace.shared.isVoiceOverEnabled)
     }
 
@@ -582,6 +586,7 @@ final class Workspace: ObservableObject {
         origin = items.count > 1 ? .externalSet : .finder
         show(target)
         if items.count > 1 {
+            groupExternalSet(items)
             prefetchNeighbors()
         } else if reusableFolder != nil || library.containsAuthorized(target) {
             folderGrant = reusableFolder
@@ -655,11 +660,13 @@ final class Workspace: ObservableObject {
                 fileGrants = source.fileGrants
                 folderGrant = source.folderGrant
                 sessionGrants = source.sessionGrants
+                finderPairs = source.finderPairs
                 needsFolderAccess = source.needsFolderAccess
                 show(target)
                 if case .finder = origin, !needsFolderAccess, siblings.count == 1 {
                     listSiblings(of: target)
                 } else {
+                    if case .externalSet = origin, source.finderPairs.isEmpty { groupExternalSet(siblings) }
                     prefetchNeighbors()
                 }
             } else {
@@ -696,12 +703,12 @@ final class Workspace: ObservableObject {
         listing?.cancel()
         let directory = target.deletingLastPathComponent()
         let access = accessForAction(at: target)
-        let task = Task.detached(priority: .userInitiated) { () throws -> [URL] in
+        let task = Task.detached(priority: .userInitiated) { [library] in
             defer { withExtendedLifetime(access) {} }
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
             let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys),
                                                                     options: [.skipsHiddenFiles, .skipsPackageDescendants])
-            return try entries.compactMap { url -> URL? in
+            let urls = try entries.compactMap { url -> URL? in
                 try Task.checkCancellation()
                 guard SupportedPhotoFiles.contains(url),
                       let file = try? url.resourceValues(forKeys: keys),
@@ -710,16 +717,23 @@ final class Workspace: ObservableObject {
                 // catalog path. Keep sibling actions on the same library key.
                 return directory.appendingPathComponent(url.lastPathComponent, isDirectory: false)
             }.sorted(by: Self.filenameOrder)
+            let pairs = await library.livePhotoPairs(in: urls)
+            // Opening a MOV explicitly should still show that movie. Represent
+            // the pair once in this session, using the component Finder opened.
+            let hidden = Set(pairs.map { $0.value == target ? $0.key : $0.value })
+            return (urls.filter { !hidden.contains($0) }, pairs)
         }
         listing = Task { [weak self] in
             do {
-                let urls = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                let (urls, pairs) = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
                 guard !Task.isCancelled, let self, self.photo == target else { return }
+                self.finderPairs = pairs
                 let index = urls.firstIndex { $0.standardizedFileURL.path == target.path }
                 self.siblings = index == nil ? [target] : urls
                 self.position = index ?? 0
                 self.total = self.siblings.count
                 self.needsFolderAccess = false
+                self.refreshLivePhoto()
                 self.prefetchNeighbors()
             } catch {
                 guard !Task.isCancelled, let self, self.photo == target else { return }
@@ -728,10 +742,68 @@ final class Workspace: ObservableObject {
         }
     }
 
+    // Opening a Finder selection never enumerates its containing folders.
+    // Keep both file grants, even when the motion file is hidden from the strip.
+    private func groupExternalSet(_ items: [URL]) {
+        guard items.contains(where: LivePhoto.isMotion), items.contains(where: LivePhoto.isStill) else { return }
+        listing = Task { [weak self, grants = fileGrants] in
+            defer { withExtendedLifetime(grants) {} }
+            guard let library = self?.library else { return }
+            let pairs = await library.livePhotoPairs(in: items)
+            guard !Task.isCancelled, !pairs.isEmpty, let self,
+                  siblings == items, let current = photo else { return }
+            finderPairs = pairs
+            let movies = Set(pairs.values)
+            siblings.removeAll { movies.contains($0) }
+            let active = pairs.first { $0.value == current }?.key ?? current
+            position = siblings.firstIndex(of: active) ?? 0
+            total = siblings.count
+            if active != current { show(active) } else { refreshLivePhoto() }
+            prefetchNeighbors()
+        }
+    }
+
+    // The cached relationship may have changed since the last background
+    // scan. Verify both files under the current grants before enabling Live.
+    private func refreshLivePhoto() {
+        guard !isEditing, let photo, LivePhoto.isStill(photo) else { return }
+        let motion = finderPairs[photo] ?? library.liveMotion(for: photo)
+        guard motion != liveMotion || motionLookup != nil else { return }
+        motionLookup?.cancel()
+        motionLookup = nil
+        if liveMotion != nil {
+            video.stop()
+            liveMotion = nil
+        }
+        guard let motion else { return }
+        let grants = accessForAction(at: motion)
+        guard !grants.isEmpty else { return }
+        motionLookup = Task { [weak self, access = accessForAction(at: photo)] in
+            defer { withExtendedLifetime((access, grants)) {} }
+            let matches = await LivePhoto.matches(still: photo, motion: motion)
+            guard !Task.isCancelled, let self, self.photo == photo else { return }
+            motionLookup = nil
+            if matches {
+                // The workspace owns the motion grant. SwiftUI may reuse an
+                // overlay if the editor was opened and closed in one transition.
+                video.load(url: motion, livePhoto: true, access: grants)
+                liveMotion = motion
+            }
+        }
+    }
+
+    private func stopMotion() {
+        motionLookup?.cancel()
+        motionLookup = nil
+        if liveMotion != nil { liveMotion = nil }
+        video.stop()
+    }
+
     private func clearNavigation() {
         endSlideshow()
-        video.stop()
+        stopMotion()
         playback.stop()
+        finderPairs.removeAll()
         if playingOriginal { playingOriginal = false }
         if isImmersive { isImmersive = false }
         pendingSearch?.cancel()
@@ -751,7 +823,7 @@ final class Workspace: ObservableObject {
     private func show(_ url: URL) {
         photoVisit &+= 1
         animationControlFocused = false
-        video.stop()
+        stopMotion()
         playback.stop()
         if playingOriginal { playingOriginal = false }
         albumNotice = nil
@@ -765,6 +837,7 @@ final class Workspace: ObservableObject {
         sourceSize = .zero
         zoom = .fit
         resetHistory()
+        refreshLivePhoto()
     }
 
     private func url(at index: Int) -> URL? {
@@ -795,7 +868,11 @@ final class Workspace: ObservableObject {
             return items
         }
         var items = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        for i in items.indices { items[i].isFavorite = library.isFavorite(items[i].url) }
+        for i in items.indices {
+            let url = items[i].url
+            items[i].isFavorite = library.isFavorite(url)
+            items[i].isLivePhoto = finderPairs[url] != nil || (LivePhoto.isStill(url) && library.liveMotion(for: url) != nil)
+        }
         return items
     }
 
@@ -865,6 +942,13 @@ final class Workspace: ObservableObject {
         }
         guard let current = photo else { return }
         let active = current == old ? new : current
+        if let movie = finderPairs.removeValue(forKey: old) { finderPairs[new] = movie }
+        if let still = finderPairs.first(where: { $0.value == old })?.key {
+            finderPairs[still] = new
+            fileGrants[old] = nil
+            if let access { fileGrants[new] = access }
+            if current == still { refreshLivePhoto() }
+        }
         if let index = siblings.firstIndex(of: old) {
             siblings[index] = new
             fileGrants[old] = nil
@@ -890,6 +974,7 @@ final class Workspace: ObservableObject {
     }
 
     func didTrashPhotos(_ urls: Set<URL>) {
+        if let liveMotion, urls.contains(liveMotion) { stopMotion() }
         removeFromBrowsingSet(urls, rememberForUndo: true)
     }
 
@@ -938,6 +1023,7 @@ final class Workspace: ObservableObject {
 
     func didRestorePhotos(_ urls: [URL]) {
         guard let current = photo else { return }
+        if let movie = finderPairs[current], urls.contains(movie) { refreshLivePhoto() }
         if case .grid = origin {
             reconcileGridPosition()
         } else {
@@ -1010,6 +1096,7 @@ final class Workspace: ObservableObject {
             guard photoActions.animationStatus(for: photo) == false else { return }
         }
         if isImmersive { isImmersive = false }
+        stopMotion()
         initialEdit = edit
         resetHistory()
         isEditing = true
@@ -1140,6 +1227,7 @@ final class Workspace: ObservableObject {
             isEditing = false
             resetHistory()
             reconcileEditedPhoto(photo)
+            refreshLivePhoto()
             return true
         } catch {
             message("Couldn’t Save Adjustments", error.localizedDescription)
@@ -1153,6 +1241,7 @@ final class Workspace: ObservableObject {
         isEditing = false
         resetHistory()
         if let photo { reconcileEditedPhoto(photo) }
+        refreshLivePhoto()
     }
 
     func revert() {
