@@ -8,9 +8,32 @@
 
 ![Focal’s photo library, folder viewer, color adjustments, timeline, and crop tools](docs/images/focal-preview.jpg)
 
+## Install Focal
+
+Focal runs on Intel and Apple silicon Macs with macOS 14 or later.
+
+### Install from a disk image
+
+1. Get `Focal-1.0-macOS.dmg` and `Focal-1.0-macOS.dmg.sha256` from the same trusted release. In their folder, run `shasum -a 256 -c Focal-1.0-macOS.dmg.sha256`. Stop if verification fails.
+2. Open the disk image, drag **Focal** to **Applications**, then eject the disk.
+3. Launch Focal from Applications. This build is signed locally and has no Apple notarization. If macOS blocks the first launch, confirm the source and follow [Apple’s instructions for opening a trusted app](https://support.apple.com/en-us/102445). A checksum verifies the file against the supplied digest. It cannot establish who produced it.
+
+### Build from source
+
+Use a Mac with the full Xcode toolchain and command-line tools. The local build requires no developer account.
+
+```sh
+git clone https://github.com/suveshmoza/focal.git
+cd focal
+make app
+open dist/Focal.app
+```
+
+To update a manual installation, quit Focal and replace the copy in Applications. Keep your library and preferences in place. If macOS requests folder access after the update, choose the same folder again.
+
 ## Getting started
 
-Open `dist/Focal.app`. On the welcome screen, click **Choose Folders…** or drag one or more folders into the window. Focal remembers these folders and includes their subfolders. Your originals stay in place.
+On the welcome screen, click **Choose Folders…** or drag one or more folders into the window. Focal remembers these folders and includes their subfolders. Your originals stay in place.
 
 To view photos and videos without adding their folders to the library, drag them into the window, click **Open Files…**, or use **Open With → Focal** in Finder.
 
