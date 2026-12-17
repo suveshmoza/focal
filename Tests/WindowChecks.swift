@@ -70,7 +70,21 @@ enum WindowChecks {
         precondition(left.model.searchText == "Trip")
         // Route native commands through the active window, including its nested menus.
         left.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification))
+        precondition(file.item(withTitle: "Open in New Window")?.target === left.model.photoActions)
         precondition(view.item(withTitle: "Sort By")?.submenu?.items.first?.target === left.libraryControls)
+        perform("Open in New Window", in: file)
+        let opened = owner.active!
+        precondition(opened.model.photo == first && opened.model.query == left.model.query)
+        perform("Next Photo", in: view)
+        precondition(opened.model.photo == second && left.model.photo == nil && right.model.photo == other)
+        precondition(right.model.zoom == .actual && left.model.selection == first)
+        opened.close()
+        left.model.selectedPhotos = PhotoSelection(urls: [first, second], primary: second)
+        left.model.openInNewWindow?(.photos(left.model.selectedPhotos))
+        precondition(owner.active?.model.photo == second && owner.active?.model.position == 1)
+        owner.active?.model.step(-1)
+        precondition(owner.active?.model.photo == first && left.model.selection == second)
+        owner.active?.close()
 
         // A new Finder request must not replace a live draft in another window.
         right.present()
@@ -82,12 +96,19 @@ enum WindowChecks {
         precondition(finder !== right && right.model.isEditing && right.model.pendingEdit.exposure == 0.25)
         precondition(finder.model.total == 2 && finder.model.photo == external)
         finder.model.step(1)
+        finder.model.openInNewWindow?(.photos(PhotoSelection(second)))
+        let clone = owner.active!
         finder.close()
+        clone.model.step(-1)
+        precondition(clone.model.photo == external && !clone.model.accessForAction(at: external).isEmpty)
+        let count = owner.windows.count
+        precondition(owner.openExternal([external]) && owner.windows.count == count && owner.active === clone)
+        clone.close()
         right.model.cancelEditing()
         right.close()
-        precondition(owner.windows.count == 1 && owner.active === left && left.model.selection == first)
+        precondition(owner.windows.count == 1 && owner.active === left && left.model.selection == second)
         left.close()
-        precondition(owner.windows.isEmpty)
+        precondition(owner.windows.isEmpty && file.item(withTitle: "Open in New Window") == nil)
         perform("New Window", in: file)
         precondition(owner.windows.count == 1 && owner.active?.model.photo == nil)
         let reopened = owner.active!.model
@@ -100,6 +121,6 @@ enum WindowChecks {
         precondition(owner.canQuit())
         let resumed = Workspace(library: library, preferences: preferences)
         precondition(resumed.folder == folder && resumed.sort == .filename && resumed.libraryView == .months)
-        print("Window creation, menu routing, folder isolation, Finder requests, drafts and close/reopen passed.")
+        print("Window creation, menu routing, folder isolation, photo sets, Finder grants, drafts and close/reopen passed.")
     }
 }

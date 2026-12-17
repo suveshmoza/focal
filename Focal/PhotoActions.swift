@@ -99,7 +99,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     enum Command: Int {
-        case open, edit, info, favorite, rotateLeft, rotateRight, copyImage, share, export, printPhoto, reveal, rename, trash
+        case open, openInNewWindow, edit, info, favorite, rotateLeft, rotateRight, copyImage, share, export, printPhoto, reveal, rename, trash
     }
 
     // Avoid a catalog read on every toolbar refresh while zooming or resizing.
@@ -160,6 +160,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         if let group = group(), group.selection.primary == url {
             pinned = group
             add(.open, "Open", "photo", "\r", to: menu, target: group)
+            addOpenInNewWindow(to: menu, target: group)
             addSlideshow(to: menu, selection: group.selection)
             addFavorite(to: menu, target: group)
             model.albumActions.addCommands(to: menu, photos: group.selection.urls)
@@ -174,6 +175,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             guard let target = snapshot(), target.url == url else { return nil }
             pinned = target
             if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
+            addOpenInNewWindow(to: menu, target: target)
             openWith.add(to: menu, target: target)
             if model.canPlaySlideshow { addSlideshow(to: menu, selection: PhotoSelection(url)) }
             add(.edit, target.frameIndex == nil ? "Edit" : "Edit Current Frame…",
@@ -198,6 +200,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     func addFavorite(to menu: NSMenu, target: Any? = nil) {
         add(.favorite, "Add to Favorites", "heart", "f", to: menu, target: target)
+    }
+
+    func addOpenInNewWindow(to menu: NSMenu, target: Any? = nil) {
+        add(.openInNewWindow, "Open in New Window", "macwindow.badge.plus", "\r", to: menu, target: target)
     }
 
     // The View menu can start playback even when no photo is selected.
@@ -285,6 +291,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             guard window?.attachedSheet == nil,
                   !((window?.firstResponder as? NSTextView)?.isEditable ?? false) else { return false }
             return canModifyFiles && (command == .trash ? any : single)
+        case .openInNewWindow: return any && model.openInNewWindow != nil && window?.attachedSheet == nil
         case .share, .reveal, .open: return any && !preparing
         case .export:
             let count = (item.representedObject as? Group)?.selection.count ?? (single ? 1 : model.selectedPhotos.count)
@@ -319,6 +326,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         }
         guard let photo = target ?? snapshot() else { return }
         switch command {
+        case .openInNewWindow:
+            model.openInNewWindow?(.photos(PhotoSelection(photo.url)))
         case .open, .edit, .info:
             if model.photo == nil { model.openFromGrid(photo.url) }
             guard model.photo == photo.url else { return }
@@ -339,7 +348,12 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     private func perform(_ command: Command, on group: Group) {
-        guard !model.isEditing, !preparing else { return }
+        guard !model.isEditing else { return }
+        if command == .openInNewWindow {
+            model.openInNewWindow?(.photos(group.selection))
+            return
+        }
+        guard !preparing else { return }
         if command == .favorite {
             toggleFavorites(group.selection.urls)
             return

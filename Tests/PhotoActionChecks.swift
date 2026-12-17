@@ -37,12 +37,19 @@ struct PhotoActionChecks {
         let library = PhotoLibrary(databaseURL: base.appendingPathComponent("db.sqlite"), watchChanges: false)
         let model = Workspace(library: library)
         let actions = model.photoActions
+        var windows = [PhotoSelection]()
+        model.openInNewWindow = { request in
+            guard case .photos(let selection) = request else { preconditionFailure("Expected a photo request") }
+            windows.append(selection)
+        }
         let fileMenu = NSMenu(title: "File")
+        actions.addOpenInNewWindow(to: fileMenu)
         actions.addPrint(to: fileMenu)
         actions.openWith.add(to: fileMenu)
-        func checkFileActions(enabled: Bool) {
+        func checkFileActions(enabled: Bool, canOpen: Bool? = nil) {
             actions.openWith.updateAvailability(in: fileMenu)
             fileMenu.update()
+            precondition(fileMenu.item(withTitle: "Open in New Window")?.isEnabled == (canOpen ?? enabled))
             precondition(fileMenu.item(withTitle: "Print…")?.isEnabled == enabled)
             precondition(fileMenu.item(withTitle: "Open With")?.isEnabled == enabled)
         }
@@ -72,18 +79,23 @@ struct PhotoActionChecks {
         precondition(sharingMenu.items.allSatisfy(\.isEnabled), "A grid photo should allow sharing and export")
         precondition(sharingMenu.items.last?.keyEquivalent == "e" && sharingMenu.items.last?.keyEquivalentModifierMask == [.shift, .command])
         checkMenus(model, selected: selected)
+        precondition(windows == [PhotoSelection(selected), PhotoSelection(selected)],
+                     "The grid and viewer menus must both open the photo they were created for")
         let second = root.appendingPathComponent("Second.png").resolvingSymlinksInPath()
         try png.write(to: second)
         let group = PhotoSelection(urls: [selected, second], primary: second)
         model.selectedPhotos = group
-        checkFileActions(enabled: false)
+        checkFileActions(enabled: false, canOpen: true)
+        fileMenu.performActionForItem(at: fileMenu.indexOfItem(withTitle: "Open in New Window"))
+        precondition(windows.last == group && model.photo == nil && model.selectedPhotos == group)
         rotateMenu.update()
         precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil && actions.hasSelection)
         let menu = actions.contextMenu(for: second)!
         menu.update()
         precondition(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-                     == ["Open", "Play Slideshow", "Add to Favorites", "Add to Album", "Share…", "Export 2 Photos…", "Reveal in Finder", "Move to Trash"])
+                     == ["Open", "Open in New Window", "Play Slideshow", "Add to Favorites", "Add to Album",
+                         "Share…", "Export 2 Photos…", "Reveal in Finder", "Move to Trash"])
         let slideshow = menu.item(withTitle: "Play Slideshow")!
         precondition(slideshow.keyEquivalent == "p" && slideshow.keyEquivalentModifierMask == [.command, .option])
         precondition(slideshow.representedObject as? PhotoSelection == group)
@@ -93,6 +105,9 @@ struct PhotoActionChecks {
         precondition(sharingMenu.items.allSatisfy(\.isEnabled) && sharingMenu.items[1].title == "Export 2 Photos…")
         let batch = try await actions.targets(for: group, access: model.accessForAction(at: selected))
         model.selection = selected
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Open in New Window"))
+        precondition(windows.count == 4 && windows.last == group && model.selectedPhotos == PhotoSelection(selected)
+                     && model.photo == nil, "Keep the clicked group in grid order without changing the source window")
         precondition(batch.map(\.url) == [selected, second])
         precondition(batch.map(\.edit.exposure) == [0.5, 0])
         try await PhotoActions.reveal(batch) { precondition($0 == group.urls) }
@@ -106,6 +121,7 @@ struct PhotoActionChecks {
         precondition(model.selectedPhotos == group)
         model.selection = selected
         model.changeLibraryView(.months)
+        checkFileActions(enabled: false)
         rotateMenu.update()
         precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.contextMenu(for: selected) == nil)
@@ -120,8 +136,12 @@ struct PhotoActionChecks {
         let finderMenu = actions.contextMenu(for: finder.url)!
         finderMenu.update()
         precondition(finderMenu.item(withTitle: "Add to Favorites")?.isEnabled == false)
+        finderMenu.performActionForItem(at: finderMenu.indexOfItem(withTitle: "Open in New Window"))
+        precondition(windows.last == PhotoSelection(finder.url) && model.photo == finder.url && model.needsFolderAccess)
         model.beginEditing()
         checkFileActions(enabled: false)
+        finderMenu.performActionForItem(at: finderMenu.indexOfItem(withTitle: "Open in New Window"))
+        precondition(windows.count == 5, "A pinned command must not act while editing")
         rotateMenu.update()
         precondition(rotateMenu.items.allSatisfy { !$0.isEnabled })
         precondition(actions.snapshot() == nil)
@@ -189,7 +209,8 @@ struct PhotoActionChecks {
         grid.update()
         let commands = grid.items.filter { !$0.isSeparatorItem }
         precondition(commands.allSatisfy { $0.image != nil && $0.isEnabled })
-        precondition(commands.map(\.title) == ["Open", "Open With", "Edit", "Show Info", "Add to Favorites", "Add to Album", "Rotate Left",
+        precondition(commands.map(\.title) == ["Open", "Open in New Window", "Open With", "Edit", "Show Info",
+                                               "Add to Favorites", "Add to Album", "Rotate Left",
                                                "Rotate Right", "Copy Image", "Share…",
                                                "Export Edited Copy…", "Print…", "Rename…", "Reveal in Finder", "Move to Trash"])
         precondition(grid.items.filter(\.isSeparatorItem).count == 4)
@@ -198,7 +219,9 @@ struct PhotoActionChecks {
             guard let photo = $0.representedObject as? PhotoActionTarget else { return false }
             return photo.url == selected && photo.edit.exposure == 0.5
         })
-        precondition(commands.map(\.keyEquivalent) == ["\r", "", "e", "i", "f", "", "l", "l", "c", "", "e", "p", "", "r", "\u{8}"])
+        precondition(commands.map(\.keyEquivalent) == ["\r", "\r", "", "e", "i", "f", "", "l", "l", "c", "", "e", "p", "", "r", "\u{8}"])
+        precondition(grid.item(withTitle: "Open")?.keyEquivalentModifierMask == [])
+        precondition(grid.item(withTitle: "Open in New Window")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Print…")?.keyEquivalentModifierMask == .command)
         precondition(grid.item(withTitle: "Add to Favorites")?.keyEquivalentModifierMask == [])
         precondition(grid.item(withTitle: "Rotate Left")?.keyEquivalentModifierMask == .command)
@@ -207,6 +230,8 @@ struct PhotoActionChecks {
         precondition(grid.item(withTitle: "Reveal in Finder")?.keyEquivalentModifierMask == .command)
         precondition(model.photo == nil)
         model.selection = nil
+        grid.performActionForItem(at: grid.indexOfItem(withTitle: "Open in New Window"))
+        precondition(model.photo == nil && model.selection == nil)
         grid.performActionForItem(at: grid.indexOfItem(withTitle: "Rotate Left"))
         precondition(model.photo == nil && model.library.savedEdit(for: selected).geometry == [.rotateLeft])
         model.undo()
@@ -214,7 +239,9 @@ struct PhotoActionChecks {
         precondition(model.photo == selected && model.isShowingInfo)
         let viewer = actions.contextMenu(for: selected)!
         precondition(viewer.item(withTitle: "Open") == nil)
-        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 14)
+        precondition(viewer.items.filter { !$0.isSeparatorItem }.count == 15)
+        viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Open in New Window"))
+        precondition(model.photo == selected && model.isShowingInfo)
         precondition(viewer.item(withTitle: "Open With")?.submenu != nil && viewer.item(withTitle: "Print…") != nil)
         viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Rotate Right"))
         precondition(model.edit.geometry == [.rotateRight] && model.isShowingInfo)

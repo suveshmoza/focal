@@ -26,6 +26,10 @@ func checkAlbumActions(_ base: URL, png: Data) async throws {
     let library = PhotoLibrary(databaseURL: root.appendingPathComponent("Albums.sqlite"), watchChanges: false)
     let model = Workspace(library: library, preferences: preferences)
     let actions = model.albumActions
+    var opened: PhotoSelection?
+    model.openInNewWindow = { request in
+        if case .photos(let selection) = request { opened = selection }
+    }
     func settle() async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + 8
         while library.isIndexing || actions.isUpdating || model.fileOperations.isBusy || (model.total == 1 && model.photo == first && !model.browsingGrid) {
@@ -101,6 +105,9 @@ func checkAlbumActions(_ base: URL, png: Data) async throws {
     precondition(file.item(withTitle: "New Album…")?.isEnabled == false && file.item(withTitle: "Add to Album")?.isEnabled == false)
     model.cancelEditing()
     let viewer = model.photoActions.contextMenu(for: first)!
+    viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Open in New Window"))
+    precondition(opened == PhotoSelection(first) && model.selectedAlbum == coast && model.photo == first
+                 && model.total == 2, "Opening an album photo in a separate window must leave the source intact")
     viewer.performActionForItem(at: viewer.indexOfItem(withTitle: "Remove from Album"))
     try await settle()
     precondition(model.photo == second && model.total == 1 && model.libraryCount == 1 && model.canUndo)

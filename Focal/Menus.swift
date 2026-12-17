@@ -73,6 +73,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         recent.submenu = (model?.recents ?? recentWithoutWindow).menu { [weak owner] in
             owner?.presentLibrary().model
         }
+        model?.photoActions.addOpenInNewWindow(to: file)
         model?.photoActions.openWith.add(to: file)
         add(.add, "Add Folder…", to: file, key: "o", modifiers: [.command,.shift])
         if let model {

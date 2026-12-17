@@ -44,8 +44,12 @@ final class ViewingPreferences: ObservableObject {
 
 @MainActor
 final class Workspace: ObservableObject {
+    enum WindowRequest {
+        case photos(PhotoSelection)
+    }
+    var openInNewWindow: ((WindowRequest) -> Void)?
     weak var window: NSWindow?
-    var hostWindow: NSWindow? { window ?? NSApp.mainWindow }
+    var hostWindow: NSWindow? { window ?? (openInNewWindow == nil ? NSApp.mainWindow : nil) }
 
     let library: PhotoLibrary
     lazy var photoActions = PhotoActions(model: self)
@@ -606,7 +610,9 @@ final class Workspace: ObservableObject {
         prefetchNeighbors()
     }
 
-    func configureWindow(from source: Workspace) {
+    // Called only on a fresh workspace. Share file leases but copy the navigation
+    // state so closing or moving either window cannot redirect its neighbor.
+    func configureWindow(from source: Workspace, request: WindowRequest?) {
         sort = source.sort
         ascending = source.ascending
         showLibrarySidebar = source.showLibrarySidebar
@@ -615,6 +621,36 @@ final class Workspace: ObservableObject {
         favoritesOnly = source.favoritesOnly
         libraryView = source.libraryView
         preferredLibraryView = source.preferredLibraryView
+        guard let request else { return }
+        libraryView = .allPhotos
+        preferredLibraryView = .allPhotos
+        switch request {
+        case .photos(let selection):
+            guard let target = selection.primary else { return }
+            searchInput = source.searchText
+            searchText = source.searchText
+            filters = source.filters
+            if source.photo == target {
+                origin = source.origin
+                selectedPhotos = source.selectedPhotos
+                siblings = source.siblings
+                position = source.position
+                total = source.total
+                fileGrants = source.fileGrants
+                folderGrant = source.folderGrant
+                sessionGrants = source.sessionGrants
+                needsFolderAccess = source.needsFolderAccess
+                show(target)
+                if case .finder = origin, !needsFolderAccess, siblings.count == 1 {
+                    listSiblings(of: target)
+                } else {
+                    prefetchNeighbors()
+                }
+            } else {
+                selectedPhotos = selection
+                openFromGrid(target)
+            }
+        }
     }
 
     func browseParent() {

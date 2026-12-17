@@ -62,12 +62,16 @@ final class WindowCoordinator {
     }
 
     @discardableResult
-    func newWindow() -> FocalWindow {
-        let previous = active
+    func newWindow(from source: FocalWindow? = nil, request: Workspace.WindowRequest? = nil) -> FocalWindow {
+        let previous = source ?? active
         let model = Workspace(library: library, viewing: viewing)
-        if let previous { model.configureWindow(from: previous.model) }
+        if let previous { model.configureWindow(from: previous.model, request: request) }
         let controller = FocalWindow(model: model, relativeTo: previous?.window)
         controller.coordinator = self
+        model.openInNewWindow = { [weak self, weak controller] request in
+            guard let self, let controller, windows.contains(controller) else { return }
+            newWindow(from: controller, request: request)
+        }
         windows.append(controller)
         commands.bind(controller)
         controller.present()
