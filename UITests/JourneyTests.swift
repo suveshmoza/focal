@@ -43,6 +43,26 @@ final class JourneyTests: FocalCase {
         ready(window.buttons["Bay 2.png"])
     }
 
+    func testFilmstripClicks() {
+        launch("filmstrip")
+        ready(window.buttons["Shot 1.png"])
+        open()
+        command("s", modifiers: [.command, .option])
+        let strip = window.collectionViews["Filmstrip"]
+        ready(strip)
+        let center = window.frame.midX
+        // Cross the initial viewport and the 32-item page boundary in both directions.
+        for name in ["Cape.png", "Reef.png", "Shot 8.png", "Shot 16.png", "Shot 24.png",
+                     "Shot 32.png", "Shot 24.png", "Shot 16.png"] {
+            let tile = strip.buttons[name]
+            ready(tile)
+            // Exercise mouse hit testing, independently of the accessibility press action.
+            tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            ready(window.staticTexts[name])
+            wait("Filmstrip did not center \(name)") { abs(tile.frame.midX - center) <= 1 }
+        }
+    }
+
     private func changeExposure() {
         command("e")
         ready(window.staticTexts["Exposure"])

@@ -88,6 +88,12 @@ enum FocalUITestScene {
             let photos = ["Bay 2.png", "Bay 10.png", "Cape.png", "Côte.png", "Island.png", "Lagoon.png", "Pier.png",
                           "Reef.png"].map { directory.appendingPathComponent($0) }
             for (i, url) in photos.enumerated() { try draw(url, index: i) }
+            if scene == "filmstrip" {
+                for i in 1...32 {
+                    let url = directory.appendingPathComponent("Shot \(i).png")
+                    try FileManager.default.copyItem(at: photos[i % photos.count], to: url)
+                }
+            }
             if scene == "media" {
                 let id = UUID().uuidString
                 try VideoFixture.writeStill(directory.appendingPathComponent("Beach.jpg"), identifier: id)

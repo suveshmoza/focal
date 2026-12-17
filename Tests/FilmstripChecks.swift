@@ -78,6 +78,23 @@ func checkFilmstrip() async throws {
     precondition(tile(0)?.thumbnail?.width == 16 && tile(0)?.thumbnail?.height == 32)
     precondition(strip.numberOfItems(inSection: 0) == count && strip.visibleItems().count < 30)
     let scroll = strip.enclosingScrollView!
+    func checkVisibleTiles() {
+        precondition(scroll.contentSize == scroll.bounds.size, "Scrollbars displaced the filmstrip")
+        for case let tile as GridPhotoTile in strip.visibleItems() {
+            let f = tile.view.frame
+            let center = CGPoint(x: f.midX, y: f.midY)
+            guard strip.visibleRect.contains(center), let path = strip.indexPath(for: tile) else { continue }
+            precondition(strip.indexPathForItem(at: center) == path, "Visible thumbnail outside the click area")
+        }
+    }
+    for index in [6, 31, 34, 28, 0] {
+        model.jump(to: index)
+        try await wait("Missing filmstrip selection at \(index)") {
+            if strip.selectionIndexes == IndexSet(integer: index) { checkVisibleTiles() }
+            return selected(index)
+        }
+        checkVisibleTiles()
+    }
     func wheel(_ vertical: Int32, horizontal: Int32 = 0, phase: CGScrollPhase? = nil) {
         let event = CGEvent(scrollWheelEvent2Source: nil, units: phase == nil ? .line : .pixel, wheelCount: 2,
                             wheel1: vertical, wheel2: horizontal, wheel3: 0)!
@@ -125,11 +142,13 @@ func checkFilmstrip() async throws {
     try await wait("A distant jump didn't center its thumbnail") { selected(count - 10) }
     for _ in 0..<16 { model.step(1) }
     try await wait("Rapid navigation missed the last thumbnail") { selected(count - 1) }
+    checkVisibleTiles()
     precondition(model.selection == url(count - 1) && strip.visibleItems().count < 30)
     wheel(-1)
     precondition(model.position == count - 1 && selected(count - 1), "Scrolling should stop at the last photo")
     window.setContentSize(NSSize(width: 280, height: Filmstrip.height))
     try await wait("Resizing hid the selected thumbnail") { strip.visibleRect.width <= 280 && selected(count - 1) }
+    checkVisibleTiles()
     model.jump(to: 0, matching: url(1))
     precondition(model.position == count - 1, "A stale thumbnail navigated to a different file")
     model.jump(to: 0)

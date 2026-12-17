@@ -35,7 +35,7 @@ private struct StripContent: NSViewRepresentable {
 
 // Each photo has a fixed scroll destination. Expanding the space between
 // thumbnail boundaries keeps gaps and hit targets aligned at every scale.
-private final class StripLayout: NSCollectionViewLayout {
+private final class StripLayout: NSCollectionViewFlowLayout {
     static let pitch: CGFloat = 48
     private static let gap: CGFloat = 5
     private var count = 0
@@ -120,11 +120,21 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         strip.isSelectable = true
         strip.allowsEmptySelection = false
         strip.setAccessibilityLabel("Filmstrip")
+        // AppKit sizes the document for a vertical grid by default. The full
+        // horizontal extent must be inside its bounds for native hit testing.
+        row.scrollDirection = .horizontal
         strip.collectionViewLayout = row
         strip.register(GridPhotoTile.self, forItemWithIdentifier: GridPhotoTile.reuse)
         strip.dataSource = self
         strip.delegate = self
         documentView = strip
+    }
+
+    // A flow layout tries to install a scrollbar. The strip itself is the
+    // scrubber, and a legacy scrollbar would take space from its thumbnails.
+    override var hasHorizontalScroller: Bool {
+        get { false }
+        set {}
     }
 
     required init?(coder: NSCoder) { nil }
