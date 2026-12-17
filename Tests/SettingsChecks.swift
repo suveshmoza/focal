@@ -41,6 +41,10 @@ func checkSettings() async throws {
             $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY
         }
     }
+    func toggle(_ control: NSSwitch) {
+        control.state = control.state == .on ? .off : .on
+        precondition(control.sendAction(control.action, to: control.target))
+    }
     func expectSwitches(_ states: [NSControl.StateValue]) async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + 3
         repeat {
@@ -51,7 +55,12 @@ func checkSettings() async throws {
         let actual = controls().map(\.state.rawValue)
         throw CatalogError(message: "Expected settings \(states.map(\.rawValue)), got \(actual)")
     }
-    try await expectSwitches([.on, .off, .on, .on])
+    try await expectSwitches([.off, .on, .off, .on, .on])
+    // Opting in is local to this preferences suite.
+    toggle(controls()[0])
+    precondition(model.viewing.showsMenuBarItem && preferences.bool(forKey: "showsMenuBarItem"))
+    let isolated = UserDefaults(suiteName: name + "-isolated")!
+    precondition(!ViewingPreferences(isolated).showsMenuBarItem)
     let deadline = Date().addingTimeInterval(3)
     while settings.cache.state == .measuring && Date() < deadline {
         try await Task.sleep(for: .milliseconds(10))
@@ -65,10 +74,7 @@ func checkSettings() async throws {
     await settings.cache.refresh()
     precondition(rebuilt.height == 48 && settings.cache.state == .ready(size))
     // Toggle the filmstrip and camera details in Settings.
-    for control in controls()[1...2] {
-        control.state = control.state == .on ? .off : .on
-        precondition(control.sendAction(control.action, to: control.target))
-    }
+    for control in controls()[2...3] { toggle(control) }
     precondition(model.showsFilmstrip)
     let panel = NSSavePanel()
     let export = ExportAccessory(panel: panel, preferences: preferences)
@@ -79,15 +85,21 @@ func checkSettings() async throws {
     export.location.state = .off
     export.quality.integerValue = 81
     precondition(export.acceptOptions()?.quality == 81)
-    try await expectSwitches([.off, .on, .off, .off])
+    try await expectSwitches([.on, .off, .on, .off, .off])
+    // Simulate a separate menu bar removal event once the form has
+    // rendered its enabled state. The open Settings switch must follow it.
+    model.viewing.showsMenuBarItem = false
+    try await expectSwitches([.off, .off, .on, .off, .off])
+    precondition(!ViewingPreferences(preferences).showsMenuBarItem)
+    toggle(controls()[0])
     settings.close()
     model.showsFilenames = true
     settings.window?.orderBack(nil)
     precondition(settings.window === window)
-    try await expectSwitches([.on, .on, .off, .off])
+    try await expectSwitches([.on, .on, .on, .off, .off])
 
     let restored = Workspace(library: library, preferences: preferences)
-    precondition(restored.showsFilenames && restored.showsFilmstrip)
+    precondition(restored.viewing.showsMenuBarItem && restored.showsFilenames && restored.showsFilmstrip)
     let next = ExportAccessory(panel: panel, preferences: restored.preferences)
     precondition(next.quality.integerValue == 81 && next.camera.state == .off && next.location.state == .off)
     print("Settings window, live preferences, export defaults and relaunch checks passed.")

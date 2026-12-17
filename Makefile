@@ -64,7 +64,7 @@ $(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift Tests/SharingCheck
 $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/windows: $(WORKSPACE) Focal/Application.swift Focal/Menus.swift Focal/LibraryViews.swift Focal/PhotoTimeline.swift Focal/PhotoTransition.swift Focal/PhotoInfo.swift Focal/WelcomeView.swift Focal/Grid.swift Focal/GridLayout.swift Tests/WindowChecks.swift | $(CHECKS)
+$(CHECKS)/windows: $(WORKSPACE) Focal/Application.swift Focal/Menus.swift Focal/FocalMenuBar.swift Focal/LibraryViews.swift Focal/PhotoTimeline.swift Focal/PhotoTransition.swift Focal/PhotoInfo.swift Focal/WelcomeView.swift Focal/Grid.swift Focal/GridLayout.swift Tests/WindowChecks.swift Tests/MenuBarChecks.swift | $(CHECKS)
 	$(SWIFTC) -D FOCAL_WINDOW_CHECKS $^ -o $@
 
 $(CHECKS)/grid: $(LIBRARY) $(IMAGE) $(GRID) Tests/GridChecks.swift | $(CHECKS)

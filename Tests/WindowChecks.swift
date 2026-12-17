@@ -133,6 +133,7 @@ enum WindowChecks {
         precondition(owner.windows.count == 1 && owner.active === left && left.model.selection == second)
         left.close()
         precondition(owner.windows.isEmpty && file.item(withTitle: "Open in New Window") == nil)
+        try await checkMenuBar(owner: owner)
         perform("New Window", in: file)
         precondition(owner.windows.count == 1 && owner.active?.model.photo == nil)
         let reopened = owner.active!.model

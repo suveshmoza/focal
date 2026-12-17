@@ -20,6 +20,10 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         self.owner = owner
     }
 
+    func showSettings() {
+        settings.present()
+    }
+
     func install() {
         let bar = NSMenu()
         NSApp.mainMenu = bar
@@ -236,7 +240,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         guard let action = Action(rawValue: item.tag) else { return }
         switch action {
         case .newWindow: owner.newWindow()
-        case .settings: settings.present()
+        case .settings: showSettings()
         case .open: owner.presentLibrary().model.choosePhoto()
         case .add: owner.presentLibrary().model.chooseFolders()
         case .undo where editingText != nil: editingText?.undoManager?.undo()

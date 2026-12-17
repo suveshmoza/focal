@@ -26,7 +26,9 @@ final class SettingsWindow: NSWindowController {
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        window.setContentSize(host.view.fittingSize)
+        // The grouped form scrolls when the full set of controls won't fit.
+        let available = NSScreen.main.map { window.contentRect(forFrameRect: $0.visibleFrame).height }
+        window.setContentSize(NSSize(width: 448, height: min(688, available ?? 688)))
         window.center()
         super.init(window: window)
     }
@@ -66,6 +68,9 @@ private struct SettingsForm: View {
 
     var body: some View {
         Form {
+            Section("General") {
+                Toggle("Show Focal in the menu bar", isOn: $model.showsMenuBarItem)
+            }
             Section {
                 LabeledContent("Thumbnail size") {
                     HStack {
@@ -106,7 +111,6 @@ private struct SettingsForm: View {
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)
-        .frame(width: 448, height: 596)
     }
 }
 

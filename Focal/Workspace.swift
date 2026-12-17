@@ -19,6 +19,9 @@ enum LibraryView: Int, CaseIterable {
 @MainActor
 final class ViewingPreferences: ObservableObject {
     let preferences: UserDefaults
+    @Published var showsMenuBarItem: Bool {
+        didSet { preferences.set(showsMenuBarItem, forKey: "showsMenuBarItem") }
+    }
     @Published var cellSize: Double {
         didSet { preferences.set(cellSize, forKey: "thumbnailSize") }
     }
@@ -34,6 +37,7 @@ final class ViewingPreferences: ObservableObject {
 
     init(_ preferences: UserDefaults) {
         self.preferences = preferences
+        showsMenuBarItem = preferences.bool(forKey: "showsMenuBarItem")
         let size = preferences.double(forKey: "thumbnailSize")
         cellSize = size > 0 ? min(256, max(100, size)) : 164
         showsFilenames = preferences.object(forKey: "showsFilenames") as? Bool ?? true
@@ -501,12 +505,17 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func choosePhoto() {
+    static func openPhotosPanel() -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.title = "Open Photos"
         panel.allowsMultipleSelection = true
         panel.prompt = "Open"
         panel.allowedContentTypes = SupportedPhotoFiles.contentTypes
+        return panel
+    }
+
+    func choosePhoto() {
+        let panel = Self.openPhotosPanel()
         present(panel) { [weak self] in
             self?.openExternal(panel.urls)
         }

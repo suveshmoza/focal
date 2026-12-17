@@ -19,12 +19,14 @@ enum FocalApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var windows = WindowCoordinator(library: PhotoLibrary())
+    private var menuBar: FocalMenuBar?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         windows.commands.install()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        menuBar = FocalMenuBar(owner: windows)
         if windows.active == nil { windows.newWindow() }
     }
 
