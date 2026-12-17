@@ -1,0 +1,34 @@
+name: Local-install candidate
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      FOCAL_DMG_STYLE: plain
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: make release-check
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: candidate-evidence
+          include-hidden-files: true
+          retention-days: 14
+          path: |
+            dist/release-report.md
+            .build/quality/performance/results.json
+            .build/ui/results/*/Focal.xcresult
+            .build/ui/results/*/*.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Focal-macOS
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
