@@ -99,3 +99,7 @@ dmg: app
 .PHONY: ui-check visual-check visual-record accessibility-check
 ui-check visual-check visual-record accessibility-check:
 	bash Scripts/ui-tests.sh $@
+
+.PHONY: address thread analyze
+address thread analyze:
+	bash Scripts/diagnostics.sh $@
