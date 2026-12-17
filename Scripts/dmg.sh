@@ -41,14 +41,17 @@ verify() {
     local archs
     archs=" $(lipo -archs "$1/Contents/MacOS/Focal") "
     [[ $archs == *" arm64 "* && $archs == *" x86_64 "* ]]
-    codesign --display --xml --entitlements - "$1" > "$work/entitlements.plist"
-    python3 - "$work/entitlements.plist" <<'VERIFY'
+    local arch
+    for arch in arm64 x86_64; do
+        codesign --display --architecture "$arch" --xml --entitlements - "$1" > "$work/entitlements.plist"
+        python3 - "$work/entitlements.plist" <<'VERIFY'
 import plistlib, sys
 with open(sys.argv[1], "rb") as signed, open("Config/Focal.entitlements", "rb") as source:
     actual = plistlib.load(signed)
     if actual.get("com.apple.security.app-sandbox") is not True or actual != plistlib.load(source):
         sys.exit("Unexpected app entitlements")
 VERIFY
+    done
     plutil -extract CFBundleDocumentTypes xml1 -o - "$1/Contents/Info.plist" > "$work/types.plist"
     plutil -extract CFBundleDocumentTypes xml1 -o - Config/Info.plist > "$work/original.plist"
     cmp "$work/original.plist" "$work/types.plist"
