@@ -23,6 +23,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Feature | How to use it | Shortcut |
 | --- | --- | --- |
 | Settings | Choose **Focal → Settings…** to change thumbnail size, filenames, viewer background, filmstrip visibility, and export defaults. | <kbd>⌘,</kbd> |
+| Thumbnail cache | In **Settings → Library**, check the space used by thumbnails or click **Clear Cache**. Focal rebuilds thumbnails as you browse. Your photos and saved edits stay intact. | — |
 | Photo library | Click **Add Folder…** to include a folder and its subfolders. Focal remembers your last folder or album, date view, sidebar visibility, and thumbnail size. | <kbd>⇧⌘O</kbd> |
 | Camera RAW | Open a RAW file from a camera supported by your Mac. Look for the **RAW** badge in the grid or choose **View → Filter → File Format → RAW**. | — |
 | Albums | Select photos and choose **File → New Album…**. Drag photos from other folders onto the album in the sidebar, or right-click them and choose **Add to Album**. | <kbd>⌘N</kbd> |
