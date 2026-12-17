@@ -23,6 +23,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Feature | How to use it | Shortcut |
 | --- | --- | --- |
 | Settings | Choose **Focal → Settings…** to change thumbnail size, filenames, viewer background, filmstrip visibility, and export defaults. | <kbd>⌘,</kbd> |
+| Menu bar | Turn on **Show Focal in the menu bar** in **Settings → General**. Click the Focal icon to bring back a window, open photos, or revisit up to five recent photos. The icon stays available while Focal is running, even with all windows closed. | — |
 | Thumbnail cache | In **Settings → Library**, check the space used by thumbnails or click **Clear Cache**. Focal rebuilds thumbnails as you browse. Your photos and saved edits stay intact. | — |
 | Multiple windows | Choose **File → New Window** to browse independently. Right-click a sidebar item or photo selection and choose **Open in New Window** to open it alongside the current view. | <kbd>⌥⌘N</kbd> new window · <kbd>⌘Return</kbd> open selection |
 | Photo library | Click **Add Folder…** to include a folder and its subfolders. Focal remembers your last folder or album, date view, sidebar visibility, and thumbnail size. | <kbd>⇧⌘O</kbd> |
@@ -46,7 +47,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Viewer background | Choose **View → Viewer Background** to use the system color, black, gray, or white behind a photo. | — |
 | Open photos | Open several files to browse just those photos in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |
 | Open With | Right-click one photo and choose **Open With**. Open the original in another app or save a full-resolution PNG with your edits and open that copy. | — |
-| Open Recent | Choose **File → Open Recent** to revisit a photo, including one you reached with the arrow keys. | — |
+| Open Recent | Choose **File → Open Recent** to revisit a photo, including one you reached with the arrow keys. **Clear Menu** clears the history in both menus. | — |
 | Rename | Choose **File → Rename…** and enter a new name. Focal keeps the extension and your edits. | — |
 | Move to Trash | Confirm the selected originals, or cancel to leave them in place. Use Undo to restore them during the same session. | <kbd>⌘⌫</kbd> · <kbd>⌘Z</kbd> |
 | Zoom and pan | Pinch or use the zoom slider. Drag to pan while zoomed in. | <kbd>⌘+</kbd> <kbd>⌘−</kbd> |
