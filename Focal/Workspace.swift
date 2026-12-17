@@ -695,12 +695,17 @@ final class Workspace: ObservableObject {
     private func listSiblings(of target: URL) {
         listing?.cancel()
         let directory = target.deletingLastPathComponent()
+        let access = accessForAction(at: target)
         let task = Task.detached(priority: .userInitiated) { () throws -> [URL] in
-            let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            defer { withExtendedLifetime(access) {} }
+            let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+            let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys),
+                                                                    options: [.skipsHiddenFiles, .skipsPackageDescendants])
             return try entries.compactMap { url -> URL? in
                 try Task.checkCancellation()
                 guard SupportedPhotoFiles.contains(url),
-                      (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+                      let file = try? url.resourceValues(forKeys: keys),
+                      file.isRegularFile == true, file.isSymbolicLink != true else { return nil }
                 // Directory enumeration can return a /private alias for a
                 // catalog path. Keep sibling actions on the same library key.
                 return directory.appendingPathComponent(url.lastPathComponent, isDirectory: false)
