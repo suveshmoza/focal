@@ -130,6 +130,23 @@ enum WindowChecks {
         owner.didActivate(right)
         right.model.beginEditing()
         right.model.updateEdit(PhotoEdit(exposure: 0.25))
+        right.present()
+
+        // AppKit synchronizes toolbars that share an identifier. A new
+        // library window must leave the draft's Done and Cancel controls intact.
+        let editorToolbar = right.window!.toolbar!
+        let editorItems = editorToolbar.items.map(\.itemIdentifier.rawValue)
+        precondition(editorItems.contains("cancel") && editorItems.contains("done"))
+        perform("New Window", in: file)
+        let extra = owner.active!
+        let libraryToolbar = extra.window!.toolbar!
+        precondition(libraryToolbar.identifier != editorToolbar.identifier)
+        precondition(libraryToolbar.items.contains { $0.itemIdentifier.rawValue == "libraryView" })
+        precondition(editorToolbar.items.map(\.itemIdentifier.rawValue) == editorItems)
+        extra.close()
+        precondition(editorToolbar.isVisible && editorToolbar.items.map(\.itemIdentifier.rawValue) == editorItems)
+        owner.didActivate(right)
+
         precondition(owner.openExternal([external, second]))
         let finder = owner.active!
         precondition(finder !== right && right.model.isEditing && right.model.pendingEdit.exposure == 0.25)

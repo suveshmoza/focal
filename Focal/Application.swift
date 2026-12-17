@@ -223,7 +223,10 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.toolbarStyle = .unified
         window.delegate = self
-        let toolbar = NSToolbar(identifier: "FocalWindowToolbar")
+        // Sharing a toolbar identifier synchronizes items across windows.
+        // Each window can be in a different mode, including an active edit.
+        let toolbarID = NSToolbar.Identifier("FocalWindowToolbar-\(UUID().uuidString)")
+        let toolbar = NSToolbar(identifier: toolbarID)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
