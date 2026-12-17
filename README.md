@@ -24,6 +24,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | --- | --- | --- |
 | Settings | Choose **Focal → Settings…** to change thumbnail size, filenames, viewer background, filmstrip visibility, and export defaults. | <kbd>⌘,</kbd> |
 | Thumbnail cache | In **Settings → Library**, check the space used by thumbnails or click **Clear Cache**. Focal rebuilds thumbnails as you browse. Your photos and saved edits stay intact. | — |
+| Multiple windows | Choose **File → New Window** to browse independently. Right-click a sidebar item or photo selection and choose **Open in New Window** to open it alongside the current view. | <kbd>⌥⌘N</kbd> new window · <kbd>⌘Return</kbd> open selection |
 | Photo library | Click **Add Folder…** to include a folder and its subfolders. Focal remembers your last folder or album, date view, sidebar visibility, and thumbnail size. | <kbd>⇧⌘O</kbd> |
 | Camera RAW | Open a RAW file from a camera supported by your Mac. Look for the **RAW** badge in the grid or choose **View → Filter → File Format → RAW**. | — |
 | Albums | Select photos and choose **File → New Album…**. Drag photos from other folders onto the album in the sidebar, or right-click them and choose **Add to Album**. | <kbd>⌘N</kbd> |
@@ -62,6 +63,8 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Reveal in Finder | Choose **File → Reveal in Finder** to locate the selected originals. | <kbd>⌘R</kbd> |
 
 Focal may ask for folder access before renaming or moving files. Removing a folder from the library leaves its files in place. If Undo can’t restore a photo, open Trash in Finder and choose **File → Put Back**.
+
+Each window keeps its own search, selection, zoom, and editing session. All windows share the library, saved edits, and display preferences. If you edit the same photo in two windows, Focal asks before replacing changes saved in the other window.
 
 For animations, **Copy Image**, **Print**, and **Export Current Frame…** use the frame on screen. Grid actions and batch exports use the first frame. Sharing or dragging an animation sends the original file. To rotate a frame, save it with **Edit Current Frame…** first.
 
