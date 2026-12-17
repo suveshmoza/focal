@@ -17,6 +17,30 @@ struct LibraryChecks {
         }
     }
 
+    static func windowQueries(_ url: URL) throws {
+        let db = try LibraryDatabase(path: url.path)
+        let left = LibraryQuery(search: "trip", sort: .filename, ascending: true)
+        let right = LibraryQuery(search: "trip", sort: .filename, ascending: false)
+        // Distinct synthetic results on an empty catalog prove that alternating
+        // windows reuse prepared lists rather than rescanning on every switch.
+        let stamp = try db.revision()
+        db.cache([1, 2], for: left, at: stamp)
+        db.cache([2, 1], for: right, at: stamp)
+        try require(try db.count(in: left) == 2 && db.count(in: right) == 2, "Window queries evicted each other")
+
+        try db.exec("""
+            INSERT INTO photos(path,filename,nameOrder,modified) VALUES
+                ('/a.jpg','trip-a.jpg','a',1), ('/b.jpg','trip-b.jpg','b',2), ('/c.jpg','trip-c.jpg','c',3);
+            """)
+        try require(try db.count(in: left) == 3 && db.count(in: right) == 3, "Local writes left stale window results")
+        try require(try db.page(in: left, offset: 0, limit: 1).first?.url.path == "/a.jpg" &&
+                    db.index(of: "/a.jpg", in: right) == 2, "Window sort directions interfered")
+        let writer = try LibraryDatabase(path: url.path, createSchema: false)
+        try writer.exec("DELETE FROM photos WHERE path='/a.jpg'")
+        try require(try db.count(in: right) == 2 && db.index(of: "/b.jpg", in: left) == 0,
+                    "Background changes did not invalidate all window results")
+    }
+
     static func largeCatalog(_ url: URL) throws {
         let db = try LibraryDatabase(path: url.path)
         let folder = UUID()
@@ -477,6 +501,7 @@ struct LibraryChecks {
         try await queryAndMoves(base)
         try await albums(base)
         try await periodBoundaries(base.appendingPathComponent("periods.sqlite"))
+        try windowQueries(base.appendingPathComponent("window-queries.sqlite"))
         try largeCatalog(base.appendingPathComponent("large.sqlite"))
         if CommandLine.arguments.contains("--events") {
             let watched = PhotoLibrary(databaseURL: base.appendingPathComponent("watch.sqlite"))

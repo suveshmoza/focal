@@ -100,7 +100,10 @@ final class LibraryDatabase {
         let changes: Int
     }
 
-    private var matchCache: (query: LibraryQuery, revision: Revision, ids: [Int])?
+    // Keep recent window queries hot without retaining photos. Bound the
+    // backing arrays, including spare capacity, to 8 MiB per connection.
+    private static let matchCapacity = 8 * 1024 * 1024 / MemoryLayout<Int>.stride
+    private var matchCache: [(query: LibraryQuery, revision: Revision, ids: [Int])] = []
 
     // Each connection stays on its owning queue. WAL lets the grid read during scans.
     init(path: String, createSchema: Bool = true) throws {
@@ -334,15 +337,21 @@ final class LibraryDatabase {
     }
 
     func cache(_ ids: [Int], for selection: LibraryQuery, at revision: Revision) {
-        matchCache = (selection, revision, ids)
+        matchCache.removeAll { $0.revision != revision || $0.query == selection }
+        guard ids.capacity <= Self.matchCapacity else { return }
+        matchCache.append((selection, revision, ids))
+        while matchCache.count > 4 || matchCache.reduce(0, { $0 + $1.ids.capacity }) > Self.matchCapacity {
+            matchCache.removeFirst()
+        }
     }
 
-    // Cache only row IDs for one filtered result. This avoids repeatedly
-    // scanning filenames and memberships as a user scrolls or presses arrows.
     private func matches(_ selection: LibraryQuery) throws -> [Int]? {
         guard selection.isFiltered else { return nil }
         let stamp = try revision()
-        if let cache = matchCache, cache.query == selection, cache.revision == stamp { return cache.ids }
+        if let index = matchCache.firstIndex(where: { $0.query == selection && $0.revision == stamp }) {
+            if index != matchCache.count - 1 { matchCache.append(matchCache.remove(at: index)) }
+            return matchCache.last?.ids
+        }
         let ids = try matchIDs(in: selection)
         cache(ids, for: selection, at: stamp)
         return ids
