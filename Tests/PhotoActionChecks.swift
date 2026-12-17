@@ -133,7 +133,7 @@ struct PhotoActionChecks {
         try await PhotoActions.reveal(finder) { precondition($0 == finder.url) }
         try await PhotoActions.reveal(grid) { precondition($0 == selected) }
         try fm.removeItem(at: external)
-        try await checkClipboard(actions, grid: grid, missing: finder)
+        try await checkClipboard(actions, otherWindow: Workspace(library: library), grid: grid, missing: finder)
         do {
             try await PhotoActions.reveal(finder) { _ in preconditionFailure("Revealed a missing file") }
             preconditionFailure("Missing file should report an error")
@@ -367,7 +367,8 @@ struct PhotoActionChecks {
         precondition((try? Data(contentsOf: url)) == original)
     }
 
-    static func checkClipboard(_ actions: PhotoActions, grid: PhotoActionTarget, missing: PhotoActionTarget) async throws {
+    static func checkClipboard(_ actions: PhotoActions, otherWindow: Workspace,
+                               grid: PhotoActionTarget, missing: PhotoActionTarget) async throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         board.setString("keep this", forType: .string)
@@ -378,7 +379,7 @@ struct PhotoActionChecks {
         precondition(board.string(forType: .string) == "keep this")
 
         let superseded = actions.startCopy(grid, to: board)
-        let latest = actions.startCopy(grid, to: board)
+        let latest = otherWindow.photoActions.startCopy(grid, to: board)
         do {
             try await superseded.value
             preconditionFailure("Obsolete copy succeeded")

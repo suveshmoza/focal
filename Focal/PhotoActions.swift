@@ -30,7 +30,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     private var preparing = false
-    private var copyTask: Task<Void, Error>?
+    // A newer copy in any window must supersede an in-flight clipboard render.
+    private static var copyTask: Task<Void, Error>?
     private var favoriteLookup: Task<Void, Never>?
     private var favoriteGroup: (urls: [URL], revision: Int, all: Bool)?
     private var favoritePhoto: (url: URL, revision: Int, status: Bool?)?
@@ -416,7 +417,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     // Another copy, even one made in another app, takes precedence over a slow render.
     func startCopy(_ target: PhotoActionTarget, to pasteboard: NSPasteboard) -> Task<Void, Error> {
-        copyTask?.cancel()
+        Self.copyTask?.cancel()
         let revision = pasteboard.changeCount
         let operation = Task {
             defer { withExtendedLifetime(target) {} }
@@ -428,7 +429,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 throw CatalogError(message: "The clipboard could not accept this image.")
             }
         }
-        copyTask = operation
+        Self.copyTask = operation
         return operation
     }
 
