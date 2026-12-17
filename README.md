@@ -41,6 +41,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Select photos | Command-click individual photos or Shift-click a range. | <kbd>⌘A</kbd> selects all results |
 | Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
 | Videos | Open a thumbnail with a video badge. Use the player to play, pause, scrub, or adjust volume. Choose **View → Filter → File Format → Video** to see standalone clips. | <kbd>Space</kbd> plays or pauses |
+| Live Photos | Click **Live** to play the motion clip and return to the still. Choose **View → Filter → File Format → Live Photos** to find pairs. | <kbd>Space</kbd> plays or stops |
 | Animated GIF and WebP | Open a thumbnail with a play badge. Use the button below the photo to pause, resume, or replay. Autoplay follows your Mac’s animation and Reduce Motion settings. | <kbd>Space</kbd> |
 | Edit a frame | Pause on a frame and choose **Edit Current Frame…**. Save a separate PNG to open it in the editor. For a WebP with an existing still edit, choose **Play Original** to see the animation. | <kbd>⌘E</kbd> |
 | Filmstrip | Choose **View → Show Filmstrip**. Scroll over the strip or click a thumbnail to bring that photo to the center. | <kbd>⌥⌘S</kbd> |
@@ -68,6 +69,8 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 Focal may ask for folder access before renaming or moving files. Removing a folder from the library leaves its files in place. If Undo can’t restore a photo, open Trash in Finder and choose **File → Put Back**.
 
 Each window keeps its own search, selection, zoom, and editing session. All windows share the library, saved edits, and display preferences. If you edit the same photo in two windows, Focal asks before replacing changes saved in the other window.
+
+For Live Photos, keep the JPEG or HEIC/HEIF still and its MOV in the same folder. Focal matches their embedded identifiers. Open both files together or choose **Browse This Folder…** to give Focal access to the pair. Editing, sharing, exporting, and moving a Live Photo to Trash apply to the still only. Open the MOV directly to work with the video.
 
 Videos open paused. Slideshows show a still preview for the selected interval. Select only photos to use image editing, printing, and export.
 
