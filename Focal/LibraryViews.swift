@@ -351,10 +351,12 @@ struct FocalContent: View {
 
     @ViewBuilder
     private func mediaCanvas(_ url: URL) -> some View {
+        let visit = model.photoVisit
         if VideoFile.contains(url) {
             VideoCanvas(player: model.video, url: url, access: model.accessForAction(at: url),
-                        onReady: { [weak model] in model?.didDisplay(url) }, photoMenu: viewerMenu)
-                .id(model.photoVisit)
+                        onReady: { [weak model] in model?.didDisplay(url, visit: visit) }, photoMenu: viewerMenu,
+                        poster: photoTransition.poster)
+                .id(visit)
         } else {
             PhotoCanvas(url: url, edit: model.playingOriginal ? PhotoEdit() : model.previewEdit, zoom: $model.zoom,
                         isCropping: model.isCropping && !model.showingOriginal,
@@ -364,14 +366,14 @@ struct FocalContent: View {
                         cropRect: model.crop?.rect ?? CropDraft.full,
                         cropAspect: model.crop?.ratio(for: model.sourceSize),
                         onCropEnded: model.endCropDrag, onPreview: { url, image in
-                            guard url == model.photo else { return }
-                            model.didDisplay(url)
+                            guard url == model.photo, visit == model.photoVisit else { return }
+                            model.didDisplay(url, visit: visit)
                             previewImage = image
                             photoTransition.previewReady(url, image: image)
                         }, onCrop: model.moveCrop,
                         photoMenu: viewerMenu, photoDrag: viewerDrag,
                         playback: model.playback, playbackAccess: { model.accessForAction(at: url) },
-                        visit: model.photoVisit, isEditing: model.isEditing)
+                        visit: visit, isEditing: model.isEditing, poster: photoTransition.poster)
                 .modifier(AnimationControls(player: model.playback, url: url,
                                             hasEditedStill: model.edit != PhotoEdit(),
                                             playingOriginal: model.playingOriginal,

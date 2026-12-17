@@ -91,15 +91,15 @@ struct PhotoCanvas: View {
     var playbackAccess: () -> [any Sendable] = { [] }
     var visit = 0
     var isEditing = false
+    var poster: CGImage?
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var animationTarget = AnimationTarget()
     @State private var photo: DisplayPhoto?
-    @State private var loadError: (url: URL, message: String)?
+    @State private var loadError: (url: URL, visit: Int, message: String)?
     @State private var retry = 0
-    @State private var progressURL: URL?
     private var autoplay: Bool { playAnimatedImages && !reduceMotion }
 
     // Keep a single unrotated preview for the whole drag. The canvas applies
@@ -119,18 +119,18 @@ struct PhotoCanvas: View {
             let request = PreviewRequest(url: url, visit: visit, editing: isEditing, edit: renderEdit,
                                          viewportPixels: pixels, retry: retry,
                                          zoom: isCropping ? .fit : zoom, adjusting: isAdjusting)
+            let current = photo?.request.url == url && photo?.request.visit == visit
             let fitScale = photo.flatMap { photo -> CGFloat? in
-                guard photo.request.url == url, geometry.size.width > 0, geometry.size.height > 0 else { return nil }
+                guard current, geometry.size.width > 0, geometry.size.height > 0 else { return nil }
                 return PhotoZoom.fitScale(image: photo.fullSize, viewport: geometry.size, backing: backing)
             }
             ZStack {
                 if let photo {
                     // Leave the last frame mounted until its replacement is ready.
                     // Never apply gestures or edits to a pending photo's placeholder.
-                    let current = photo.request.url == url && photo.request.visit == visit
                     let matches = photo.request.edit.geometry == request.edit.geometry
                     let ready = !isCropping || matches
-                    ImageSurface(photo: photo, url: url, zoom: $zoom, isZooming: isZooming,
+                    ImageSurface(photo: photo, current: current, zoom: $zoom, isZooming: isZooming,
                                  animationTarget: animationTarget,
                                  playback: current && !isEditing && edit == PhotoEdit() && photo.request.edit == edit
                                     ? playback : nil,
@@ -143,7 +143,7 @@ struct PhotoCanvas: View {
                         .accessibilityHidden(!current)
                         .accessibilityLabel(photo.request.url.lastPathComponent)
                 }
-                if let loadError, loadError.url == url {
+                if let loadError, loadError.url == url, loadError.visit == visit {
                     ContentUnavailableView {
                         Label("Photo Unavailable", systemImage: "photo.badge.exclamationmark")
                     } description: {
@@ -152,17 +152,9 @@ struct PhotoCanvas: View {
                         Button("Try Again") { retry += 1 }
                     }
                     .background(Color(nsColor: .windowBackgroundColor))
-                } else if photo?.request.url != url {
-                    Color.clear.task(id: url) {
-                        progressURL = nil
-                        try? await Task.sleep(for: .milliseconds(150))
-                        if !Task.isCancelled { progressURL = url }
-                    }
-                    if progressURL == url {
-                        ProgressView().controlSize(.small).accessibilityLabel("Opening photo")
-                            .padding(10)
-                            .background(.regularMaterial, in: Circle())
-                    }
+                } else if !current {
+                    MediaLoadingView(poster: poster, background: Color(nsColor: backdrop.color), label: "Opening photo")
+                        .id(url).id(visit)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -173,6 +165,9 @@ struct PhotoCanvas: View {
                 if !enabled { playback.pause() }
             }
             .onDisappear { playback.stop() }
+            .onChange(of: current ? photo?.request : nil) {
+                if current, let photo { onPreview?(url, photo.image) }
+            }
             .onChange(of: fitScale, initial: true) { _, value in onFitScale?(url, value) }
             .task(id: request) {
                 await load(request)
@@ -189,12 +184,14 @@ struct PhotoCanvas: View {
         loadError = nil
         do {
             // Give a live pinch priority over decoding at each intermediate scale.
-            if case .scale = request.zoom, photo?.request.url == request.url, photo?.request.edit == request.edit,
+            if case .scale = request.zoom, photo?.request.url == request.url,
+               photo?.request.visit == request.visit, photo?.request.edit == request.edit,
                photo?.request.adjusting == request.adjusting {
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
             let size: CGSize
-            if let photo, photo.request.url == request.url, photo.request.edit.geometry == request.edit.geometry {
+            if let photo, photo.request.url == request.url, photo.request.visit == request.visit,
+               photo.request.edit.geometry == request.edit.geometry {
                 size = photo.fullSize
             } else {
                 size = try await ImagePipeline.shared.dimensions(url: request.url, edit: request.edit)
@@ -220,8 +217,6 @@ struct PhotoCanvas: View {
             }
             let (image, animated) = try await ImagePipeline.shared.displayPreview(url: request.url, edit: request.edit, pixels: pixels)
             try Task.checkCancellation()
-            progressURL = nil
-            onPreview?(request.url, image)
             photo = DisplayPhoto(request: request, image: image, fullSize: size)
             if !request.editing, animated || ImageFile.mayAnimate(request.url) {
                 if playback.url == request.url {
@@ -239,15 +234,43 @@ struct PhotoCanvas: View {
             if !Task.isCancelled {
                 playback.stop()
                 photo = nil
-                loadError = (request.url, error.localizedDescription)
+                loadError = (request.url, request.visit, error.localizedDescription)
             }
+        }
+    }
+}
+
+/// Show the grid's already-decoded thumbnail until a sharper frame arrives.
+/// During fast arrow navigation keep the previous frame only for the brief
+/// delay before the progress indicator appears.
+struct MediaLoadingView: View {
+    let poster: CGImage?
+    let background: Color
+    let label: String
+    @State private var delayed = false
+
+    var body: some View {
+        ZStack {
+            if delayed || poster != nil { background }
+            if let poster {
+                Image(decorative: poster, scale: 1).resizable().scaledToFit()
+            }
+            if delayed {
+                ProgressView().controlSize(.small).accessibilityLabel(label)
+                    .padding(10).background(.regularMaterial, in: Circle())
+            }
+        }
+        .allowsHitTesting(false)
+        .task {
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { delayed = true }
         }
     }
 }
 
 private struct ImageSurface: NSViewRepresentable {
     let photo: DisplayPhoto
-    let url: URL
+    let current: Bool
     @Binding var zoom: PhotoZoom
     let isZooming: Bool
     let animationTarget: AnimationTarget
@@ -264,7 +287,6 @@ private struct ImageSurface: NSViewRepresentable {
     func makeNSView(context: Context) -> ImageSurfaceView { ImageSurfaceView() }
 
     func updateNSView(_ view: ImageSurfaceView, context: Context) {
-        let current = photo.request.url == url
         animationTarget.view = view
         view.playback = playback
         view.onZoom = current ? { zoom = $0 } : nil
@@ -272,7 +294,7 @@ private struct ImageSurface: NSViewRepresentable {
         view.onCropEnded = current ? onCropEnded : nil
         view.photoMenu = current ? photoMenu : nil
         view.photoDrag = current ? photoDrag : nil
-        view.update(photo: photo, url: url, zoom: cropping ? .fit : zoom,
+        view.update(photo: photo, current: current, zoom: cropping ? .fit : zoom,
                     cropping: cropping, cropRect: cropRect, cropAspect: cropAspect, angle: angle,
                     reduceMotion: isZooming || context.environment.accessibilityReduceMotion)
     }
@@ -362,17 +384,20 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         return true
     }
 
-    fileprivate func update(photo: DisplayPhoto, url: URL, zoom: PhotoZoom,
+    fileprivate func update(photo: DisplayPhoto, current: Bool, zoom: PhotoZoom,
                             cropping: Bool, cropRect: CGRect, cropAspect: CGFloat?, angle: Double?,
                             reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
-        if requestedURL != url {
-            requestedURL = url
+        guard current else {
+            requestedURL = nil
             cropDrag = nil
             previousPoint = nil
+            imageLayer.removeAnimation(forKey: "zoom")
+            return
         }
-        guard photo.request.url == url else { return }
-        let switching = imageURL != url
+        let url = photo.request.url
+        let switching = requestedURL != url
+        requestedURL = url
         let resizing = fullSize != photo.fullSize
         let zoomChanged = self.zoom != zoom
         if switching || resizing { pan = .zero }

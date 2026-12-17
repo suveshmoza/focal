@@ -45,7 +45,7 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     model.backToLibrary()
     precondition(model.handleDrop([motion, video, still, motion]))
     try await wait("The Finder set should collapse the two components into a Live Photo") {
-        model.total == 2 && model.photo == still && model.liveMotion == motion && model.video.url == motion
+        model.viewerReadyForActions && model.total == 2 && model.photo == still && model.liveMotion == motion && model.video.url == motion
     }
     precondition(!model.needsFolderAccess && library.folders.count == originalCount)
     precondition(!model.accessForAction(at: motion).isEmpty && model.photoActions.canEdit)
@@ -53,7 +53,9 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     precondition(strip.map(\.url) == [still, video] && strip[0].isLivePhoto)
     model.video.togglePlayback()
     try await wait("The Live Photo should play in place") { nativePlayer()?.controlsStyle == AVPlayerViewControlsStyle.none }
+    let firstVisit = model.photoVisit
     model.step(1)
+    precondition(!model.viewerReadyForActions && model.photoActions.activeURL == nil)
     try await wait("Native movie viewer did not replace the Live Photo") {
         model.photo == video && model.video.url == video && model.video.phase == .ready &&
             nativePlayer()?.controlsStyle == .floating && history.recentDocumentURLs.last == video
@@ -79,8 +81,11 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     model.step(-1)
     model.step(1)
     model.step(-1)
+    model.didDisplay(still, visit: firstVisit)
+    precondition(!model.viewerReadyForActions && model.photoActions.activeURL == nil)
+    precondition(model.photoActions.contextMenu(for: still) == nil)
     try await wait("Rapid navigation failed to restore the Live Photo") {
-        model.video.url == motion && model.video.phase == .idle && toolbar().contains("edit")
+        model.viewerReadyForActions && model.video.url == motion && model.video.phase == .idle && toolbar().contains("edit")
     }
     precondition(previous?.currentItem == nil && model.photo == still && !model.viewingVideo)
     model.beginEditing()
@@ -123,7 +128,7 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     precondition(model.photo == video)
     precondition(model.openExternal([motion]))
     try await wait("An explicitly opened MOV should remain playable") {
-        model.photo == motion && model.total == 2 && model.video.phase == .ready
+        model.viewerReadyForActions && model.photo == motion && model.total == 2 && model.video.phase == .ready
     }
     model.photoActions.perform(.favorite)
     try await wait("The visible Live Photo should receive the favorite") {

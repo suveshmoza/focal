@@ -513,7 +513,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             if item.itemIdentifier.rawValue == "favorite", let url = model.photo {
                 let status = model.photoActions.favoriteStatus(for: url)
                 let label = status == true ? "Remove from Favorites" : "Add to Favorites"
-                item.isEnabled = status != nil && model.photoActions.canModifyFiles
+                item.isEnabled = model.viewerReadyForActions && status != nil && model.photoActions.canModifyFiles
                 item.toolTip = status == nil ? "Add this photo’s folder to the library to use Favorites" : label + " (F)"
                 if item.label != label {
                     item.label = label
@@ -546,6 +546,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "undo": return model.canUndo
         case "redo": return model.canRedo
         case "share": return model.photoActions.activeURL != nil
+        case "info": return model.viewerReadyForActions || model.infoVisible
         default: return true
         }
     }
@@ -656,7 +657,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "favorite": model.photoActions.perform(.favorite)
         case "info": model.toggleInfo()
         case "share": model.photoActions.perform(.share)
-        case "edit": model.beginEditing()
+        case "edit": if model.photoActions.canEdit { model.beginEditing() }
         case "undo": model.undo()
         case "redo": model.redo()
         case "cancel": model.cancelEditing()

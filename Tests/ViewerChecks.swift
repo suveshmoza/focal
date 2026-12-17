@@ -170,6 +170,16 @@ private struct ViewerHarness: View {
         precondition(view.transitionPhoto?.rect == CGRect(x: 120, y: 0, width: 240, height: 360))
         precondition(view.layer?.animation(forKey: "transition") == nil && imageLayer.animation(forKey: "zoom") == nil,
                      "A single navigation step should replace the photo without animation")
+
+        // Revisiting the same path may load a different file. A prior visit
+        // cannot provide a drag source, menu or transition target in between.
+        let priorCount = state.previewCount
+        state.visit += 1
+        hosting.layoutSubtreeIfNeeded()
+        precondition(view.transitionPhoto == nil && menu(240, 180) == nil)
+        eventually("A repeated visit did not deliver a fresh preview") {
+            view.transitionPhoto?.url == tall && state.previewCount > priorCount
+        }
         precondition(FocalMotion.panel.animation(reduced: true) == nil)
         precondition(FocalMotion.panel.animation(reduced: false) != nil)
 

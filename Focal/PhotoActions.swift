@@ -63,7 +63,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     // An offline photo still has a catalog record. Only file actions need
     // a live folder grant.
     private var catalogURL: URL? {
-        guard !model.isEditing else { return nil }
+        guard !model.isEditing, model.viewerReadyForActions else { return nil }
         if let photo = model.photo { return photo }
         guard model.libraryView == .allPhotos, model.selectedPhotos.count == 1 else { return nil }
         return model.selection

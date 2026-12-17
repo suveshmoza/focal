@@ -138,6 +138,7 @@ struct VideoCanvas: View {
     let access: [any Sendable]
     let onReady: () -> Void
     let photoMenu: ((URL) -> NSMenu?)?
+    var poster: CGImage?
     @State private var visit = UUID()
 
     var body: some View {
@@ -156,7 +157,7 @@ struct VideoCanvas: View {
                 }
                 .environment(\.colorScheme, .dark)
             } else {
-                ProgressView().controlSize(.small).tint(.white).accessibilityLabel("Loading video")
+                MediaLoadingView(poster: poster, background: .black, label: "Loading video")
             }
         }
         .onChange(of: url, initial: true, load)

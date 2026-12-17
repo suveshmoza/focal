@@ -5,6 +5,7 @@ import QuartzCore
 /// while AppKit hides the sidebar and SwiftUI changes the content underneath.
 @MainActor
 final class PhotoTransition {
+    private(set) var poster: CGImage?
     fileprivate var active: PhotoOverlay?
     private var windowSize = CGSize.zero
     private weak var awaitingGrid: PhotoOverlay?
@@ -27,8 +28,12 @@ final class PhotoTransition {
         let interrupted = active?.photo.presentation()?.frame
         let previous = active
         cancel()
-        guard fromGrid, old == nil || new == nil, let window, window.isVisible, let root = window.contentView,
-              !root.inLiveResize, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        poster = nil
+        guard fromGrid, old == nil || new == nil, let window, window.isVisible, let root = window.contentView else { return }
+        let tiles = old == nil ? root.descendant(NSCollectionView.self)?.visibleItems().compactMap { $0 as? GridPhotoTile } ?? [] : []
+        let selected = tiles.first { $0.url == new }
+        poster = selected?.thumbnail
+        guard !root.inLiveResize, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let host = root.layer else { return }
         windowSize = window.frame.size
         let viewport = root.convert(window.contentLayoutRect, from: nil).intersection(root.bounds)
@@ -38,9 +43,8 @@ final class PhotoTransition {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        if old == nil, let url = new, let grid = root.descendant(NSCollectionView.self) {
-            let tiles = grid.visibleItems().compactMap { $0 as? GridPhotoTile }
-            guard let tile = tiles.first(where: { $0.url == url }), let image = tile.thumbnail else { return }
+        if old == nil, let url = new {
+            guard let tile = selected, let image = poster else { return }
             let overlay = PhotoOverlay(owner: self, url: url, image: image, viewport: viewport)
             let start = (previous?.url == url ? interrupted : nil) ?? overlay.frame(of: tile, in: root)
             guard !start.isEmpty, start.intersects(overlay.container.bounds) else { return }

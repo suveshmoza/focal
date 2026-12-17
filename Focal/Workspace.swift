@@ -72,7 +72,7 @@ final class Workspace: ObservableObject {
         didSet { if !playingOriginal { playback.pause() } }
     }
     private(set) var slideshow: Slideshow?
-    private var didRecordVisit = false
+    @Published private var didRecordVisit = false
     @Published private(set) var folder: UUID?
     @Published private(set) var album: UUID?
     @Published var albumRequest: AlbumRequest?
@@ -603,10 +603,15 @@ final class Workspace: ObservableObject {
         return result == .orderedSame ? left.path < right.path : result == .orderedAscending
     }
 
+    // A window can still be showing the previous photo while the next frame
+    // decodes. A selection in the grid or a workspace without a canvas has no
+    // pending handoff.
+    var viewerReadyForActions: Bool { photo == nil || window == nil || didRecordVisit }
+
     // The canvas also publishes previews for zoom and color adjustments.
     // Register just the first successful frame of each visit.
-    func didDisplay(_ url: URL) {
-        guard photo == url, !didRecordVisit else { return }
+    func didDisplay(_ url: URL, visit: Int? = nil) {
+        guard photo == url, visit == nil || visit == photoVisit, !didRecordVisit else { return }
         didRecordVisit = true
         recents.note(url)
     }

@@ -221,12 +221,12 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .redo:
             if let text = editingText { return text.undoManager?.canRedo == true }
             return model.canRedo
-        case .revert: return model.photo != nil && model.pendingEdit != PhotoEdit()
+        case .revert: return model.photo != nil && model.viewerReadyForActions && model.pendingEdit != PhotoEdit()
         case .previous: return model.canPrevious && !window.playerControlFocused
         case .next: return model.canNext && !window.playerControlFocused
         case .info:
             item.title = model.infoVisible ? "Hide Info" : "Show Info"
-            return model.photoActions.activeURL != nil
+            return model.infoVisible || model.photoActions.activeURL != nil
         case .zoomIn, .zoomOut:
             guard let fit = model.fitScale, !model.isCropping else { return false }
             return model.zoom.stepped(increasing: action == .zoomIn, fit: fit) != model.zoom
