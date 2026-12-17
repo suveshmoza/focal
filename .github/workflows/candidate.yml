@@ -21,6 +21,7 @@ jobs:
           retention-days: 14
           path: |
             dist/release-report.md
+            .build/quality/candidate-*/*.log
             .build/quality/performance/results.json
             .build/ui/results/*/Focal.xcresult
             .build/ui/results/*/*.png

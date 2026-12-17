@@ -47,7 +47,7 @@ def report(folder, results):
         with (DIST / "Focal.app/Contents/Info.plist").open("rb") as stream:
             version = plistlib.load(stream)["CFBundleShortVersionString"]
         checksum = (DIST / f"Focal-{version}-macOS.dmg.sha256").read_text().strip()
-        style = os.getenv("FOCAL_DMG_STYLE", "finder")
+        style = "Finder" if os.getenv("FOCAL_DMG_STYLE", "finder") == "finder" else "plain"
         lines += ["", "## Local installer", "", f"Universal ad-hoc build with {style} layout.",
                   "", "```text", checksum, "```"]
     if results.get("launch-smoke"):
@@ -59,6 +59,9 @@ def report(folder, results):
     if results.get("ui-check"):
         cases = (folder / "ui-check.log").read_text().count("]' passed (")
         lines += ["", f"{cases} UI journeys passed."]
+        warnings = (folder / "ui-check.log").read_text().count("Investigate ways to avoid priority inversions")
+        if warnings:
+            lines += ["", f"Inspect {warnings} thread priority warnings in the UI test log and XCTest result bundle."]
     if results.get("accessibility-check"):
         audit = (folder / "accessibility-check.log").read_text()
         counts = re.findall(r"Accessibility: .+?, (\d+) advisory", audit)
