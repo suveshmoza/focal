@@ -101,6 +101,8 @@ struct PhotoInfo: View {
                     Image(systemName: "xmark.circle.fill")
                         .symbolRenderingMode(.hierarchical)
                         .font(.title3)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -114,6 +116,7 @@ struct PhotoInfo: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(verbatim: url.lastPathComponent)
                         .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                         .fixedSize(horizontal: false, vertical: true)
                     if let metadata, metadata.url == url {
                         details(metadata)
@@ -138,7 +141,7 @@ struct PhotoInfo: View {
         let tags = indexedTags ?? info.finderTags
         if !tags.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Finder Tags").foregroundStyle(.secondary)
+                Text("Finder Tags").foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                 ForEach(tags, id: \.self) { tag in
                     Label {
                         Text(verbatim: tag).fixedSize(horizontal: false, vertical: true)
@@ -178,7 +181,7 @@ struct PhotoInfo: View {
         }
         Divider()
         VStack(alignment: .leading, spacing: 6) {
-            Text("File path").foregroundStyle(.secondary)
+            Text("File path").foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
             Text(verbatim: info.url.path).fixedSize(horizontal: false, vertical: true)
         }
     }
