@@ -32,6 +32,7 @@ struct PhotoHistogram: View {
         .padding(7)
         .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isImage)
         .accessibilityLabel("RGB histogram")
         .accessibilityValue(sample.map { "Average brightness \($0.brightness) percent" } ?? "No sample")
         .help("Red, green, and blue levels in the preview. Shadows are on the left and highlights on the right.")
