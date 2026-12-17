@@ -35,6 +35,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Search filenames | Search an album, **Favorites**, a folder and its subfolders, or the entire library from **All Photos**. | <kbd>⌘F</kbd> |
 | Search by metadata | Choose **Edit → Search by Metadata…** to combine camera, lens, ISO, original pixel dimensions, and capture date with the current search and filters. Check the match count before applying. | <kbd>⇧⌘F</kbd> |
 | Filter photos | Choose **View → Filter** to combine favorites, edit status, file format, and orientation. Choose a checked option again to remove it, or select **Clear Filters**. | — |
+| Finder tags | Click **Info** to see tags. Choose **View → Filter → Finder Tag** to filter the current view. Choose the same tag again to clear it. Add or change tags in Finder. | <kbd>⌘I</kbd> opens Info |
 | Favorites | Select one or more library photos and press F, or click the heart in the viewer. Choose **Favorites** in the sidebar to see your picks. | <kbd>F</kbd> |
 | Thumbnail names | Toggle **View → Show Filenames**. Hover over any thumbnail to see its name. | — |
 | Select photos | Command-click individual photos or Shift-click a range. | <kbd>⌘A</kbd> selects all results |
