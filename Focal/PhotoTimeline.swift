@@ -65,7 +65,7 @@ struct PhotoTimeline: View {
                 ContentUnavailableView("Couldn’t Load Photos", systemImage: "photo",
                                        description: Text(errorMessage))
             } else {
-                ProgressView().controlSize(.small).accessibilityLabel("Grouping photos")
+                MediaLoadingView(poster: nil, background: .clear, label: "Grouping photos")
             }
         }
         .task(id: library.revision) {
