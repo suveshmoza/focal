@@ -87,3 +87,7 @@ sandbox-check: $(CHECKS)/sandbox
 
 $(CHECKS)/sandbox: $(LIBRARY) $(IMAGE) $(VIEWER) Focal/VideoPlayback.swift Focal/PhotoInfo.swift Tests/VideoFixture.swift Tests/SandboxChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
+
+.PHONY: performance-check performance-gate
+performance-check performance-gate: $(CHECKS)/library $(CHECKS)/grid $(CHECKS)/images
+	python3 Scripts/performance.py $(if $(filter performance-gate,$@),--enforce)

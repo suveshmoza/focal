@@ -1,0 +1,76 @@
+{
+  "revision": "73c1142",
+  "machine": {
+    "model": "Mac16,12",
+    "memory": 25769803776,
+    "os": "26C62",
+    "arch": "arm64",
+    "toolchain": "Xcode 27.3 Build version 27C47"
+  },
+  "medians": {
+    "cold_index_s": 5.436,
+    "first_page_ms": 2.21,
+    "rescan_s": 2.716,
+    "index_peak_MiB": 133.7,
+    "select_main_ms": 68.51,
+    "select_total_s": 0.187,
+    "first_thumbnail_s": 0.068,
+    "grid_median_ms": 5.82,
+    "grid_p95_ms": 12.5,
+    "thumbnail_s": 0.01,
+    "preview_s": 0.085,
+    "crop_export_s": 0.048,
+    "grid_peak_MiB": 199.14,
+    "images_peak_MiB": 426.58
+  },
+  "samples": [
+    {
+      "cold_index_s": 5.471,
+      "first_page_ms": 2.2,
+      "rescan_s": 2.722,
+      "index_peak_MiB": 133.7,
+      "select_main_ms": 67.57,
+      "select_total_s": 0.187,
+      "first_thumbnail_s": 0.068,
+      "grid_median_ms": 6.11,
+      "grid_p95_ms": 13.18,
+      "thumbnail_s": 0.01,
+      "preview_s": 0.078,
+      "crop_export_s": 0.048,
+      "grid_peak_MiB": 198.33,
+      "images_peak_MiB": 426.58
+    },
+    {
+      "cold_index_s": 5.411,
+      "first_page_ms": 2.29,
+      "rescan_s": 2.712,
+      "index_peak_MiB": 133.8,
+      "select_main_ms": 68.51,
+      "select_total_s": 0.187,
+      "first_thumbnail_s": 0.068,
+      "grid_median_ms": 5.59,
+      "grid_p95_ms": 11.78,
+      "thumbnail_s": 0.01,
+      "preview_s": 0.087,
+      "crop_export_s": 0.048,
+      "grid_peak_MiB": 199.44,
+      "images_peak_MiB": 426.53
+    },
+    {
+      "cold_index_s": 5.436,
+      "first_page_ms": 2.21,
+      "rescan_s": 2.716,
+      "index_peak_MiB": 133.6,
+      "select_main_ms": 69.6,
+      "select_total_s": 0.198,
+      "first_thumbnail_s": 0.067,
+      "grid_median_ms": 5.82,
+      "grid_p95_ms": 12.5,
+      "thumbnail_s": 0.01,
+      "preview_s": 0.085,
+      "crop_export_s": 0.05,
+      "grid_peak_MiB": 199.14,
+      "images_peak_MiB": 427.39
+    }
+  ]
+}
