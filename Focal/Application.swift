@@ -370,7 +370,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     fileprivate var hasPendingWork: Bool {
         model.isExporting || model.fileOperations.isBusy || model.photoActions.preparing ||
-            model.photoActions.isChangingFavorites || model.albumActions.isUpdating
+            model.photoActions.openWith.isOpening || model.photoActions.isChangingFavorites ||
+            model.albumActions.isUpdating
     }
 
     fileprivate func showPendingWork() {

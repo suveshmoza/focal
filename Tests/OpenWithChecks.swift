@@ -34,9 +34,12 @@ func checkOpenWith(_ base: URL) async throws {
     let actions = PhotoOpenWith(model: model, chooseDestination: { panel in
         precondition(panel.nameFieldStringValue == edited.lastPathComponent && panel.allowedContentTypes == [.png])
         return destination
-    }, launch: { file, app in
+    }, launch: { [unowned model] file, app in
+        try await Task.sleep(for: .milliseconds(10))
+        precondition(model.photoActions.openWith.isOpening, "Keep the window until the destination app accepts the file")
         launches.append((file, app))
     })
+    model.photoActions.openWith = actions
     let target = PhotoActionTarget(url: source, edit: PhotoEdit(geometry: [.rotateRight]))
     let context = NSMenu()
     defer { withExtendedLifetime(context) {} }
@@ -102,6 +105,7 @@ func checkOpenWith(_ base: URL) async throws {
         try await actions.open(missing, in: app, editedCopy: false)
         preconditionFailure("An unavailable original must not be launched")
     } catch ImagePipeline.Failure.unreadable {}
+    precondition(!actions.isOpening, "Cancellation or failure left the window busy")
     precondition(launches.count == 2 && (try? Data(contentsOf: source)) == bytes)
     print("Open With menu, file handoff, edited copy, cancellation and source preservation passed.")
 }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class PhotoOpenWith: NSObject, NSMenuDelegate {
     private unowned let model: Workspace
+    private(set) var isOpening = false
     private let chooseDestination: (NSSavePanel) async -> URL?
     private let launch: (URL, URL) async throws -> Void
 
@@ -27,18 +28,18 @@ final class PhotoOpenWith: NSObject, NSMenuDelegate {
         let submenu = NSMenu(title: item.title)
         submenu.delegate = self
         item.submenu = submenu
-        item.isEnabled = target != nil || model.photoActions.activeURL != nil
+        item.isEnabled = !isOpening && (target != nil || model.photoActions.activeURL != nil)
     }
 
     // AppKit doesn't validate items that own a submenu. The File menu calls
     // this when it opens, before we need to look up compatible applications.
     func updateAvailability(in menu: NSMenu, enabled: Bool = true) {
         guard let item = menu.items.first(where: { $0.submenu?.delegate === self }) else { return }
-        item.isEnabled = enabled && model.photoActions.activeURL != nil && model.hostWindow?.attachedSheet == nil
+        item.isEnabled = enabled && !isOpening && model.photoActions.activeURL != nil && model.hostWindow?.attachedSheet == nil
     }
 
     private func snapshot(in menu: NSMenu) -> PhotoActionTarget? {
-        guard !model.isEditing,
+        guard !isOpening, !model.isEditing,
               let parent = menu.supermenu?.items.first(where: { $0.submenu === menu }), parent.isEnabled else { return nil }
         return parent.representedObject as? PhotoActionTarget ?? model.photoActions.snapshot()
     }
@@ -112,7 +113,12 @@ final class PhotoOpenWith: NSObject, NSMenuDelegate {
     }
 
     func open(_ target: PhotoActionTarget, in application: URL, editedCopy: Bool) async throws {
-        defer { withExtendedLifetime(target) {} }
+        guard !isOpening else { throw CatalogError(message: "Wait for the previous photo to open.") }
+        isOpening = true
+        defer {
+            isOpening = false
+            withExtendedLifetime(target) {}
+        }
         if !editedCopy {
             try await Task.detached(priority: .userInitiated) {
                 try target.validateSource()
