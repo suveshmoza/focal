@@ -1,5 +1,6 @@
 """Build a local candidate, keeping evidence even when one of the checks fails."""
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,9 +31,23 @@ def capture(*cmd):
     return subprocess.check_output(cmd, text=True).strip()
 
 
-def report(folder, results):
-    revision = capture("git", "rev-parse", "--short", "HEAD")
-    if capture("git", "status", "--porcelain"):
+def inputs():
+    # Detect branch changes and edits even if the checkout was already dirty.
+    revision = capture("git", "rev-parse", "HEAD")
+    paths = ("Makefile", "Config", "Focal", "Focal.xcodeproj", "Tests", "UITests", "Scripts")
+    delta = subprocess.check_output(["git", "diff", "--no-ext-diff", "--binary", "HEAD", "--", *paths])
+    files = subprocess.check_output(["git", "ls-files", "-z", "--others", "--exclude-standard", "--", *paths])
+    signature = hashlib.sha256(delta)
+    for path in files.split(b"\0"):
+        if path:
+            signature.update(path)
+            signature.update(hashlib.sha256(Path(os.fsdecode(path)).read_bytes()).digest())
+    return revision, signature.digest() if delta or files else None
+
+
+def report(folder, results, initial, changed):
+    revision = initial[0][:12]
+    if initial[1]:
         revision += " with local changes"
     host = " · ".join([capture("sysctl", "-n", "hw.model"), capture("uname", "-m"),
                        "macOS " + capture("sw_vers", "-productVersion"),
@@ -43,6 +58,8 @@ def report(folder, results):
     for step in STEPS:
         status = {True: "Passed", False: "**Failed**", None: "Pending"}[results.get(step)]
         lines.append(f"| `make {step}` | {status} |")
+    if changed:
+        lines += ["", "**Inputs changed during this run. Discard these artifacts and rerun the checks.**"]
     if results.get("dmg"):
         with (DIST / "Focal.app/Contents/Info.plist").open("rb") as stream:
             version = plistlib.load(stream)["CFBundleShortVersionString"]
@@ -99,13 +116,17 @@ def main():
     DIST.mkdir(exist_ok=True)
     QUALITY.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="candidate-", dir=QUALITY))
+    initial = inputs()
     results = {}
-    report(folder, results)
+    report(folder, results, initial, False)
     for step in STEPS:
         if step == "launch-smoke" and not results["dmg"]:
             break  # Never launch a leftover candidate after a failed package step.
         results[step] = run(step, folder)
-        report(folder, results)
+        changed = inputs() != initial
+        report(folder, results, initial, changed)
+        if changed:
+            sys.exit("Candidate inputs changed during verification.")
     print("Review dist/release-report.md")
     if not all(results.values()):
         sys.exit("One or more automated checks failed.")
