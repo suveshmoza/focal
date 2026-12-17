@@ -183,6 +183,8 @@ struct VideoCanvas: View {
 struct LivePhotoOverlay: View {
     @ObservedObject var player: VideoPlaybackController
     let url: URL
+    var immersive = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     private var active: Bool { player.phase == .loading || player.phase == .ready }
     private var title: String { active ? "Stop Live Photo" : "Play Live Photo" }
@@ -195,28 +197,34 @@ struct LivePhotoOverlay: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            Button(action: player.togglePlayback) {
-                HStack(spacing: 5) {
-                    Image(systemName: "livephoto")
-                    Text("Live")
-                    if player.phase == .loading {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: active ? "stop.fill" : "play.fill").imageScale(.small)
-                    }
-                    if player.phase == .failed { Text("Motion unavailable. Retry") }
-                }
-                .font(.callout.weight(.medium))
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule())
-                .contentShape(Capsule())
+            if !immersive || voiceOver || player.phase == .failed {
+                liveButton
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(player.phase == .failed ? "Motion unavailable. Retry Live Photo" : title)
-            .help(title + " (Space)")
-            .padding(14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var liveButton: some View {
+        Button(action: player.togglePlayback) {
+            HStack(spacing: 5) {
+                Image(systemName: "livephoto")
+                Text("Live")
+                if player.phase == .loading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: active ? "stop.fill" : "play.fill").imageScale(.small)
+                }
+                if player.phase == .failed { Text("Motion unavailable. Retry") }
+            }
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(player.phase == .failed ? "Motion unavailable. Retry Live Photo" : title)
+        .help(title + " (Space)")
+        .padding(14)
     }
 }
 

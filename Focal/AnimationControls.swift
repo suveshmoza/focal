@@ -10,6 +10,7 @@ struct AnimationControls: ViewModifier {
     let playingOriginal: Bool
     let toggle: () -> Void
     let showStill: () -> Void
+    var immersive = false
     var onFocusChange: (Bool) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,7 +29,7 @@ struct AnimationControls: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .bottom) {
-                if active {
+                if active && (!immersive || voiceOver) {
                     panel
                         .fixedSize()
                         .onHover { hovering = $0 }
@@ -39,9 +40,10 @@ struct AnimationControls: ViewModifier {
                 }
             }
             .onContinuousHover { phase in
-                if active, case .active = phase { reveal() }
+                if active && !immersive, case .active = phase { reveal() }
             }
             .onChange(of: canHide, initial: true) { reveal() }
+            .onChange(of: immersive) { reveal() }
             .onChange(of: focused != nil) { _, value in onFocusChange(value) }
             .onChange(of: url) {
                 hovering = false

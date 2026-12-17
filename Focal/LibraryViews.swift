@@ -379,6 +379,7 @@ struct FocalContent: View {
                                             playingOriginal: model.playingOriginal,
                                             toggle: model.toggleImagePlayback,
                                             showStill: { model.playingOriginal = false },
+                                            immersive: model.isImmersive,
                                             onFocusChange: { model.animationControlFocused = $0 }))
                 .padding(model.isEditing ? 16 : 0)
                 .overlay(alignment: .top) {
@@ -391,7 +392,7 @@ struct FocalContent: View {
                 }
                 .overlay {
                     if let motion = model.liveMotion, !model.isEditing {
-                        LivePhotoOverlay(player: model.video, url: motion)
+                        LivePhotoOverlay(player: model.video, url: motion, immersive: model.isImmersive)
                     }
                 }
         }
