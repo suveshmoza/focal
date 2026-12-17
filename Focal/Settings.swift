@@ -10,8 +10,11 @@ enum ExportPreferenceKey {
 
 @MainActor
 final class SettingsWindow: NSWindowController {
-    init(model: Workspace) {
-        let content = SettingsForm(model: model).defaultAppStorage(model.preferences)
+    let cache: ThumbnailCacheSettings
+
+    init(model: Workspace, pipeline: ImagePipeline = .shared) {
+        cache = ThumbnailCacheSettings(pipeline)
+        let content = SettingsForm(model: model, cache: cache).defaultAppStorage(model.preferences)
         let host = NSHostingController(rootView: content)
         let window = NSWindow(contentViewController: host)
         window.title = "Settings"
@@ -33,6 +36,7 @@ final class SettingsWindow: NSWindowController {
 
 private struct SettingsForm: View {
     @ObservedObject var model: Workspace
+    let cache: ThumbnailCacheSettings
     // Keep an open Settings window in sync when an export changes these defaults.
     @AppStorage(ExportPreferenceKey.camera) private var camera = true
     @AppStorage(ExportPreferenceKey.location) private var location = true
@@ -58,7 +62,7 @@ private struct SettingsForm: View {
 
     var body: some View {
         Form {
-            Section("Library") {
+            Section {
                 LabeledContent("Thumbnail size") {
                     HStack {
                         Image(systemName: "square.grid.3x3").accessibilityHidden(true)
@@ -70,6 +74,11 @@ private struct SettingsForm: View {
                     .frame(width: 210)
                 }
                 Toggle("Show filenames", isOn: $model.showsFilenames)
+                ThumbnailCacheRow(cache: cache)
+            } header: {
+                Text("Library")
+            } footer: {
+                Text("Focal rebuilds thumbnails as you browse. Clearing the cache leaves your photos and edits intact.")
             }
             Section("Viewer") {
                 Picker("Background", selection: $model.viewerBackground) {
@@ -93,6 +102,77 @@ private struct SettingsForm: View {
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)
-        .frame(width: 448, height: 520)
+        .frame(width: 448, height: 596)
+    }
+}
+
+@MainActor
+final class ThumbnailCacheSettings: ObservableObject {
+    enum State: Equatable {
+        case measuring, ready(Int), clearing, unavailable
+
+        var usage: String {
+            switch self {
+            case .measuring: return "Calculating…"
+            case .clearing: return "Clearing…"
+            case .unavailable: return "Unavailable"
+            case .ready(0): return "Empty"
+            case .ready(let bytes): return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+            }
+        }
+    }
+
+    private let pipeline: ImagePipeline
+    @Published private(set) var state: State = .measuring
+    @Published var clearFailed = false
+
+    init(_ pipeline: ImagePipeline) { self.pipeline = pipeline }
+
+    func refresh() async {
+        guard state != .clearing else { return }
+        do {
+            let bytes = try await pipeline.thumbnailCacheSize()
+            if !Task.isCancelled && state != .clearing { state = .ready(bytes) }
+        } catch {
+            if !Task.isCancelled && state != .clearing { state = .unavailable }
+        }
+    }
+
+    func clear() async {
+        guard case .ready(let bytes) = state, bytes > 0 else { return }
+        state = .clearing
+        do { try await pipeline.clearThumbnailCache() }
+        catch { clearFailed = true }
+        state = .measuring
+        await refresh()
+    }
+}
+
+private struct ThumbnailCacheRow: View {
+    @ObservedObject var cache: ThumbnailCacheSettings
+    @Environment(\.controlActiveState) private var activeState
+
+    var body: some View {
+        LabeledContent("Thumbnail cache") {
+            Text(cache.state.usage)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .accessibilityLabel("Thumbnail storage")
+                .accessibilityValue(cache.state.usage)
+            if cache.state == .unavailable {
+                Button("Retry") { Task { await cache.refresh() } }
+            } else {
+                Button("Clear Cache") { Task { await cache.clear() } }
+                    .disabled(cache.state == .clearing || cache.state == .measuring || cache.state == .ready(0))
+            }
+        }
+        .task(id: activeState) {
+            if activeState == .key || cache.state == .measuring { await cache.refresh() }
+        }
+        .alert("Couldn’t Clear Thumbnail Cache", isPresented: $cache.clearFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Some thumbnails couldn’t be removed. Try again later.")
+        }
     }
 }

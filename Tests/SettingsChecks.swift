@@ -11,7 +11,18 @@ func checkSettings() async throws {
     }
     let library = PhotoLibrary(databaseURL: folder.appendingPathComponent("Catalog.sqlite"), watchChanges: false)
     let model = Workspace(library: library, preferences: preferences)
-    let settings = SettingsWindow(model: model)
+    let pipeline = ImagePipeline(thumbnailDirectory: folder.appendingPathComponent("Thumbnails"))
+    let photo = folder.appendingPathComponent("Photo.png")
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8,
+                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                  bytesPerRow: 0, bitsPerPixel: 0)!
+    let original = bitmap.representation(using: .png, properties: [:])!
+    try original.write(to: photo)
+    let edit = PhotoEdit(geometry: [.rotateLeft])
+    try library.saveEdit(edit, for: photo)
+    _ = try await pipeline.thumbnail(url: photo, modified: .distantPast, edit: edit, pixels: 48)
+    let size = try await pipeline.thumbnailCacheSize()
+    let settings = SettingsWindow(model: model, pipeline: pipeline)
     guard let window = settings.window, let root = window.contentView else {
         throw CatalogError(message: "Missing settings window")
     }
@@ -41,6 +52,18 @@ func checkSettings() async throws {
         throw CatalogError(message: "Expected settings \(states.map(\.rawValue)), got \(actual)")
     }
     try await expectSwitches([.on, .off, .on, .on])
+    let deadline = Date().addingTimeInterval(3)
+    while settings.cache.state == .measuring && Date() < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    precondition(size > 0 && settings.cache.state == .ready(size))
+    await settings.cache.clear()
+    precondition(!settings.cache.clearFailed && settings.cache.state == .ready(0))
+    let source = try Data(contentsOf: photo)
+    precondition(original == source && library.savedEdit(for: photo) == edit)
+    let rebuilt = try await pipeline.thumbnail(url: photo, modified: .distantPast, edit: edit, pixels: 48)
+    await settings.cache.refresh()
+    precondition(rebuilt.height == 48 && settings.cache.state == .ready(size))
     // Toggle the filmstrip and camera details in Settings.
     for control in controls()[1...2] {
         control.state = control.state == .on ? .off : .on

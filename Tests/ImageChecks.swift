@@ -140,6 +140,48 @@ struct ImageChecks {
         try check(try Data(contentsOf: file) == original, "Tone edits changed the original")
     }
 
+    static func checkThumbnailCache(in dir: URL) async throws {
+        let folder = dir.appendingPathComponent("thumbnail-test", isDirectory: true)
+        let pipeline = ImagePipeline(thumbnailDirectory: folder)
+        let fm = FileManager.default
+        try check(try await pipeline.thumbnailCacheSize() == 0, "A new cache should be empty")
+        try await pipeline.clearThumbnailCache()
+        try check(!fm.fileExists(atPath: folder.path), "Measuring an empty cache created a directory")
+
+        let photo = dir.appendingPathComponent("thumbnail-source.png")
+        try createPhoto(photo, type: .png, width: 640, height: 480)
+        let original = try Data(contentsOf: photo)
+        let edit = PhotoEdit(geometry: [.rotateRight])
+        func thumbnail() async throws -> CGImage {
+            try await pipeline.thumbnail(url: photo, modified: .distantPast, edit: edit, pixels: 120)
+        }
+        let first = try await thumbnail()
+        let saved = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        try check(saved.count == 1, "Missing thumbnail on disk")
+        let bytes = try Data(contentsOf: saved[0]).count
+        let nested = folder.appendingPathComponent(String(repeating: "a", count: 64))
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        let other = folder.appendingPathComponent("Notes.txt")
+        try Data("unrelated".utf8).write(to: other)
+        let link = folder.appendingPathComponent(String(repeating: "b", count: 64))
+        try fm.createSymbolicLink(at: link, withDestinationURL: photo)
+        try check(try await pipeline.thumbnailCacheSize() == bytes && bytes > 0, "Incorrect thumbnail storage usage")
+        try await pipeline.clearThumbnailCache()
+        try check(try await pipeline.thumbnailCacheSize() == 0, "Clearing left cached thumbnails")
+        try check(try Data(contentsOf: photo) == original, "Cache management altered the original")
+        try check([nested, other, link].allSatisfy { fm.fileExists(atPath: $0.path) }, "Cache management removed unrelated files")
+        let rebuilt = try await thumbnail()
+        try check(first !== rebuilt && rebuilt.width == 90 && rebuilt.height == 120, "Memory cache or edit survived incorrectly")
+        try check(try await pipeline.thumbnailCacheSize() == bytes, "Rebuilding lost cache accounting")
+        let alias = dir.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: folder)
+        do {
+            try await ImagePipeline(thumbnailDirectory: alias).clearThumbnailCache()
+            throw CheckError(message: "Clearing followed a symlink to another directory")
+        } catch CocoaError.fileReadNoPermission {}
+        try check(try await pipeline.thumbnailCacheSize() == bytes, "Clearing a linked directory affected its target")
+    }
+
     static func checkExportMetadata(_ original: URL, pipeline: ImagePipeline) async throws {
         let edit = PhotoEdit(geometry: [.rotateRight])
         let combinations = [
@@ -258,6 +300,7 @@ struct ImageChecks {
         defer { try? fm.removeItem(at: dir) }
         let disk = dir.appendingPathComponent("cache", isDirectory: true)
         let pipeline = ImagePipeline(thumbnailDirectory: disk, diskLimit: 8 * 1024)
+        try await checkThumbnailCache(in: dir)
         try await checkTones(in: dir, pipeline: pipeline)
         try await checkRAW(in: dir, pipeline: pipeline)
         let original = dir.appendingPathComponent("original.jpg")

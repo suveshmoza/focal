@@ -347,6 +347,46 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
         return image
     }
 
+    // Eviction, storage reporting and Clear Cache must agree on which files
+    // belong to Focal. Never descend into folders or follow links.
+    private func entries() throws -> [(url: URL, bytes: Int, modified: Date)] {
+        var directory = folder
+        directory.removeAllCachedResourceValues()
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let files: [URL]
+        do {
+            let root = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard root.isDirectory == true, root.isSymbolicLink == false else { throw CocoaError(.fileReadNoPermission) }
+            files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys),
+                                                                 options: [.skipsHiddenFiles])
+        } catch CocoaError.fileReadNoSuchFile { return [] }
+        return try files.compactMap { file in
+            let name = file.lastPathComponent.utf8
+            guard name.count == 64, name.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            let values = try file.resourceValues(forKeys: keys)
+            guard values.isRegularFile == true, values.isSymbolicLink == false, let bytes = values.fileSize else { return nil }
+            return (file, bytes, values.contentModificationDate ?? .distantPast)
+        }
+    }
+
+    func size() throws -> Int {
+        try lock.withLock {
+            let bytes = try entries().reduce(0) { $0 + $1.bytes }
+            total = bytes
+            return bytes
+        }
+    }
+
+    func clear() throws {
+        try lock.withLock {
+            total = nil
+            for file in try entries() {
+                try FileManager.default.removeItem(at: file.url)
+            }
+            total = 0
+        }
+    }
+
     func write(_ image: CGImage, to url: URL) {
         let encoded = NSMutableData()
         let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
@@ -361,15 +401,10 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
                 if fm.fileExists(atPath: url.path) { return }
                 if total == nil || (total ?? 0) + encoded.length > limit {
-                    let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-                    let children = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
-                    let entries = children.compactMap { child -> (URL, Int, Date)? in
-                        guard let values = try? child.resourceValues(forKeys: keys), let bytes = values.fileSize else { return nil }
-                        return (child, bytes, values.contentModificationDate ?? .distantPast)
-                    }
-                    var bytes = entries.reduce(0) { $0 + $1.1 }
+                    let entries = try entries()
+                    var bytes = entries.reduce(0) { $0 + $1.bytes }
                     if bytes + encoded.length > limit {
-                        for (file, count, _) in entries.sorted(by: { $0.2 < $1.2 }) {
+                        for (file, count, _) in entries.sorted(by: { $0.modified < $1.modified }) {
                             if bytes + encoded.length <= limit * 3 / 4 { break }
                             try fm.removeItem(at: file)
                             bytes -= count
@@ -452,6 +487,21 @@ final class ImagePipeline: @unchecked Sendable {
                 workers.addOperation(op)
             }
         } onCancel: { token.cancel() }
+    }
+
+    func thumbnailCacheSize() async throws -> Int {
+        try await perform(priority: .normal) { _ in try self.diskCache?.size() ?? 0 }
+    }
+
+    func clearThumbnailCache() async throws {
+        // Drain outstanding writes before clearing. A late decode from another
+        // window must not immediately repopulate either tier of the cache.
+        try await withCheckedThrowingContinuation { continuation in
+            workers.addBarrierBlock {
+                self.thumbnails.removeAllObjects()
+                continuation.resume(with: Result { try self.diskCache?.clear() ?? () })
+            }
+        }
     }
 
     func thumbnail(url: URL, modified: Date, edit: PhotoEdit, pixels: Int) async throws -> CGImage {
