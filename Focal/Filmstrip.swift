@@ -41,6 +41,11 @@ private final class StripLayout: NSCollectionViewFlowLayout {
     private var count = 0
     private var viewport = CGSize.zero
     private var focus: CGFloat = 0
+    // Only direct manipulation blends the two photos under the center.
+    // Clicking across the strip should never light up intervening photos.
+    var selectedIndex: Int? {
+        didSet { if selectedIndex != oldValue { invalidateLayout() } }
+    }
 
     override func prepare() {
         super.prepare()
@@ -74,7 +79,12 @@ private final class StripLayout: NSCollectionViewFlowLayout {
         let center = viewport.width / 2 + CGFloat(path.item) * Self.pitch + (left + right) / 2
         let attributes = NSCollectionViewLayoutAttributes(forItemWith: path)
         attributes.frame = CGRect(x: center - side / 2, y: (viewport.height - side) / 2, width: side, height: side)
-        attributes.alpha = 0.5 + 0.5 * max(0, 1 - abs(distance))
+        if let selectedIndex {
+            attributes.alpha = path.item == selectedIndex ? 1 : 0.5
+        } else {
+            let t = max(0, 1 - abs(distance))
+            attributes.alpha = 0.5 + 0.5 * t * t * (3 - 2 * t)
+        }
         return attributes
     }
 
@@ -156,6 +166,7 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         if reveal {
             let wheel = !replace && wheelPosition?.rounded() == CGFloat(next.position)
             if !wheel { resetWheel() }
+            row.selectedIndex = isScrubbing ? nil : next.position
             strip.selectionIndexes = IndexSet(integer: next.position)
             strip.layoutSubtreeIfNeeded()
             if !isScrubbing {
@@ -186,6 +197,7 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
 
     private func centerSelection(animated: Bool) {
         guard source != nil, viewport.width > 0 else { return }
+        row.selectedIndex = model.position
         let target = CGFloat(model.position) * StripLayout.pitch
         startX = contentView.bounds.minX
         let travel = abs(target - startX)
@@ -261,6 +273,7 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         }
         if isScrubbing {
             stopMovement()
+            row.selectedIndex = nil
             scrollStrip(to: position * StripLayout.pitch)
         } else if ended {
             centerSelection(animated: true)

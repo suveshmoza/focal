@@ -85,6 +85,8 @@ func checkFilmstrip() async throws {
             let center = CGPoint(x: f.midX, y: f.midY)
             guard strip.visibleRect.contains(center), let path = strip.indexPath(for: tile) else { continue }
             precondition(strip.indexPathForItem(at: center) == path, "Visible thumbnail outside the click area")
+            let expected: CGFloat = path.item == model.position ? 1 : 0.5
+            precondition(abs(tile.view.alphaValue - expected) < 0.01, "Stale brightness on a recycled thumbnail")
         }
     }
     for index in [6, 31, 34, 28, 0] {
