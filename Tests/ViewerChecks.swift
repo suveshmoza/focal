@@ -27,7 +27,8 @@ private struct ViewerHarness: View {
     @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
 
     var body: some View {
-        PhotoCanvas(url: state.url, edit: state.playingOriginal ? PhotoEdit() : state.edit,
+        PhotoCanvas(url: state.url, source: ImageSourceVersion(state.url), onRetry: { state.visit += 1 },
+                    edit: state.playingOriginal ? PhotoEdit() : state.edit,
                     zoom: $state.zoom, isCropping: state.cropping,
                     backdrop: state.backdrop, isZooming: state.zooming, onFitScale: { _, scale in state.fitScale = scale },
                     isAdjusting: state.adjusting,

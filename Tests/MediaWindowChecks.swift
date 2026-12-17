@@ -73,6 +73,14 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     precondition(model.video.player == nil)
     try FileManager.default.removeItem(at: motion)
     try FileManager.default.moveItem(at: originalMovie, to: motion)
+    let originalStill = base.appendingPathComponent("Original.jpg")
+    try FileManager.default.moveItem(at: still, to: originalStill)
+    try VideoFixture.writeStill(still, identifier: identifier)
+    model.video.togglePlayback()
+    try await wait("Motion started over a replacement still with the same identifier") { model.video.phase == .failed }
+    precondition(model.video.player == nil)
+    try FileManager.default.removeItem(at: still)
+    try FileManager.default.moveItem(at: originalStill, to: still)
     model.video.togglePlayback()
     try await wait("The Live Photo should play in place") { nativePlayer()?.controlsStyle == AVPlayerViewControlsStyle.none }
     let firstVisit = model.photoVisit
@@ -125,6 +133,24 @@ func checkMediaWindow(owner: WindowCoordinator, base: URL) async throws {
     try await wait("Renaming back lost the Live Photo") { model.liveMotion == motion }
     model.backToLibrary()
     precondition(model.video.url == nil && model.liveMotion == nil)
+
+    let retry = base.appendingPathComponent("Retry.mp4")
+    try Data("Incomplete".utf8).write(to: retry)
+    precondition(model.openExternal([retry]))
+    try await wait("Unreadable video did not show a failure") { model.video.phase == .failed }
+    let failedVisit = model.photoVisit
+    precondition(!model.viewerReadyForActions)
+    try Data(contentsOf: video).write(to: retry, options: .atomic)
+    model.retryViewing(retry, visit: failedVisit)
+    try await wait("Retry did not attach the new movie to the viewer") {
+        model.viewerReadyForActions && model.video.phase == .ready
+    }
+    let retriedVisit = model.photoVisit
+    model.retryViewing(retry, visit: failedVisit)
+    precondition(retriedVisit != failedVisit && model.photoVisit == retriedVisit)
+    precondition(history.recentDocumentURLs.filter { $0 == retry }.count == 1)
+    try model.photoActions.snapshot()!.validateSource()
+    model.backToLibrary()
 
     library.addFolders([folder])
     try await wait("Media indexing timed out") { !library.isIndexing }

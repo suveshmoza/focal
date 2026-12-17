@@ -354,13 +354,16 @@ struct FocalContent: View {
     @ViewBuilder
     private func mediaCanvas(_ url: URL) -> some View {
         let visit = model.photoVisit
+        let retry = { model.retryViewing(url, visit: visit) }
         if VideoFile.contains(url) {
-            VideoCanvas(player: model.video, url: url, access: model.accessForAction(at: url),
+            VideoCanvas(player: model.video, url: url, source: model.viewedSource, onRetry: retry,
+                        access: model.accessForAction(at: url),
                         onReady: { [weak model] in model?.didDisplay(url, visit: visit) }, photoMenu: viewerMenu,
                         poster: photoTransition.poster)
                 .id(visit)
         } else {
-            PhotoCanvas(url: url, edit: model.playingOriginal ? PhotoEdit() : model.previewEdit, zoom: $model.zoom,
+            PhotoCanvas(url: url, source: model.viewedSource, onRetry: retry,
+                        edit: model.playingOriginal ? PhotoEdit() : model.previewEdit, zoom: $model.zoom,
                         isCropping: model.isCropping && !model.showingOriginal,
                         backdrop: model.isEditing ? .system : model.viewerBackground,
                         isZooming: model.isZooming, onFitScale: model.updateFitScale,
@@ -434,6 +437,7 @@ struct FocalContent: View {
                 } else if model.infoVisible {
                     PhotoInfo(url: url, motion: model.liveMotion, indexedTags: library.finderTags(for: url),
                               onClose: model.toggleInfo)
+                        .id(model.photoVisit)
                         .frame(width: 280)
                         .overlay(alignment: .leading) { Divider() }
                         .transition(.move(edge: .trailing))

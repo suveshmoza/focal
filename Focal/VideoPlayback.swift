@@ -12,7 +12,7 @@ final class VideoPlaybackController: ObservableObject {
     private(set) var url: URL?
     private var visit: UUID?
     private var livePhoto = false
-    private var validateMotion: (@Sendable () async -> Bool)?
+    private var validateSource: (@Sendable () async -> Bool)?
     private var access: [any Sendable] = []
     private var task: Task<Void, Never>?
     private var observers: Set<AnyCancellable> = []
@@ -22,13 +22,13 @@ final class VideoPlaybackController: ObservableObject {
     deinit { task?.cancel() }
 
     func load(url: URL, visit: UUID = UUID(), livePhoto: Bool = false, access: [any Sendable] = [],
-              validateMotion: (@Sendable () async -> Bool)? = nil) {
+              validateSource: (@Sendable () async -> Bool)? = nil) {
         stop()
         self.visit = visit
         self.url = url
         self.access = access
         self.livePhoto = livePhoto
-        self.validateMotion = validateMotion
+        self.validateSource = validateSource
         if !livePhoto { prepare(url) }
     }
 
@@ -39,7 +39,7 @@ final class VideoPlaybackController: ObservableObject {
         reset()
         self.visit = nil
         url = nil
-        validateMotion = nil
+        validateSource = nil
         access = []
     }
 
@@ -90,20 +90,20 @@ final class VideoPlaybackController: ObservableObject {
 
     private func prepare(_ url: URL) {
         phase = .loading
-        task = Task { [weak self, access, validateMotion] in
+        task = Task { [weak self, access, validateSource] in
             defer { withExtendedLifetime(access) {} }
-            guard url.isFileURL else { self?.reset(to: .failed); return }
-            // Finder may have replaced either component since we displayed
-            // the still. Verify the pair before starting motion or audio.
-            if let validateMotion {
-                let matches = await validateMotion()
+            guard !Task.isCancelled else { return }
+            guard let version = ImageSourceVersion(url) else { self?.reset(to: .failed); return }
+            // Check the visit's movie or Live Photo pair before starting audio.
+            if let validateSource {
+                let matches = await validateSource()
                 guard !Task.isCancelled else { return }
                 guard matches else { self?.reset(to: .failed); return }
             }
             let asset = AVURLAsset(url: url)
             let videos = try? await asset.loadTracks(withMediaType: .video)
             guard !Task.isCancelled, let self else { return }
-            guard videos?.isEmpty == false else { reset(to: .failed); return }
+            guard videos?.isEmpty == false, version == ImageSourceVersion(url) else { reset(to: .failed); return }
             let item = AVPlayerItem(asset: asset)
             player = AVPlayer(playerItem: item)
             observe(item)
@@ -146,6 +146,8 @@ final class VideoPlaybackController: ObservableObject {
 struct VideoCanvas: View {
     @ObservedObject var player: VideoPlaybackController
     let url: URL
+    let source: ImageSourceVersion?
+    let onRetry: () -> Void
     let access: [any Sendable]
     let onReady: () -> Void
     let photoMenu: ((URL) -> NSMenu?)?
@@ -164,7 +166,7 @@ struct VideoCanvas: View {
                 } description: {
                     Text("Check that the file is available and its format is supported by macOS.")
                 } actions: {
-                    Button("Try Again", action: load)
+                    Button("Try Again", action: onRetry)
                 }
                 .environment(\.colorScheme, .dark)
             } else {
@@ -176,7 +178,9 @@ struct VideoCanvas: View {
     }
 
     private func load() {
-        player.load(url: url, visit: visit, access: access)
+        player.load(url: url, visit: visit, access: access) { [url, source] in
+            source != nil && ImageSourceVersion(url) == source
+        }
     }
 }
 

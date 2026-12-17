@@ -780,7 +780,7 @@ final class Workspace: ObservableObject {
             video.stop()
             liveMotion = nil
         }
-        guard let motion else { return }
+        guard let motion, let viewedSource else { return }
         let grants = accessForAction(at: motion)
         guard !grants.isEmpty else { return }
         motionLookup = Task { [weak self, access = accessForAction(at: photo)] in
@@ -788,11 +788,12 @@ final class Workspace: ObservableObject {
             let matches = await LivePhoto.matches(still: photo, motion: motion)
             guard !Task.isCancelled, let self, self.photo == photo else { return }
             motionLookup = nil
-            if matches {
+            if matches, ImageSourceVersion(photo) == viewedSource {
                 // The workspace owns the motion grant. SwiftUI may reuse an
                 // overlay if the editor was opened and closed in one transition.
                 video.load(url: motion, livePhoto: true, access: access + grants) {
-                    await LivePhoto.matches(still: photo, motion: motion)
+                    guard await LivePhoto.matches(still: photo, motion: motion) else { return false }
+                    return ImageSourceVersion(photo) == viewedSource
                 }
                 liveMotion = motion
             }
@@ -825,6 +826,14 @@ final class Workspace: ObservableObject {
         needsFolderAccess = false
         total = 0
         position = 0
+    }
+
+    // Retrying may open a replacement at the same path. Refresh the file
+    // identity and its saved edits together, keeping the current browsing set.
+    func retryViewing(_ url: URL, visit: Int) {
+        guard photo == url, photoVisit == visit, !isEditing else { return }
+        fitScale = nil
+        show(url)
     }
 
     private func show(_ url: URL) {

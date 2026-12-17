@@ -641,13 +641,14 @@ final class ImagePipeline: @unchecked Sendable {
         try await displayPreview(url: url, edit: edit, pixels: pixels).image
     }
 
-    func displayPreview(url: URL, edit: PhotoEdit, pixels: Int) async throws -> (image: CGImage, isAnimated: Bool) {
+    func displayPreview(url: URL, edit: PhotoEdit, pixels: Int,
+                        source: ImageSourceVersion? = nil) async throws -> (image: CGImage, isAnimated: Bool) {
         let interval = FocalInterval("Preview")
         defer { interval.end() }
         // Slideshows show a still poster for the configured slide duration.
         if VideoFile.contains(url) { return (try await VideoFile.poster(url: url, pixels: pixels), false) }
         return try await perform(priority: .veryHigh) { token in
-            let decoded = try self.previewSource(url: url, edit: edit, pixels: pixels, token: token)
+            let decoded = try self.previewSource(url: url, edit: edit, pixels: pixels, token: token, source: source)
             try token.check()
             return (try self.apply(edit, to: decoded.image), decoded.isAnimated)
         }
@@ -664,10 +665,12 @@ final class ImagePipeline: @unchecked Sendable {
         }
     }
 
-    private func previewSource(url: URL, edit: PhotoEdit, pixels: Int, token: WorkCancellation) throws -> PreviewSource {
+    private func previewSource(url: URL, edit: PhotoEdit, pixels: Int, token: WorkCancellation,
+                               source: ImageSourceVersion? = nil) throws -> PreviewSource {
         var geometryOnly = PhotoEdit()
         geometryOnly.geometry = edit.geometry
         guard let version = ImageSourceVersion(url) else { throw Failure.unreadable }
+        if let source, source != version { throw Failure.sourceChanged }
         let key = ImageCacheKey(ThumbnailKey(url: url, date: .distantPast, edit: geometryOnly, pixels: 0), version: version)
         let wanted = max(1, pixels)
         // A nearby prefetched decode can serve a smaller viewport immediately.

@@ -51,8 +51,10 @@ final class AnimatedImageSource {
     private let file: ImageFile
     private let access: [any Sendable]
 
-    init?(url: URL, access: [any Sendable] = []) {
-        guard !Task.isCancelled, let file = try? ImageFile(url), file.isAnimated else { return nil }
+    init?(url: URL, access: [any Sendable] = [], expectedSource: ImageSourceVersion? = nil) {
+        guard !Task.isCancelled, expectedSource == nil || expectedSource == ImageSourceVersion(url),
+              let file = try? ImageFile(url), file.isAnimated,
+              expectedSource == nil || expectedSource == ImageSourceVersion(url) else { return nil }
         self.file = file
         self.access = access
         fullSize = Int(max(file.uprightSize.width, file.uprightSize.height))
@@ -115,13 +117,14 @@ final class ImagePlaybackController: ObservableObject {
     deinit { task?.cancel() }
 
     func load(url: URL, pixels: Int, autoplay: Bool, access: [any Sendable] = [],
+              expectedSource: ImageSourceVersion? = nil,
               onFrame: @escaping @MainActor (URL, Int, CGImage) -> Void) {
         stop()
         self.url = url
         self.pixels = max(1, pixels)
         wantsPlayback = autoplay
         task = Task { [weak self] in
-            let source = await AnimatedImageSource(url: url, access: access)
+            let source = await AnimatedImageSource(url: url, access: access, expectedSource: expectedSource)
             guard !Task.isCancelled, let self else { return }
             guard let source else {
                 isPrepared = true

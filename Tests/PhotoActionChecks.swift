@@ -168,6 +168,7 @@ struct PhotoActionChecks {
         try await checkRotation(base)
         try checkReplacedDraft(base, png: png)
         try await checkReplacedActions(base, png: png)
+        try await checkRetry(base, png: png)
         try await checkFavoriteActions(base, png: png)
         try await checkAlbumActions(base, png: png)
         print("Photo action checks passed.")
@@ -423,6 +424,9 @@ struct PhotoActionChecks {
             preconditionFailure("Saved a recipe for a missing file")
         } catch ImagePipeline.Failure.unreadable {}
         try createFile()
+        let visit = model.photoVisit
+        model.retryViewing(url, visit: visit)
+        precondition(model.photoVisit == visit && model.isCropping && model.pendingEdit == pending)
         let window = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
         model.window = window
         precondition(!model.commit() && model.isEditing && model.isCropping && model.pendingEdit == pending)
@@ -492,6 +496,38 @@ struct PhotoActionChecks {
         precondition((try? fm.contentsOfDirectory(atPath: destination.path)) == [])
         model.openExternal(url)
         try model.photoActions.snapshot()!.validateSource()
+    }
+
+    static func checkRetry(_ base: URL, png: Data) async throws {
+        let url = base.appendingPathComponent("Retry.png").resolvingSymlinksInPath()
+        try Data("Incomplete".utf8).write(to: url)
+        let library = PhotoLibrary(databaseURL: base.appendingPathComponent("retry.sqlite"), watchChanges: false)
+        let model = Workspace(library: library)
+        let pipeline = ImagePipeline.shared
+        precondition(model.openExternal([url]))
+        let failedVisit = model.photoVisit
+        let failed = model.photoActions.snapshot()!
+        let initial = try? await pipeline.displayPreview(url: url, edit: failed.edit, pixels: 128, source: failed.source)
+        precondition(initial == nil)
+        try png.write(to: url, options: .atomic)
+        let saved = PhotoEdit(exposure: 0.25)
+        try library.saveEdit(saved, for: url)
+        do {
+            _ = try await pipeline.displayPreview(url: url, edit: failed.edit, pixels: 128, source: failed.source)
+            preconditionFailure("A preview silently switched to a replacement during the original visit")
+        } catch ImagePipeline.Failure.sourceChanged {}
+        model.retryViewing(url, visit: failedVisit)
+        let fresh = model.photoActions.snapshot()!
+        precondition(fresh.source != failed.source && fresh.edit == saved && model.needsFolderAccess)
+        let preview = try await pipeline.displayPreview(url: url, edit: fresh.edit, pixels: 128, source: fresh.source)
+        precondition(preview.image.width == 1)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        try await model.photoActions.startCopy(fresh, to: board).value
+        precondition(board.data(forType: .png) != nil)
+        model.beginEditing(target: fresh)
+        precondition(model.isEditing && model.edit == saved)
+        model.cancelEditing()
     }
 
     static func checkClipboard(_ actions: PhotoActions, otherWindow: Workspace,

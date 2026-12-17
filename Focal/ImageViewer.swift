@@ -49,6 +49,7 @@ enum PhotoZoom: Equatable, Hashable {
 
 private struct PreviewRequest: Hashable {
     let url: URL
+    let source: ImageSourceVersion?
     let visit: Int
     let editing: Bool
     let edit: PhotoEdit
@@ -73,6 +74,8 @@ private final class AnimationTarget {
 
 struct PhotoCanvas: View {
     let url: URL
+    let source: ImageSourceVersion?
+    let onRetry: () -> Void
     let edit: PhotoEdit
     @Binding var zoom: PhotoZoom
     let isCropping: Bool
@@ -116,7 +119,7 @@ struct PhotoCanvas: View {
             let backing = max(displayScale, 1)
             let longestSide = max(geometry.size.width, geometry.size.height) * backing
             let pixels = ImagePipeline.fitPixelBudget(longestSide)
-            let request = PreviewRequest(url: url, visit: visit, editing: isEditing, edit: renderEdit,
+            let request = PreviewRequest(url: url, source: source, visit: visit, editing: isEditing, edit: renderEdit,
                                          viewportPixels: pixels, retry: retry,
                                          zoom: isCropping ? .fit : zoom, adjusting: isAdjusting)
             let current = photo?.request.url == url && photo?.request.visit == visit
@@ -149,7 +152,10 @@ struct PhotoCanvas: View {
                     } description: {
                         Text(loadError.message)
                     } actions: {
-                        Button("Try Again") { retry += 1 }
+                        Button("Try Again") {
+                            // An open draft must stay tied to its original file.
+                            if isEditing { retry += 1 } else { onRetry() }
+                        }
                     }
                     .background(Color(nsColor: .windowBackgroundColor))
                 } else if !current {
@@ -185,6 +191,7 @@ struct PhotoCanvas: View {
         }
         loadError = nil
         do {
+            guard let source = request.source else { throw ImagePipeline.Failure.unreadable }
             // Give a live pinch priority over decoding at each intermediate scale.
             if case .scale = request.zoom, photo?.request.url == request.url,
                photo?.request.visit == request.visit, photo?.request.edit == request.edit,
@@ -196,7 +203,7 @@ struct PhotoCanvas: View {
                photo.request.edit.geometry == request.edit.geometry {
                 size = photo.fullSize
             } else {
-                size = try await ImagePipeline.shared.dimensions(url: request.url, edit: request.edit)
+                size = try await ImagePipeline.shared.dimensions(url: request.url, edit: request.edit, source: source)
             }
             let length = max(size.width, size.height)
             let desired: CGFloat
@@ -217,7 +224,8 @@ struct PhotoCanvas: View {
                 playback.updatePixels(pixels)
                 return
             }
-            let (image, animated) = try await ImagePipeline.shared.displayPreview(url: request.url, edit: request.edit, pixels: pixels)
+            let (image, animated) = try await ImagePipeline.shared.displayPreview(
+                url: request.url, edit: request.edit, pixels: pixels, source: source)
             try Task.checkCancellation()
             photo = DisplayPhoto(request: request, image: image, fullSize: size)
             if !request.editing, animated || ImageFile.mayAnimate(request.url) {
@@ -225,7 +233,7 @@ struct PhotoCanvas: View {
                     playback.updatePixels(pixels)
                 } else {
                     playback.load(url: request.url, pixels: pixels, autoplay: autoplay && request.edit == PhotoEdit(),
-                                  access: playbackAccess()) { [weak animationTarget] url, _, frame in
+                                  access: playbackAccess(), expectedSource: source) { [weak animationTarget] url, _, frame in
                         animationTarget?.view?.presentFrame(frame, for: url)
                     }
                 }
