@@ -87,7 +87,8 @@ struct PhotoTimeline: View {
     private func covers(_ items: [PhotoPeriod]) -> some View {
         ForEach(items) { period in
             Button { onSelect(period) } label: {
-                PeriodCover(period: period, isYear: view == .years, edit: library.savedEdit(for: period.cover.url),
+                PeriodCover(period: period, isYear: view == .years,
+                            edit: period.cover.mayHaveEdit ? library.savedEdit(for: period.cover.url) : PhotoEdit(),
                             decodeWidth: availableWidth / CGFloat(columnCount) - spacing)
             }
             .buttonStyle(.plain)

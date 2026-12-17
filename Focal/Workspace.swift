@@ -844,14 +844,14 @@ final class Workspace: ObservableObject {
         guard index >= 0, index < total else { return nil }
         switch origin {
         case .finder, .externalSet, .selected: return siblings.indices.contains(index) ? siblings[index] : nil
-        case .grid(let query): return library.page(in: query, offset: index, limit: 1).first?.url
+        case .grid(let query): return library.browsingPage(in: query, offset: index, limit: 1).first?.url
         }
     }
 
     func filmstripPage(offset: Int, limit: Int) async -> [PhotoItem] {
         guard offset >= 0, offset < total, limit > 0, !isEditing else { return [] }
         if case .grid(let query) = origin {
-            return library.page(in: query, offset: offset, limit: limit)
+            return library.browsingPage(in: query, offset: offset, limit: limit)
         }
         // Selected sets and Finder have their own order. Keep grants alive
         // while reading timestamps for the thumbnail cache off the UI thread.

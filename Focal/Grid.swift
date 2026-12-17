@@ -233,6 +233,8 @@ struct PhotoGrid: NSViewRepresentable {
         private var recentPages: [Int] = []
         private let pageSize = 128
         private var refreshTask: Task<Void, Never>?
+        private var orderTask: Task<Void, Never>?
+        private var needsReset = false
         private var libraryViewport: CGRect?
         private var restoreScheduled = false
         private var settleTask: Task<Void, Never>?
@@ -261,7 +263,14 @@ struct PhotoGrid: NSViewRepresentable {
             parent = next
             layout.preferredSide = next.cellSize
             if changedCaptions { updateCaptions() }
-            if changedQuery || initial {
+            if !next.isPresented || next.isBrowsingDates {
+                refreshTask?.cancel()
+                refreshTask = nil
+                needsReset = needsReset || changedQuery
+                return
+            }
+            if changedQuery || initial || needsReset {
+                needsReset = false
                 refresh(resetPosition: true)
             } else if appliedRevision != next.library.revision {
                 if !next.library.isIndexing {
@@ -382,6 +391,12 @@ struct PhotoGrid: NSViewRepresentable {
             let previousCount = count
             count = parent.library.count(in: parent.query)
             appliedRevision = parent.library.revision
+            orderTask?.cancel()
+            if !parent.library.isIndexing {
+                orderTask = Task { [library = parent.library, query = parent.query, count] in
+                    await library.prepareBrowsingOrder(query, count: count)
+                }
+            }
             pages.removeAll(keepingCapacity: true)
             recentPages.removeAll(keepingCapacity: true)
             if resetPosition || count != previousCount {
@@ -453,7 +468,7 @@ struct PhotoGrid: NSViewRepresentable {
             guard index >= 0, index < count else { return nil }
             let start = index / pageSize * pageSize
             if pages[start] == nil {
-                pages[start] = parent.library.page(in: parent.query, offset: start, limit: pageSize)
+                pages[start] = parent.library.browsingPage(in: parent.query, offset: start, limit: pageSize)
                 if recentPages.count == 8 { pages.removeValue(forKey: recentPages.removeFirst()) }
                 recentPages.append(start)
             }
@@ -603,7 +618,8 @@ struct PhotoGrid: NSViewRepresentable {
             guard let item = photo(at: path.item) else { tile.clear(); return }
             let scale = collection?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             let pixels = max(128, Int(ceil(layout.thumbnailSide * scale / 64)) * 64)
-            tile.display(item, edit: parent.library.savedEdit(for: item.url), pixels: pixels, pipeline: parent.imagePipeline,
+            let edit = item.mayHaveEdit ? parent.library.savedEdit(for: item.url) : PhotoEdit()
+            tile.display(item, edit: edit, pixels: pixels, pipeline: parent.imagePipeline,
                          showsFilenames: parent.showsFilenames,
                          menu: { [weak self] in self?.menu(at: path) }) { [weak self] in
                 self?.open(path)
@@ -670,6 +686,7 @@ struct PhotoGrid: NSViewRepresentable {
         fileprivate func stop() {
             cancelRestoration()
             parent.onDragChange?([])
+            orderTask?.cancel()
             refreshTask?.cancel()
             selectionTask?.cancel()
             for case let tile as GridPhotoTile in collection?.visibleItems() ?? [] { tile.clear() }

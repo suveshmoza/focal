@@ -162,12 +162,50 @@ final class PhotoLibrary: ObservableObject {
         record([]) { try database().page(in: query, offset: offset, limit: limit) }
     }
 
+    // Reuse aligned grid pages for arrows, filmstrip and neighbor prefetch.
+    // The SQLite stamp also handles other connections committing between scans.
+    private struct Page {
+        let query: LibraryQuery
+        let stamp: LibraryDatabase.Revision
+        let offset: Int
+        let items: [PhotoItem]
+    }
+    private var browsingPages: [Page] = []
+    private static let pageSize = 128
+
+    func browsingPage(in query: LibraryQuery, offset: Int, limit: Int) -> [PhotoItem] {
+        guard offset >= 0, limit > 0 else { return [] }
+        let start = offset / Self.pageSize * Self.pageSize
+        let skip = offset - start
+        guard limit <= Self.pageSize - skip else { return page(in: query, offset: offset, limit: limit) }
+        return record([]) {
+            let db = try database()
+            let stamp = try db.revision()
+            browsingPages.removeAll { $0.stamp != stamp }
+            if let index = browsingPages.firstIndex(where: { $0.query == query && $0.offset == start }) {
+                browsingPages.append(browsingPages.remove(at: index))
+            } else {
+                let items = try db.page(in: query, offset: start, limit: Self.pageSize)
+                if browsingPages.count == 8 { browsingPages.removeFirst() }
+                browsingPages.append(Page(query: query, stamp: stamp, offset: start, items: items))
+            }
+            return Array(browsingPages.last!.items.dropFirst(skip).prefix(limit))
+        }
+    }
+
     func index(of url: URL, in folder: UUID?) -> Int? {
         index(of: url, in: LibraryQuery(folder: folder))
     }
 
     func index(of url: URL, in query: LibraryQuery) -> Int? {
-        record(nil) { try database().index(of: canonical(url).path, in: query) }
+        record(nil) {
+            let db = try database()
+            let stamp = try db.revision()
+            for page in browsingPages.reversed() where page.stamp == stamp && page.query == query {
+                if let index = page.items.firstIndex(where: { $0.url == url }) { return page.offset + index }
+            }
+            return try db.index(of: canonical(url).path, in: query)
+        }
     }
 
     func urls(in query: LibraryQuery, at indexes: IndexSet) -> [URL] {
@@ -186,6 +224,16 @@ final class PhotoLibrary: ObservableObject {
         } onCancel: {
             task.cancel()
         }
+    }
+
+    // Build the unfiltered order on a reader once scrolling becomes expensive.
+    // Never race a background rescan into publishing an obsolete order.
+    func prepareBrowsingOrder(_ query: LibraryQuery, count: Int) async {
+        guard !query.isFiltered, (4096...500_000).contains(count),
+              let db, let stamp = try? db.revision() else { return }
+        guard let ids = try? await withBackgroundDatabase({ try $0.matchIDs(in: query) }),
+              !Task.isCancelled, ids.count == count, (try? db.revision()) == stamp else { return }
+        db.cache(ids, for: query, at: stamp)
     }
 
     // Warm the debounced search on a separate reader. A revision mismatch

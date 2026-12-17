@@ -285,7 +285,8 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         guard items.indices.contains(index % pageSize) else { tile.clear(); return }
         let item = items[index % pageSize]
         // Decode once for the largest, aspect-filled thumbnail, including on Retina.
-        tile.display(item, edit: model.library.savedEdit(for: item.url), pixels: 192, pipeline: .shared,
+        let edit = item.mayHaveEdit ? model.library.savedEdit(for: item.url) : PhotoEdit()
+        tile.display(item, edit: edit, pixels: 192, pipeline: .shared,
                      showsFilenames: false) { [weak model] in
             model?.jump(to: index, matching: item.url)
         }

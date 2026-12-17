@@ -385,6 +385,12 @@ private struct GridHarness: View {
         precondition(interaction.selectedPhotos.count == 0 && collection.selectionIndexPaths.isEmpty)
         checkRAWBadge(in: pane, folder: imageFolder, pipeline: pipeline)
         checkAnimationBadge(in: pane, folder: imageFolder, pipeline: pipeline)
+        let query = LibraryQuery()
+        let crossingPage = library.browsingPage(in: query, offset: 126, limit: 4)
+        precondition(crossingPage == library.page(in: query, offset: 126, limit: 4))
+        precondition(library.browsingPage(in: query, offset: 127, limit: 1).first == crossingPage[1])
+        let reversed = LibraryQuery(ascending: true)
+        precondition(library.browsingPage(in: reversed, offset: 127, limit: 1) == library.page(in: reversed, offset: 127, limit: 1))
         let sorted = elapsed.sorted()
         let p95 = sorted[Int(Double(sorted.count - 1) * 0.95)]
         print(String(format: "Warm catalog open to first drawable thumbnail in a new window: %.3f s.", windowSeconds))

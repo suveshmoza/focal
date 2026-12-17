@@ -7,6 +7,8 @@ struct PhotoItem: Identifiable, Hashable, Sendable {
     var isFavorite = false
     var isAnimated = false
     var isLivePhoto = false
+    // Only a catalog page can rule out an edit without a filesystem lookup.
+    var mayHaveEdit = true
     var id: URL { url }
 }
 
@@ -358,12 +360,13 @@ final class LibraryDatabase {
     }
 
     private func matches(_ selection: LibraryQuery) throws -> [Int]? {
-        guard selection.isFiltered else { return nil }
         let stamp = try revision()
         if let index = matchCache.firstIndex(where: { $0.query == selection && $0.revision == stamp }) {
             if index != matchCache.count - 1 { matchCache.append(matchCache.remove(at: index)) }
             return matchCache.last?.ids
         }
+        // For All Photos the first page must never wait for a full traversal.
+        guard selection.isFiltered else { return nil }
         let ids = try matchIDs(in: selection)
         cache(ids, for: selection, at: stamp)
         return ids
@@ -386,6 +389,7 @@ final class LibraryDatabase {
         let q: CatalogStatement
         let fields = "path,modified,animated,path IN (SELECT still FROM live_pairs),"
             + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
+            + ",EXISTS(SELECT 1 FROM edits WHERE edits.path=photos.path)"
         if limit <= 512, let ids = try matches(selection) {
             let page = ids.dropFirst(offset).prefix(limit)
             guard !page.isEmpty else { return [] }
@@ -399,7 +403,8 @@ final class LibraryDatabase {
         while try q.step() {
             items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0), isDirectory: false),
                                    modified: Date(timeIntervalSince1970: q.double(1)), isFavorite: q.integer(4) != 0,
-                                   isAnimated: q.integer(2) != 0, isLivePhoto: q.integer(3) != 0))
+                                   isAnimated: q.integer(2) != 0, isLivePhoto: q.integer(3) != 0,
+                                   mayHaveEdit: q.integer(5) != 0))
         }
         return items
     }
@@ -448,7 +453,7 @@ final class LibraryDatabase {
         // in a period needs a URL or a calendar calculation.
         let rows = try orderedPhotos(LibraryQuery(folder: folder, album: album, favoritesOnly: favoritesOnly, filters: filters),
                                      fields: "path,modified,coalesce(taken,modified)")
-        let favorite = try query("SELECT \(LibraryQuery.isFavorite),animated,path IN (SELECT still FROM live_pairs) FROM photos WHERE path=?")
+        let favorite = try query("SELECT \(LibraryQuery.isFavorite),animated,path IN (SELECT still FROM live_pairs),EXISTS(SELECT 1 FROM edits WHERE edits.path=photos.path) FROM photos WHERE path=?")
         var result: [PhotoPeriod] = []
         var hasRow = try rows.step()
         while hasRow {
@@ -463,7 +468,8 @@ final class LibraryDatabase {
             let cover = PhotoItem(url: URL(fileURLWithPath: path, isDirectory: false),
                                   modified: Date(timeIntervalSince1970: rows.double(1)), isFavorite: marked,
                                   isAnimated: found && favorite.integer(1) != 0,
-                                  isLivePhoto: found && favorite.integer(2) != 0)
+                                  isLivePhoto: found && favorite.integer(2) != 0,
+                                  mayHaveEdit: found && favorite.integer(3) != 0)
             let lowerBound = start.timeIntervalSince1970
             var count = 0
             repeat {
