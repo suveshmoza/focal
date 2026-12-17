@@ -12,7 +12,7 @@ import tempfile
 DIST = Path("dist")
 QUALITY = Path(".build/quality")
 STEPS = ("check", "sandbox-check", "volume-check", "analyze", "address", "thread",
-         "ui-check", "accessibility-check", "visual-check", "stress-check", "performance-check", "dmg")
+         "ui-check", "accessibility-check", "visual-check", "stress-check", "performance-check", "dmg", "launch-smoke")
 
 
 def run(step, folder):
@@ -50,6 +50,12 @@ def report(folder, results):
         style = os.getenv("FOCAL_DMG_STYLE", "finder")
         lines += ["", "## Local installer", "", f"Universal ad-hoc build with {style} layout.",
                   "", "```text", checksum, "```"]
+    if results.get("launch-smoke"):
+        launch = (folder / "launch-smoke.log").read_text().splitlines()
+        lines += ["", "## Isolated Release launches", "",
+                  "Three launches of a re-signed copy with private settings, no Finder associations and an empty catalog.", "",
+                  "```text", *[line for line in launch if line.startswith(("Launch ", "Median:"))], "```"]
+    lines += ["", "## Interface checks"]
     if results.get("ui-check"):
         cases = (folder / "ui-check.log").read_text().count("]' passed (")
         lines += ["", f"{cases} UI journeys passed."]
@@ -91,6 +97,8 @@ def main():
     results = {}
     report(folder, results)
     for step in STEPS:
+        if step == "launch-smoke" and not results["dmg"]:
+            break  # Never launch a leftover candidate after a failed package step.
         results[step] = run(step, folder)
         report(folder, results)
     print("Review dist/release-report.md")

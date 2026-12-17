@@ -116,3 +116,10 @@ $(CHECKS)/stress: $(WINDOWS) Tests/AnimationFixture.swift Tests/RawFixture.swift
 .PHONY: release-check
 release-check:
 	python3 Scripts/release-check.py
+
+.PHONY: launch-smoke
+launch-smoke: $(CHECKS)/launch-smoke
+	$< --run
+
+$(CHECKS)/launch-smoke: Tests/LaunchSmoke.swift | $(CHECKS)
+	$(SWIFTC) -parse-as-library $< -o $@
