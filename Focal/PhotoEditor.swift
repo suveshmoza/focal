@@ -31,11 +31,13 @@ struct EditorStatusBar: View {
             .disabled(model.isCropping)
             .accessibilityLabel("Zoom")
             .accessibilityValue(zoomLabel)
+            .accessibilityAction(named: "Zoom In") { model.stepZoom(increasing: true) }
+            .accessibilityAction(named: "Zoom Out") { model.stepZoom(increasing: false) }
             Spacer()
             if model.sourceSize != .zero {
                 let size = (model.showingOriginal ? PhotoEdit() : model.pendingEdit).outputSize(for: model.sourceSize)
                 Text("\(Int(size.width)) × \(Int(size.height)) px")
-                    .font(.callout.monospacedDigit()).foregroundStyle(.primary.opacity(0.82)).lineLimit(1)
+                    .font(.callout.monospacedDigit()).lineLimit(1)
             }
             Spacer()
             Toggle(isOn: Binding(get: { model.showingOriginal }, set: model.compare)) {
@@ -217,6 +219,7 @@ private struct CropControls: View {
                         Text(preset.label(portrait: draft.portrait)).tag(preset)
                     }
                 }
+                .accessibilityHint("Choose Freeform to adjust each edge independently.")
                 Button {
                     change { $0.choose(draft.aspect, source: model.sourceSize, portrait: !draft.portrait) }
                 } label: {
@@ -228,7 +231,7 @@ private struct CropControls: View {
             }
             .disabled(model.sourceSize == .zero)
             Text("Drag to draw a crop. Drag an edge to resize it or the center to move it.")
-                .font(.callout).foregroundStyle(.primary.opacity(0.82))
+                .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
             Label("Trim edges", systemImage: "inset.filled.rectangle").font(.headline).accessibilityAddTraits(.isHeader)
@@ -245,7 +248,7 @@ private struct CropControls: View {
             .disabled(draft.aspect != .free)
             if draft.aspect != .free {
                 Text("Choose Freeform to edit each edge independently.")
-                    .font(.callout).foregroundStyle(.primary.opacity(0.82))
+                    .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
