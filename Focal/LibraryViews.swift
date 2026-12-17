@@ -404,11 +404,12 @@ struct FocalContent: View {
         VStack(spacing: 0) {
             if model.folderPromptVisible {
                 HStack(spacing: 10) {
-                    Image(systemName: "folder")
-                    Text("Choose the containing folder to browse nearby photos and videos.")
+                    Image(systemName: "folder").accessibilityHidden(true)
+                    Text("Browse “\(url.deletingLastPathComponent().lastPathComponent)” with the arrow keys without adding it to your library.")
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Browse This Folder…", action: model.browseParent)
+                        .lineLimit(2).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Button("Browse This Folder…", action: model.browseParent).fixedSize()
                 }
                 .font(.callout)
                 .padding(.horizontal, 18)
