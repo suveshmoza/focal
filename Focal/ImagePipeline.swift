@@ -456,6 +456,8 @@ final class ImagePipeline: @unchecked Sendable {
     private let workers = OperationQueue()
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let thumbnails = NSCache<ImageCacheKey, CGImage>()
+    // Read on workers, advanced only by the cache clearing barrier.
+    private var thumbnailGeneration = 0
     private let previewSources = NSCache<ImageCacheKey, PreviewSource>()
     private let diskCache: ThumbnailDiskCache?
 
@@ -498,6 +500,7 @@ final class ImagePipeline: @unchecked Sendable {
         // window must not immediately repopulate either tier of the cache.
         try await withCheckedThrowingContinuation { continuation in
             workers.addBarrierBlock {
+                self.thumbnailGeneration &+= 1
                 self.thumbnails.removeAllObjects()
                 continuation.resume(with: Result { try self.diskCache?.clear() ?? () })
             }
@@ -507,22 +510,36 @@ final class ImagePipeline: @unchecked Sendable {
     func thumbnail(url: URL, modified: Date, edit: PhotoEdit, pixels: Int) async throws -> CGImage {
         let key = ImageCacheKey(ThumbnailKey(url: url, date: modified, edit: edit, pixels: pixels))
         if let found = thumbnails.object(forKey: key) { return found }
-        return try await perform(priority: .normal) { token in
-            if let found = self.thumbnails.object(forKey: key) { return found }
+        let (cached, generation) = try await perform(priority: .normal) { token -> (CGImage?, Int) in
+            let generation = self.thumbnailGeneration
+            if let found = self.thumbnails.object(forKey: key) { return (found, generation) }
             let location = self.diskCache?.location(for: key.value)
             if let location, let hit = self.diskCache?.read(location) {
                 self.thumbnails.setObject(hit, forKey: key, cost: hit.bytesPerRow * hit.height)
-                return hit
+                return (hit, generation)
             }
+            guard !VideoFile.contains(url) else { return (nil, generation) }
             let file = try ImageFile(url)
             let decoded = try file.preview(pixels, edit: edit, thumbnail: true, check: token.check)
             try token.check()
             let result = try self.apply(edit, to: decoded)
-            self.thumbnails.setObject(result, forKey: key, cost: result.bytesPerRow * result.height)
             try token.check()
-            if let location { self.diskCache?.write(result, to: location) }
-            return result
+            self.storeThumbnail(result, key: key, location: location)
+            return (result, generation)
         }
+        if let cached { return cached }
+        let poster = try await VideoFile.poster(url: url, pixels: pixels)
+        return try await perform(priority: .normal) { _ in
+            if generation == self.thumbnailGeneration {
+                self.storeThumbnail(poster, key: key, location: self.diskCache?.location(for: key.value))
+            }
+            return poster
+        }
+    }
+
+    private func storeThumbnail(_ image: CGImage, key: ImageCacheKey, location: URL?) {
+        thumbnails.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+        if let location { diskCache?.write(image, to: location) }
     }
 
     func dimensions(url: URL, edit: PhotoEdit) async throws -> CGSize {
@@ -534,7 +551,9 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func displayPreview(url: URL, edit: PhotoEdit, pixels: Int) async throws -> (image: CGImage, isAnimated: Bool) {
-        try await perform(priority: .veryHigh) { token in
+        // Slideshows show a still poster for the configured slide duration.
+        if VideoFile.contains(url) { return (try await VideoFile.poster(url: url, pixels: pixels), false) }
+        return try await perform(priority: .veryHigh) { token in
             let decoded = try self.previewSource(url: url, edit: edit, pixels: pixels, token: token)
             try token.check()
             return (try self.apply(edit, to: decoded.image), decoded.isAnimated)
@@ -546,6 +565,7 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     func prefetch(url: URL, edit: PhotoEdit, pixels: Int) async {
+        guard !VideoFile.contains(url) else { return }
         _ = try? await perform(priority: .low) { token in
             try self.previewSource(url: url, edit: edit, pixels: Self.fitPixelBudget(CGFloat(pixels)), token: token)
         }

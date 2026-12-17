@@ -62,6 +62,12 @@ struct PhotoInfoChecks {
         let missing = try await reader.read(directory.appendingPathComponent("Missing.jpg"))
         precondition(missing.bytes == nil && missing.type == nil && missing.size == nil)
 
+        let video = directory.appendingPathComponent("Portrait.mov")
+        try await VideoFixture.write(video, portrait: true)
+        let clip = try await reader.read(video)
+        precondition(clip.type == .quickTimeMovie && clip.size == CGSize(width: 96, height: 128))
+        precondition(abs((clip.duration ?? 0) - 1) < 0.1 && clip.camera.isEmpty && info.duration == nil)
+
         do {
             _ = try await Task {
                 withUnsafeCurrentTask { $0?.cancel() }

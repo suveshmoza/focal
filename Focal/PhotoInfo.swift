@@ -6,6 +6,7 @@ struct PhotoMetadata: Sendable {
     let url: URL
     let type: UTType?
     let size: CGSize?
+    let duration: TimeInterval?
     let bytes: Int?
     let created: Date?
     let modified: Date?
@@ -26,10 +27,14 @@ actor PhotoInfoReader {
         let file = try? source.resourceValues(forKeys: [.fileSizeKey, .creationDateKey, .contentModificationDateKey, .tagNamesKey])
         let tags = Set(file?.tagNames ?? [])
         try Task.checkCancellation()
-        let image = try? ImageFile(url)
-        let type = image.flatMap { CGImageSourceGetType($0.source) }.flatMap { UTType($0 as String) }
+        let isVideo = VideoFile.contains(url)
+        let movie = isVideo ? VideoFile.metadata(url) : nil
+        let image = isVideo ? nil : try? ImageFile(url)
+        let type = isVideo ? UTType(filenameExtension: url.pathExtension) :
+            image.flatMap { CGImageSourceGetType($0.source) }.flatMap { UTType($0 as String) }
         let properties = image?.properties ?? [:]
-        return PhotoMetadata(url: url, type: type, size: image?.uprightSize, bytes: file?.fileSize,
+        return PhotoMetadata(url: url, type: type, size: movie?.uprightSize ?? image?.uprightSize,
+                             duration: movie?.duration, bytes: file?.fileSize,
                              created: file?.creationDate, modified: file?.contentModificationDate,
                              profile: properties[kCGImagePropertyProfileName] as? String,
                              finderTags: tags.sorted { $0.localizedStandardCompare($1) == .orderedAscending },
@@ -108,7 +113,7 @@ struct PhotoInfo: View {
                     if let metadata, metadata.url == url {
                         details(metadata)
                     } else {
-                        ProgressView().controlSize(.small).accessibilityLabel("Loading photo details")
+                        ProgressView().controlSize(.small).accessibilityLabel("Loading file details")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -139,10 +144,14 @@ struct PhotoInfo: View {
             }
         }
         if info.size == nil {
-            Text("Image details unavailable.").foregroundStyle(.secondary)
+            Text("Media details unavailable.").foregroundStyle(.secondary)
         }
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
             if let format = info.type?.localizedDescription { row("Format", format) }
+            if let seconds = info.duration, seconds.isFinite, seconds > 0 {
+                let duration = Duration.seconds(seconds)
+                row("Duration", duration.formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond)))
+            }
             if let size = info.size {
                 row("Original size", "\(Int(size.width)) × \(Int(size.height)) px")
             }

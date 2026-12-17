@@ -5,7 +5,7 @@ CHECKS := $(BUILD)/checks
 SWIFTC := xcrun swiftc -O -swift-version 5 -target $(shell uname -m)-apple-macosx14.0 -module-cache-path $(CHECKS)/modules
 LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift Focal/LibraryQuery.swift Focal/LibraryMetadata.swift Focal/PhotoSelection.swift
 LIBRARY += Focal/LibraryAlbums.swift
-IMAGE := Focal/ImagePipeline.swift Focal/WebPEncoder.swift Focal/BitmapSource.swift Focal/ImagePlayback.swift
+IMAGE := Focal/ImagePipeline.swift Focal/WebPEncoder.swift Focal/BitmapSource.swift Focal/ImagePlayback.swift Focal/VideoFile.swift
 VIEWER := Focal/CropSelection.swift Focal/ImageViewer.swift Focal/PlaybackStyle.swift Focal/AnimationControls.swift
 WORKSPACE := $(LIBRARY) $(IMAGE) $(VIEWER) Focal/Editing.swift Focal/Workspace.swift Focal/LibraryControls.swift Focal/MetadataSearch.swift Focal/RecentPhotos.swift Focal/PhotoFileOperations.swift Focal/ScrollEdges.swift Focal/ThumbnailSizeItem.swift Focal/ViewerToolbar.swift Focal/ZoomFeedback.swift Focal/PhotoHistogram.swift Focal/PhotoEditor.swift Focal/PhotoActions.swift Focal/PhotoShare.swift
 GRID := Focal/Grid.swift Focal/GridLayout.swift Focal/GridTile.swift
@@ -22,7 +22,7 @@ app:
 	ditto $(BUILD)/DerivedData/Build/Products/Release/Focal.app dist/Focal.app
 	codesign --verify --deep --strict dist/Focal.app
 
-check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/actions $(CHECKS)/grid $(CHECKS)/viewer $(CHECKS)/playback $(CHECKS)/windows
+check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/actions $(CHECKS)/grid $(CHECKS)/viewer $(CHECKS)/playback $(CHECKS)/video $(CHECKS)/windows
 	$(CHECKS)/images
 	$(CHECKS)/info
 	$(CHECKS)/library --events
@@ -31,6 +31,7 @@ check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(C
 	$(CHECKS)/grid
 	$(CHECKS)/viewer
 	$(CHECKS)/playback
+	$(CHECKS)/video
 	$(CHECKS)/windows
 
 benchmark: $(CHECKS)/library $(CHECKS)/grid
@@ -49,7 +50,10 @@ $(CHECKS)/images: $(IMAGE) Tests/ImageChecks.swift Tests/RawChecks.swift Tests/R
 $(CHECKS)/playback: $(IMAGE) Tests/PlaybackChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift | $(CHECKS)
+$(CHECKS)/video: $(IMAGE) Tests/VideoFixture.swift Tests/VideoChecks.swift | $(CHECKS)
+	$(SWIFTC) $^ -o $@
+
+$(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift Tests/VideoFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift Tests/AlbumChecks.swift | $(CHECKS)
