@@ -5,6 +5,12 @@ private enum SidebarSource: Hashable {
     case favorites
     case album(UUID)
     case folder(UUID)
+
+    @MainActor init(_ model: Workspace) {
+        if let album = model.album { self = .album(album) }
+        else if model.favoritesOnly { self = .favorites }
+        else { self = model.folder.map(Self.folder) ?? .all }
+    }
 }
 
 private struct AlbumRow: View {
@@ -28,16 +34,18 @@ struct LibrarySidebar: View {
     @ObservedObject var library: PhotoLibrary
 
     private var selected: Binding<SidebarSource?> {
-        Binding(get: {
-            if let album = model.album { return .album(album) }
-            return model.favoritesOnly ? .favorites : model.folder.map(SidebarSource.folder) ?? .all
-        }, set: { value in
+        Binding(get: { SidebarSource(model) }, set: { value in
             guard let value else { return }
-            switch value {
-            case .all: model.chooseLibraryFolder(nil)
-            case .favorites: model.chooseLibraryFolder(nil, favorites: true)
-            case .album(let id): model.chooseAlbum(id)
-            case .folder(let id): model.chooseLibraryFolder(id)
+            // List can set its selection while updating the sidebar rows.
+            // Finish that pass before publishing the new library scope.
+            DispatchQueue.main.async {
+                guard model.photo == nil, value != SidebarSource(model) else { return }
+                switch value {
+                case .all: model.chooseLibraryFolder(nil)
+                case .favorites: model.chooseLibraryFolder(nil, favorites: true)
+                case .album(let id): model.chooseAlbum(id)
+                case .folder(let id): model.chooseLibraryFolder(id)
+                }
             }
         })
     }

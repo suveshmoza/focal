@@ -18,6 +18,43 @@ final class JourneyTests: FocalCase {
         ready(window.toolbars.buttons["Back to Library"])
     }
 
+    func testLibrarySourceTransitions() {
+        launch()
+        let bay = window.buttons["Bay 2.png"]
+        let reef = window.buttons["Reef.png"]
+        let tabs = window.toolbars.radioGroups["Library view"].radioButtons
+        ready(reef)
+        bay.click()
+        command("n")
+        ready(app.textFields["Album name"])
+        app.typeText("Weekends")
+        app.buttons["Create"].click()
+        wait("Album kept unrelated photos") { bay.exists && !reef.exists }
+
+        tabs["Years"].click()
+        ready(window.buttons["2024"])
+        window.staticTexts["Coast"].click()
+        ready(window.buttons["2023"])
+
+        // Switch sources without waiting for the month covers to load.
+        tabs["Months"].click()
+        let album = window.staticTexts["Weekends"]
+        ready(album)
+        // Click through the album's drag destination as a mouse would.
+        album.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        tabs["All Photos"].click()
+        wait("Album did not replace the folder timeline") { bay.exists && bay.isHittable && !reef.exists }
+        window.staticTexts["Favorites"].click()
+        ready(window.staticTexts["No Favorites Yet"])
+        window.staticTexts["All Photos"].click()
+        ready(reef)
+        tabs["Years"].click()
+        window.buttons["2024"].click()
+        window.buttons["January 2024"].click()
+        open("Reef.png")
+        ready(window.staticTexts["8 of 8"])
+    }
+
     func testWelcome() {
         launch("welcome")
         ready(app.staticTexts["Welcome to Focal"])
