@@ -172,8 +172,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         // The split item supplies its own timing instead of inheriting the
         // surrounding animation group's duration.
         let slide = CABasicAnimation()
-        slide.duration = 0.16
-        slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        slide.duration = FocalMotion.control.rawValue
+        slide.timingFunction = FocalMotion.timing
         sidebar.animations = ["collapsed": slide]
 
         let content = NSHostingController(rootView: FocalContent(model: model, library: model.library,
@@ -233,6 +233,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             guard let self, self.mode == "library", self.model.showLibrarySidebar == collapsed else { return }
             self.model.showLibrarySidebar = !collapsed
         }.store(in: &subscriptions)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { self?.photoTransition.cancel() }
+            }.store(in: &subscriptions)
         model.$photo.dropFirst().sink { [weak self] next in
             guard let self else { return }
             self.photoTransition.change(from: self.model.photo, to: next, in: self.window, fromGrid: self.model.browsingGrid,
@@ -397,7 +402,10 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     func windowWillStartLiveResize(_ notification: Notification) { photoTransition.cancel() }
 
     func windowDidResize(_ notification: Notification) {
-        if let window { timelineLayout.windowWidth = window.contentLayoutRect.width }
+        if let window {
+            photoTransition.cancelIfResized(in: window)
+            timelineLayout.windowWidth = window.contentLayoutRect.width
+        }
         if mode == "viewer" || mode == "video", let window, let toolbar = window.toolbar {
             ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width)
         }

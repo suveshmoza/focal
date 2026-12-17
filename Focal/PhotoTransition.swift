@@ -6,7 +6,13 @@ import QuartzCore
 @MainActor
 final class PhotoTransition {
     fileprivate var active: PhotoOverlay?
+    private var windowSize = CGSize.zero
     private weak var awaitingGrid: PhotoOverlay?
+
+    func cancelIfResized(in window: NSWindow) {
+        guard active != nil, windowSize != window.frame.size else { return }
+        cancel()
+    }
 
     func cancel() {
         active?.destination?.cancelReveal()
@@ -24,6 +30,7 @@ final class PhotoTransition {
         guard fromGrid, old == nil || new == nil, let window, window.isVisible, let root = window.contentView,
               !root.inLiveResize, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let host = root.layer else { return }
+        windowSize = window.frame.size
         let viewport = root.convert(window.contentLayoutRect, from: nil).intersection(root.bounds)
         guard !viewport.isEmpty else { return }
 
@@ -158,9 +165,9 @@ private final class PhotoOverlay {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let opening = destination == nil
-        let duration = opening ? 0.28 : 0.24
+        let duration = (opening ? FocalMotion.open : .panel).rawValue
         destination?.reveal(after: duration - 0.08)
-        let curve = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+        let curve = FocalMotion.timing
         photo.frame = end
         photo.cornerRadius = opening ? 0 : 6
         func animate(_ key: String, from: Any, to: Any) {
@@ -178,7 +185,7 @@ private final class PhotoOverlay {
         let dissolve = CABasicAnimation(keyPath: "opacity")
         dissolve.fromValue = 1
         dissolve.toValue = 0
-        dissolve.duration = 0.2
+        dissolve.duration = duration - 0.08
         background.add(dissolve, forKey: "opacity")
         CATransaction.commit()
         fadeOut(after: duration - 0.08)

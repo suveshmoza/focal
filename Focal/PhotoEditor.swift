@@ -81,7 +81,7 @@ struct PhotoEditor: View {
             .padding(.horizontal, 16)
             .frame(height: 42)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: model.isCropping)
+        .animation(FocalMotion.control.animation(reduced: reduceMotion), value: model.isCropping)
     }
 
     private var controls: some View {

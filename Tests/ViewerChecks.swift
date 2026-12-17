@@ -170,6 +170,8 @@ private struct ViewerHarness: View {
         precondition(view.transitionPhoto?.rect == CGRect(x: 120, y: 0, width: 240, height: 360))
         precondition(view.layer?.animation(forKey: "transition") == nil && imageLayer.animation(forKey: "zoom") == nil,
                      "A single navigation step should replace the photo without animation")
+        precondition(FocalMotion.panel.animation(reduced: true) == nil)
+        precondition(FocalMotion.panel.animation(reduced: false) != nil)
 
         for url in [wide, square, unreadable, tall, square] {
             state.url = url

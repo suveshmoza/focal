@@ -34,7 +34,7 @@ struct AnimationControls: ViewModifier {
                         .onHover { hovering = $0 }
                         .opacity(visible ? 1 : 0)
                         .allowsHitTesting(visible)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: visible)
+                        .animation(FocalMotion.control.animation(reduced: reduceMotion), value: visible)
                         .padding(.bottom, 16)
                 }
             }

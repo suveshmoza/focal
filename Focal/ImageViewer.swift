@@ -463,8 +463,8 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
                                                tx: from.midX - target.midX, ty: from.midY - target.midY)
                 animation.fromValue = NSValue(caTransform3D: CATransform3DMakeAffineTransform(initial))
                 animation.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-                animation.duration = 0.2
-                animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+                animation.duration = FocalMotion.zoom.rawValue
+                animation.timingFunction = FocalMotion.timing
                 imageLayer.add(animation, forKey: "zoom")
             }
         }

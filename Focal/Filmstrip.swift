@@ -154,6 +154,16 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         }
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            stopMovement()
+            resetWheel()
+        } else {
+            centerSelection(animated: false)
+        }
+    }
+
     override func layout() {
         super.layout()
         guard contentSize != viewport else { return }
@@ -185,8 +195,8 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
 
     @objc private func advance(_ link: CADisplayLink) {
         let target = CGFloat(model.position) * StripLayout.pitch
-        let progress = max(0, (link.targetTimestamp - started) / 0.16)
-        if progress >= 1 {
+        let progress = max(0, (link.targetTimestamp - started) / FocalMotion.control.rawValue)
+        if progress >= 1 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             stopMovement()
             scrollStrip(to: target)
         } else {

@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// The same ease-out for AppKit, SwiftUI and Core Animation. Arrow-key
+/// changes replace the image immediately. Only the filmstrip moves.
+enum FocalMotion: TimeInterval {
+    case control = 0.16
+    case zoom = 0.20
+    case panel = 0.22
+    case open = 0.26
+
+    static var timing: CAMediaTimingFunction {
+        CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+    }
+
+    func animation(reduced: Bool) -> Animation? {
+        reduced ? nil : .timingCurve(0.23, 1, 0.32, 1, duration: rawValue)
+    }
+}
+
 struct SlideshowButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -21,7 +38,7 @@ struct SlideshowButtonStyle: ButtonStyle {
                 }
             }
             .opacity(isEnabled ? 1 : 0.4)
-            .animation(reduceMotion || configuration.isPressed ? nil : .easeOut(duration: 0.18),
+            .animation(FocalMotion.control.animation(reduced: reduceMotion || configuration.isPressed),
                        value: configuration.isPressed)
     }
 }

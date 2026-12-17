@@ -248,7 +248,7 @@ struct FocalContent: View {
                         .id(model.album)
                         .id(model.favoritesOnly)
                         .id(model.filters)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.985)))
                     }
                 } else {
                     VStack(spacing: 10) {
@@ -310,7 +310,7 @@ struct FocalContent: View {
                     .padding(20)
                 }
             }
-            .animation(.timingCurve(0.23, 1, 0.32, 1, duration: reduceMotion ? 0.1 : 0.2), value: model.libraryView)
+            .animation(FocalMotion.zoom.animation(reduced: reduceMotion), value: model.libraryView)
         }
         .softScrollEdges()
     }
@@ -433,8 +433,8 @@ struct FocalContent: View {
                         .transition(.move(edge: .trailing))
                 }
             }
-            .animation(reduceMotion ? nil : .timingCurve(0.32, 0.72, 0, 1, duration: 0.24), value: model.isEditing)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.isShowingInfo)
+            .animation(FocalMotion.panel.animation(reduced: reduceMotion), value: model.isEditing)
+            .animation(FocalMotion.panel.animation(reduced: reduceMotion), value: model.isShowingInfo)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea(.container, edges: model.isImmersive ? .top : [])
