@@ -24,12 +24,16 @@
 			projectRoot = "";
 			targets = (
 				A10000000000000000000005,
+				B10000000000000000000005,
 			);
 		};
 		A10000000000000000000002 = {
 			children = (
 				A10000000000000000000003,
+				B10000000000000000000003,
 				A10000000000000000000014,
+				B10000000000000000000015,
+				B10000000000000000000016,
 				A10000000000000000000004,
 			);
 			isa = PBXGroup;
@@ -43,6 +47,7 @@
 		A10000000000000000000004 = {
 			children = (
 				A10000000000000000000006,
+				B10000000000000000000006,
 			);
 			isa = PBXGroup;
 			name = Products;
@@ -75,7 +80,7 @@
 		};
 		A10000000000000000000007 = {
 			buildActionMask = 2147483647;
-			files = ();
+			files = (B10000000000000000000017, B10000000000000000000018);
 			isa = PBXSourcesBuildPhase;
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -95,6 +100,7 @@
 			buildConfigurations = (
 				A10000000000000000000021,
 				A10000000000000000000022,
+				A10000000000000000000025,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -104,6 +110,7 @@
 			buildConfigurations = (
 				A10000000000000000000023,
 				A10000000000000000000024,
+				A10000000000000000000026,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -164,7 +171,9 @@
 		};
 		A10000000000000000000023 = {
 			baseConfigurationReference = A10000000000000000000017;
-			buildSettings = {};
+			buildSettings = {
+				EXCLUDED_SOURCE_FILE_NAMES = "AnimationFixture.swift VideoFixture.swift";
+			};
 			isa = XCBuildConfiguration;
 			name = Debug;
 		};
@@ -172,9 +181,138 @@
 			baseConfigurationReference = A10000000000000000000017;
 			buildSettings = {
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				EXCLUDED_SOURCE_FILE_NAMES = "AnimationFixture.swift VideoFixture.swift";
 			};
 			isa = XCBuildConfiguration;
 			name = Release;
+		};
+		A10000000000000000000025 = {
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				ONLY_ACTIVE_ARCH = YES;
+			};
+			isa = XCBuildConfiguration;
+			name = UITesting;
+		};
+		A10000000000000000000026 = {
+			baseConfigurationReference = A10000000000000000000017;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = app.focal.viewer.uitesting;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = FOCAL_UI_TESTS;
+			};
+			isa = XCBuildConfiguration;
+			name = UITesting;
+		};
+		B10000000000000000000003 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		B10000000000000000000005 = {
+			buildConfigurationList = B10000000000000000000012;
+			buildPhases = (B10000000000000000000007, B10000000000000000000008);
+			buildRules = ();
+			dependencies = (B10000000000000000000010);
+			fileSystemSynchronizedGroups = (B10000000000000000000003);
+			isa = PBXNativeTarget;
+			name = FocalUITests;
+			productName = FocalUITests;
+			productReference = B10000000000000000000006;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		B10000000000000000000006 = {
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			isa = PBXFileReference;
+			path = FocalUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		B10000000000000000000007 = {
+			isa = PBXSourcesBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000008 = {
+			isa = PBXFrameworksBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000009 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000005;
+			remoteInfo = Focal;
+		};
+		B10000000000000000000010 = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000005;
+			targetProxy = B10000000000000000000009;
+		};
+		B10000000000000000000012 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (B10000000000000000000021, B10000000000000000000022, B10000000000000000000023);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = UITesting;
+		};
+		B10000000000000000000015 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Tests/AnimationFixture.swift;
+			sourceTree = SOURCE_ROOT;
+		};
+		B10000000000000000000016 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Tests/VideoFixture.swift;
+			sourceTree = SOURCE_ROOT;
+		};
+		B10000000000000000000017 = {isa = PBXBuildFile; fileRef = B10000000000000000000015; };
+		B10000000000000000000018 = {isa = PBXBuildFile; fileRef = B10000000000000000000016; };
+		B10000000000000000000021 = {
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = app.focal.viewer.tests;
+				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "-";
+				TEST_TARGET_NAME = Focal;
+			};
+			isa = XCBuildConfiguration;
+			name = Debug;
+		};
+		B10000000000000000000022 = {
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = app.focal.viewer.tests;
+				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "-";
+				TEST_TARGET_NAME = Focal;
+			};
+			isa = XCBuildConfiguration;
+			name = Release;
+		};
+		B10000000000000000000023 = {
+			buildSettings = {
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = FOCAL_UI_TESTS;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = app.focal.viewer.tests;
+				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "-";
+				TEST_TARGET_NAME = Focal;
+			};
+			isa = XCBuildConfiguration;
+			name = UITesting;
 		};
 	};
 	rootObject = A10000000000000000000001;

@@ -1,0 +1,162 @@
+import XCTest
+
+final class JourneyTests: FocalCase {
+    func testWelcome() {
+        launch("welcome")
+        ready(app.staticTexts["Welcome to Focal"])
+        ready(app.buttons["Choose Folders…"])
+        ready(app.buttons["Open Files…"])
+    }
+
+    func testLibraryNavigation() {
+        launch()
+        open()
+        app.typeKey(.rightArrow, modifierFlags: [])
+        ready(window.staticTexts["Bay 10.png"])
+        app.typeKey(.leftArrow, modifierFlags: [])
+        ready(window.staticTexts["Bay 2.png"])
+        command("i")
+        ready(window.buttons["Close Info"])
+        command("i")
+        command("s", modifiers: [.command, .option])
+        ready(window.collectionViews["Filmstrip"])
+        command("1")
+        command("0")
+        command("[")
+        ready(window.buttons["Bay 2.png"])
+    }
+
+    private func changeExposure() {
+        command("e")
+        ready(window.staticTexts["Exposure"])
+        let field = window.textFields["Exposure value"]
+        ready(field)
+        // SwiftUI's scroll view can report a visible text field as unhittable.
+        let frame = field.frame, origin = window.frame.origin
+        let offset = CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y)
+        window.coordinate(withNormalizedOffset: .zero).withOffset(offset).click()
+        command("a")
+        app.typeText("0.5")
+        app.typeKey(.return, modifierFlags: [])
+        ready(window.buttons["Reset Exposure"])
+    }
+
+    func testEditCropAndResume() {
+        launch()
+        open()
+        changeExposure()
+        command("k")
+        ready(window.buttons["Apply Crop"])
+        window.buttons["Apply Crop"].click()
+        window.toolbars.buttons["Done"].click()
+        ready(edit)
+        launch(resume: true)
+        open()
+        command("e")
+        ready(window.buttons["Reset Exposure"])
+        window.toolbars.buttons["Cancel"].click()
+        ready(edit)
+    }
+
+    func testSearchSelection() {
+        launch()
+        ready(window.buttons["Cape.png"])
+        command("f")
+        app.typeText("Bay")
+        wait("Unrelated file remained visible") { !self.window.buttons["Cape.png"].exists }
+        app.typeKey(.return, modifierFlags: [])
+        window.buttons["Bay 2.png"].click()
+        command("a")
+        app.typeKey(.return, modifierFlags: [])
+        ready(window.staticTexts["1 of 2"])
+        command("[")
+        ready(window.buttons["Bay 2.png"])
+    }
+
+    func testRecoveryFromUnreadableFile() {
+        launch("broken")
+        open("Broken.jpg")
+        ready(window.buttons["Try Again"])
+        app.typeKey(.rightArrow, modifierFlags: [])
+        ready(window.staticTexts["Cape.png"])
+        wait("Viewer did not recover") { self.edit.isEnabled && !self.window.buttons["Try Again"].exists }
+    }
+
+    func testEmptyLibraryAndSettings() {
+        launch("empty")
+        ready(window.staticTexts["No Photos or Videos"])
+        command(",")
+        ready(app.buttons["Clear Cache"])
+        command("w")
+        ready(window.staticTexts["No Photos or Videos"])
+    }
+
+    func testFavoriteAndAlbum() {
+        launch()
+        ready(window.buttons["Bay 2.png"])
+        window.buttons["Bay 2.png"].click()
+        app.typeKey("f", modifierFlags: [])
+        ready(window.buttons["Bay 2.png, Favorite"])
+        command("n")
+        ready(app.textFields["Album name"])
+        app.typeText("Weekends")
+        app.buttons["Create"].click()
+        ready(window.staticTexts["Weekends"])
+    }
+
+    func testRenameAndCancelTrash() {
+        launch()
+        open()
+        menu("File", "Rename…")
+        ready(app.buttons["Rename"])
+        app.typeText("Reef sunset")
+        app.buttons["Rename"].click()
+        ready(window.staticTexts["Reef sunset.png"])
+        app.typeKey(.delete, modifierFlags: .command)
+        ready(app.buttons["Move to Trash"])
+        app.buttons["Cancel"].click()
+        ready(window.staticTexts["Reef sunset.png"])
+    }
+
+    func testNewWindowWithDraft() {
+        launch()
+        open()
+        changeExposure()
+        menu("File", "New Window")
+        ready(window.buttons["Bay 2.png"])
+        XCTAssertGreaterThanOrEqual(app.windows.count, 2)
+        command("w")
+        ready(app.buttons["Reset Exposure"])
+        ready(app.toolbars.buttons["Done"])
+    }
+
+    func testExternalFile() {
+        launch("finder")
+        ready(window.buttons["Browse This Folder…"])
+        command("i")
+        ready(window.buttons["Close Info"])
+        command("i")
+        command("[")
+        ready(app.staticTexts["Welcome to Focal"])
+    }
+
+    func testPlayback() {
+        launch("media")
+        open("Beach.jpg, Live Photo")
+        ready(window.buttons["Play Live Photo"])
+        app.typeKey(.space, modifierFlags: [])
+        ready(window.descendants(matching: .any)["Stop Live Photo"])
+        ready(window.buttons["Play Live Photo"])
+        app.typeKey(.rightArrow, modifierFlags: [])
+        ready(window.staticTexts["Bird.gif"])
+        ready(edit)
+        ready(window.buttons.matching(NSPredicate(format: "label ENDSWITH ' Animation'")).firstMatch)
+        app.typeKey(.space, modifierFlags: [])
+        app.typeKey(.rightArrow, modifierFlags: [])
+        ready(window.staticTexts["Boat.mp4"])
+        XCTAssertFalse(edit.exists)
+        app.typeKey(.space, modifierFlags: [])
+        command("[")
+        ready(window.buttons["Boat.mp4, Video"])
+    }
+}

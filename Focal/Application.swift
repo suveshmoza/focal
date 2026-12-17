@@ -19,7 +19,11 @@ enum FocalApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    #if FOCAL_UI_TESTS
+    private lazy var windows = FocalUITestScene.makeCoordinator()
+    #else
     private lazy var windows = WindowCoordinator(library: PhotoLibrary())
+    #endif
     private let startup = FocalInterval("Launch to initial window")
     private var menuBar: FocalMenuBar?
 
@@ -31,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar = FocalMenuBar(owner: windows)
         if windows.active == nil { windows.newWindow() }
         startup.end()
+        #if FOCAL_UI_TESTS
+        FocalUITestScene.present(windows)
+        #endif
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -70,6 +77,9 @@ final class WindowCoordinator {
     func newWindow(from source: FocalWindow? = nil, request: Workspace.WindowRequest? = nil) -> FocalWindow {
         let previous = source ?? active
         let model = Workspace(library: library, viewing: viewing)
+        #if FOCAL_UI_TESTS
+        model.recents = RecentPhotos(model: model, controller: FocalUITestScene.history)
+        #endif
         if let previous { model.configureWindow(from: previous.model, request: request) }
         let controller = FocalWindow(model: model, relativeTo: previous?.window)
         controller.coordinator = self

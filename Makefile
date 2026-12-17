@@ -95,3 +95,7 @@ performance-check performance-gate: $(CHECKS)/library $(CHECKS)/grid $(CHECKS)/i
 .PHONY: dmg
 dmg: app
 	bash Scripts/dmg.sh
+
+.PHONY: ui-check visual-check visual-record accessibility-check
+ui-check visual-check visual-record accessibility-check:
+	bash Scripts/ui-tests.sh $@
