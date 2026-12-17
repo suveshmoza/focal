@@ -136,16 +136,28 @@ private func checkAnimationMigration(in base: URL) throws {
     try sampleInput("bmp").write(to: still)
     let files = [webp, still].map { CatalogFile($0)! }
     do {
-        let old = try LibraryDatabase(path: database.path)
-        let indexer = try CatalogIndexer(old)
-        for file in files { try indexer.write(indexer.readMetadata(for: file), for: file) }
-        try old.exec("ALTER TABLE photos DROP COLUMN animated; PRAGMA user_version=4")
+        let old = try LibraryDatabase(path: database.path, createSchema: false)
+        try old.exec("""
+            CREATE TABLE photos(path TEXT PRIMARY KEY, modified REAL NOT NULL, identity TEXT, taken REAL,
+                               bytes INTEGER NOT NULL DEFAULT 0, filename TEXT, nameOrder TEXT,
+                               pixelWidth INTEGER, pixelHeight INTEGER, orientation TEXT,
+                               camera TEXT, lens TEXT, iso INTEGER);
+            CREATE TABLE edits(path TEXT PRIMARY KEY, recipe BLOB NOT NULL, identity TEXT, movable INTEGER NOT NULL DEFAULT 0);
+            PRAGMA user_version=4;
+            """)
+        for file in files {
+            try old.run("INSERT INTO photos(path,modified,identity,bytes,camera) VALUES(?,?,?,?,'')",
+                        [.text(file.path), .number(file.modified), file.identity.map(CatalogValue.text) ?? .null,
+                         .integer(file.bytes)])
+        }
     }
     let db = try LibraryDatabase(path: database.path)
     let indexer = try CatalogIndexer(db)
     let cached = try db.count(in: LibraryQuery())
-    let unchanged = try indexer.metadata(for: files[1])
-    precondition(cached == 2 && unchanged == nil, "An upgrade must not invalidate unrelated metadata")
+    precondition(cached == 2)
+    guard case .tagsOnly? = try indexer.metadata(for: files[1]) else {
+        preconditionFailure("An upgrade must not reopen unrelated images to backfill Finder tags")
+    }
     guard let metadata = try indexer.metadata(for: files[0]) else { preconditionFailure("Missing WebP backfill") }
     try indexer.write(metadata, for: files[0])
     let complete = try indexer.metadata(for: files[0])

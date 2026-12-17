@@ -129,6 +129,11 @@ final class LibraryDatabase {
                 CREATE INDEX IF NOT EXISTS membership ON entries(path);
                 CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, modified REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS photo_order ON photos(modified DESC,path);
+                CREATE TABLE IF NOT EXISTS finder_tags(
+                    path TEXT NOT NULL REFERENCES photos(path) ON DELETE CASCADE,
+                    tag TEXT NOT NULL, PRIMARY KEY(path,tag)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS finder_tag_names ON finder_tags(tag);
                 CREATE TABLE IF NOT EXISTS edits(path TEXT PRIMARY KEY, recipe BLOB NOT NULL);
                 CREATE TABLE IF NOT EXISTS displaced_edits(identity TEXT PRIMARY KEY, recipe BLOB NOT NULL);
                 CREATE TABLE IF NOT EXISTS favorites(
@@ -164,7 +169,7 @@ final class LibraryDatabase {
         let version = try query("PRAGMA user_version")
         guard try version.step() else { return }
         let source = version.integer(0)
-        guard source < 5 else { return }
+        guard source < 6 else { return }
         try transaction {
             if source < 1 {
                 try exec("""
@@ -204,10 +209,13 @@ final class LibraryDatabase {
                     ALTER TABLE photos ADD COLUMN iso INTEGER;
                     """)
             }
-            try exec("""
-                ALTER TABLE photos ADD COLUMN animated INTEGER;
-                PRAGMA user_version=5;
-                """)
+            if source < 5 {
+                try exec("ALTER TABLE photos ADD COLUMN animated INTEGER")
+            }
+            if source < 6 {
+                try exec("ALTER TABLE photos ADD COLUMN finderTagStamp REAL")
+            }
+            try exec("PRAGMA user_version=6")
         }
     }
 

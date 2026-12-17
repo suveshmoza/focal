@@ -126,6 +126,33 @@ final class PhotoLibrary: ObservableObject {
         record(0) { try database().count(in: query) }
     }
 
+    func finderTags() -> [String] {
+        record([]) {
+            let rows = try database().query("SELECT DISTINCT tag FROM finder_tags")
+            var names = [String]()
+            while try rows.step() { names.append(rows.string(0)) }
+            return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }
+    }
+
+    // An uncatalogued photo (for example, one opened from Finder) still
+    // has tags. Let Info read them from the file until its scan completes.
+    func finderTags(for url: URL) -> [String]? {
+        record(nil) {
+            let rows = try database().query("""
+                SELECT DISTINCT tag FROM photos
+                LEFT JOIN finder_tags ON finder_tags.path=photos.path
+                WHERE photos.path=? AND finderTagStamp IS NOT NULL ORDER BY tag
+                """, [.text(url.path)])
+            guard try rows.step() else { return nil }
+            var tags = [String]()
+            repeat {
+                if !rows.isNull(0) { tags.append(rows.string(0)) }
+            } while try rows.step()
+            return tags
+        }
+    }
+
     func page(in folder: UUID?, offset: Int, limit: Int) -> [PhotoItem] {
         page(in: LibraryQuery(folder: folder), offset: offset, limit: limit)
     }

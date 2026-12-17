@@ -44,7 +44,13 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
 
     private enum FilterAction {
         case favorites, edits(LibraryFilters.Edits), format(LibraryFilters.Format)
+        case finderTag(String)
         case orientation(LibraryFilters.Orientation), metadata, clearMetadata, clear
+    }
+
+    private struct FinderTagList: Equatable {
+        var revision = -1
+        var selected: String?
     }
 
     func filterItem(_ id: NSToolbarItem.Identifier) -> NSMenuToolbarItem {
@@ -84,6 +90,9 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         let formats = NSMenu(title: "File Format")
         for format in SupportedPhotoFiles.formats { add(format.rawValue, .format(format), to: formats) }
         menu.addItem(withTitle: formats.title, action: nil, keyEquivalent: "").submenu = formats
+        let tags = menu.addItem(withTitle: "Finder Tag", action: nil, keyEquivalent: "")
+        tags.representedObject = FinderTagList()
+        tags.submenu = NSMenu(title: tags.title)
         menu.addItem(.sectionHeader(title: "Orientation"))
         for orientation in LibraryFilters.Orientation.allCases { add(orientation.rawValue, .orientation(orientation)) }
         menu.addItem(.separator())
@@ -112,6 +121,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         case .favorites: filters.favoritesOnly.toggle()
         case .edits(let value): filters.edits = filters.edits == value ? nil : value
         case .format(let value): filters.format = filters.format == value ? nil : value
+        case .finderTag(let tag): filters.finderTag = filters.finderTag == tag ? nil : tag
         case .orientation(let value): filters.orientation = filters.orientation == value ? nil : value
         case .metadata: model.showingMetadataSearch = true; return
         case .clearMetadata: filters.metadata = MetadataSearch()
@@ -170,11 +180,21 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        let filters = pendingFilters ?? model.filters
         for item in menu.items where !item.isSeparatorItem {
             if item.isSectionHeader { continue }
-            if item.hasSubmenu {
+            if let submenu = item.submenu {
                 item.isEnabled = available && !model.showingLibrarySheet && !(NSApp.keyWindow?.windowController is SettingsWindow)
-                item.state = (pendingFilters ?? model.filters).format == nil ? .off : .on
+                if let list = item.representedObject as? FinderTagList {
+                    let next = FinderTagList(revision: model.library.revision, selected: filters.finderTag)
+                    if item.isEnabled && list != next {
+                        updateFinderTags(submenu, selected: filters.finderTag)
+                        item.representedObject = next
+                    }
+                    item.state = filters.finderTag == nil ? .off : .on
+                } else {
+                    item.state = filters.format == nil ? .off : .on
+                }
                 continue
             }
             if let filter = item.representedObject as? FilterAction {
@@ -196,6 +216,22 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         }
     }
 
+    private func updateFinderTags(_ menu: NSMenu, selected: String?) {
+        var tags = model.library.finderTags()
+        // Keep a removed or renamed tag available for deselection.
+        if let selected, !tags.contains(selected) { tags.insert(selected, at: 0) }
+        menu.removeAllItems()
+        if tags.isEmpty {
+            menu.addItem(withTitle: "No Finder Tags", action: nil, keyEquivalent: "").isEnabled = false
+        }
+        for tag in tags {
+            let item = menu.addItem(withTitle: tag, action: #selector(changeFilter(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = FilterAction.finderTag(tag)
+            item.state = selected == tag ? .on : .off
+        }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard available, !model.showingLibrarySheet, !(NSApp.keyWindow?.windowController is SettingsWindow) else { return false }
         guard let action = menuItem.representedObject as? FilterAction else { return model.libraryView == .allPhotos }
@@ -204,6 +240,7 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         case .favorites: menuItem.state = filters.favoritesOnly ? .on : .off
         case .edits(let value): menuItem.state = filters.edits == value ? .on : .off
         case .format(let value): menuItem.state = filters.format == value ? .on : .off
+        case .finderTag(let tag): menuItem.state = filters.finderTag == tag ? .on : .off
         case .orientation(let value): menuItem.state = filters.orientation == value ? .on : .off
         case .metadata: menuItem.state = filters.metadata.isEmpty ? .off : .on
         case .clearMetadata: return !filters.metadata.isEmpty

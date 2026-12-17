@@ -41,6 +41,10 @@ func checkFilters() async throws {
     let ten = image("Trip 10.jPeG", in: nested, orientation: 6, iso: 800)
     let twelve = image("Trip 12.JPE", in: nested)
     let square = image("Square.PNG", in: folder, square: true)
+    let specialTag = "Café's 100%_"
+    try (two as NSURL).setResourceValue(["Blue", specialTag], forKey: .tagNamesKey)
+    try (ten as NSURL).setResourceValue(["Blue"], forKey: .tagNamesKey)
+    try (twelve as NSURL).setResourceValue(["Red"], forKey: .tagNamesKey)
     let library = PhotoLibrary(databaseURL: base.appendingPathComponent("library.sqlite"), watchChanges: false)
     library.addFolders([folder, nested])
     let deadline = Date().addingTimeInterval(15)
@@ -54,6 +58,13 @@ func checkFilters() async throws {
     precondition(matches(.init(orientation: .portrait)) == [ten], "Honor EXIF orientation")
     precondition(matches(.init(format: .png, orientation: .square)) == [square])
     precondition(matches(.init(edits: .unedited, format: .jpeg)) == [two, ten, twelve])
+    precondition(matches(.init(finderTag: "Blue")) == [two, ten], "Overlapping roots must not duplicate a tagged photo")
+    precondition(matches(.init(finderTag: specialTag.decomposedStringWithCanonicalMapping)) == [two])
+    precondition(matches(.init(finderTag: "%_")).isEmpty, "Filter by an exact tag, including punctuation")
+    precondition(library.finderTags(for: square) == [] && library.finderTags(for: base) == nil)
+    let blue = LibraryFilters(finderTag: "Blue")
+    let taggedMonth = try await library.periods(in: child, by: .month, filters: blue)
+    precondition(taggedMonth.count == 1 && taggedMonth.first?.cover.url == ten)
 
     let rotation = PhotoEdit(geometry: [.rotateLeft])
     try library.saveEdit(rotation, for: two)
@@ -136,6 +147,23 @@ func checkFilters() async throws {
     }
     model.setSort(.filename, ascending: true)
     model.search("Trip", immediately: true)
+    controls.menuNeedsUpdate(menu)
+    let tags = menu.item(withTitle: "Finder Tag")!.submenu!
+    precondition(menu.item(withTitle: "Finder Tag")?.isEnabled == true)
+    precondition(tags.items.map(\.title) == ["Blue", specialTag, "Red"])
+    tags.performActionForItem(at: tags.indexOfItem(withTitle: "Blue"))
+    try await waitForFilters()
+    controls.menuNeedsUpdate(menu)
+    precondition(tags.item(withTitle: "Blue")?.state == .on && menu.item(withTitle: "Finder Tag")?.state == .on)
+    precondition(model.filters == blue && model.libraryCount == 2 && model.librarySubtitle.contains("Blue"))
+    pick("Portrait")
+    try await waitForFilters()
+    precondition(model.libraryCount == 2 && model.filters.finderTag == "Blue")
+    tags.performActionForItem(at: tags.indexOfItem(withTitle: "Blue"))
+    try await waitForFilters()
+    precondition(model.filters == .init(orientation: .portrait) && model.libraryCount == 3)
+    pick("Clear Filters")
+    try await waitForFilters()
     model.selection = twelve
     for option in ["Favorites", "Edited", "JPEG", "Portrait"] { pick(option) }
     precondition(formats.item(withTitle: "JPEG")?.state == .on)
@@ -211,10 +239,20 @@ func checkFilters() async throws {
     try files.moveItem(at: twelve, to: moved)
     try await library.recordMoves([twelve: moved])
     precondition(matches(.init(edits: .edited, orientation: .portrait)) == [moved, ten])
+    precondition(matches(.init(finderTag: "Red")) == [moved], "A renamed photo keeps its Finder tags")
+    model.setFilters(.init(finderTag: specialTag))
+    library.removeFolder(root)
+    controls.menuNeedsUpdate(menu)
+    precondition(library.finderTags() == ["Blue"] && tags.item(withTitle: specialTag)?.state == .on,
+                 "A removed tag must still be easy to clear")
+    tags.performActionForItem(at: tags.indexOfItem(withTitle: specialTag))
+    try await waitForFilters()
+    controls.menuNeedsUpdate(menu)
+    precondition(model.filters.isEmpty && tags.items.map(\.title) == ["Blue"])
     try checkFilterMigration(in: base, photo: two, edit: rotation)
     try checkMetadataMigration(in: base, photo: ten)
     try await checkInputFormats(in: base)
-    print("Metadata search, original dimensions, capture dates, combined filters and migration passed.")
+    print("Finder tags, metadata search, original dimensions, capture dates, combined filters and migration passed.")
 }
 
 private func checkMetadataMigration(in base: URL, photo: URL) throws {

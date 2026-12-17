@@ -6,6 +6,7 @@ import ImageIO
 struct CatalogFile {
     let path: String
     let modified: Double
+    let attributeChanged: Double
     let bytes: Int
     let identity: String?
     let movable: Bool
@@ -15,6 +16,7 @@ struct CatalogFile {
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
+        attributeChanged = Double(info.st_ctimespec.tv_sec) + Double(info.st_ctimespec.tv_nsec) / 1_000_000_000
         bytes = Int(info.st_size)
         let birth = info.st_birthtimespec
         if volumes[info.st_dev] == nil {
@@ -34,10 +36,9 @@ struct CatalogFile {
     }
 }
 
-struct CatalogMetadata {
-    let filename: String
-    let order: String
-    let capture: CaptureProperties
+enum CatalogMetadata {
+    case photo(filename: String, order: String, capture: CaptureProperties, tags: [String])
+    case tagsOnly([String])
 }
 
 struct CaptureProperties {
@@ -56,6 +57,9 @@ private let membershipTables = ["favorites", "album_items"]
 final class CatalogIndexer {
     private let known: CatalogStatement
     private let update: CatalogStatement
+    private let stampTags: CatalogStatement
+    private let clearTags: CatalogStatement
+    private let addTag: CatalogStatement
     private let editsExist: CatalogStatement
     private let membershipsExist: CatalogStatement
     private let memberships: [(move: CatalogStatement, pin: CatalogStatement)]
@@ -68,20 +72,24 @@ final class CatalogIndexer {
     private let recover: CatalogStatement
     private let forget: CatalogStatement
     private let parser = DateFormatter()
-    private var properties: [String: (modified: Double, bytes: Int, capture: CaptureProperties)] = [:]
+    private var properties: [String: (file: CatalogFile, capture: CaptureProperties, tags: [String])] = [:]
     private var volumes: [dev_t: String] = [:]
 
     init(_ db: LibraryDatabase) throws {
         // A NULL camera means a pre-migration row. Empty strings record that
         // the scan completed but the file had no camera or lens information.
-        known = try db.query("SELECT modified,bytes,identity,camera IS NOT NULL,animated FROM photos WHERE path=?")
+        known = try db.query("SELECT modified,bytes,identity,camera IS NOT NULL,animated,finderTagStamp FROM photos WHERE path=?")
+        stampTags = try db.query("UPDATE photos SET finderTagStamp=? WHERE path=?")
+        clearTags = try db.query("DELETE FROM finder_tags WHERE path=?")
+        addTag = try db.query("INSERT OR IGNORE INTO finder_tags(path,tag) VALUES(?,?)")
         update = try db.query("""
-            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation,camera,lens,iso,animated)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO photos(path,modified,bytes,identity,filename,nameOrder,taken,pixelWidth,pixelHeight,orientation,camera,lens,iso,animated,finderTagStamp)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(path) DO UPDATE SET modified=excluded.modified,bytes=excluded.bytes,identity=excluded.identity,
                 filename=excluded.filename,nameOrder=excluded.nameOrder,taken=excluded.taken,
                 pixelWidth=excluded.pixelWidth,pixelHeight=excluded.pixelHeight,orientation=excluded.orientation,
-                camera=excluded.camera,lens=excluded.lens,iso=excluded.iso,animated=excluded.animated
+                camera=excluded.camera,lens=excluded.lens,iso=excluded.iso,animated=excluded.animated,
+                finderTagStamp=excluded.finderTagStamp
             """)
         editsExist = try db.query("SELECT EXISTS(SELECT 1 FROM edits) OR EXISTS(SELECT 1 FROM displaced_edits)")
         membershipsExist = try db.query("SELECT EXISTS(SELECT 1 FROM favorites) OR EXISTS(SELECT 1 FROM album_items)")
@@ -146,8 +154,11 @@ final class CatalogIndexer {
             let needsAnimationCheck = known.isNull(4) && ImageFile.mayAnimate(URL(fileURLWithPath: file.path, isDirectory: false))
             let current = !needsAnimationCheck && known.double(0) == file.modified && known.integer(1) == file.bytes
                 && known.integer(3) == 1 && (known.isNull(2) ? nil : known.string(2)) == file.identity
+            // Finder changes file attributes without touching the photo's
+            // modification date. Backfill tags without reopening the image.
+            let tagsCurrent = !known.isNull(5) && known.double(5) == file.attributeChanged
             try known.step() // Release the read snapshot before BEGIN IMMEDIATE.
-            if current { return nil }
+            if current { return tagsCurrent ? nil : .tagsOnly(readTags(for: file)) }
         }
         return readMetadata(for: file)
     }
@@ -156,16 +167,28 @@ final class CatalogIndexer {
         let start = file.path.lastIndex(of: "/").map { file.path.index(after: $0) } ?? file.path.startIndex
         let name = LibraryQuery.normalized(String(file.path[start...]))
         let capture: CaptureProperties
-        if let key = file.identity, let cached = properties[key], cached.modified == file.modified, cached.bytes == file.bytes {
+        let tags: [String]
+        if let key = file.identity, let cached = properties[key],
+           cached.file.modified == file.modified, cached.file.bytes == file.bytes {
             capture = cached.capture
+            // Hard links share extended attributes as well as image data.
+            tags = cached.file.attributeChanged == file.attributeChanged ? cached.tags : readTags(for: file)
         } else {
             capture = autoreleasepool { readProperties(file) }
+            tags = readTags(for: file)
             if let key = file.identity {
                 if properties.count >= 1024 { properties.removeAll(keepingCapacity: true) }
-                properties[key] = (file.modified, file.bytes, capture)
+                properties[key] = (file, capture, tags)
             }
         }
-        return CatalogMetadata(filename: name, order: LibraryQuery.nameOrder(name), capture: capture)
+        return .photo(filename: name, order: LibraryQuery.nameOrder(name), capture: capture, tags: tags)
+    }
+
+    private func readTags(for file: CatalogFile) -> [String] {
+        autoreleasepool {
+            let url = URL(fileURLWithPath: file.path, isDirectory: false)
+            return (try? url.resourceValues(forKeys: [.tagNamesKey]).tagNames) ?? []
+        }
     }
 
     private func readProperties(_ file: CatalogFile) -> CaptureProperties {
@@ -199,13 +222,36 @@ final class CatalogIndexer {
     func write(_ metadata: CatalogMetadata, for file: CatalogFile, reconcileEdits: Bool = true,
                reconcileMemberships: Bool = true) throws {
         let path = CatalogValue.text(file.path)
+        switch metadata {
+        case .tagsOnly(let tags):
+            try stampTags.bind([.number(file.attributeChanged), path])
+            try stampTags.step()
+            try writeTags(tags, at: path)
+        case .photo(let filename, let order, let capture, let tags):
+            try writePhoto(file, filename: filename, order: order, capture: capture,
+                           reconcileEdits: reconcileEdits, reconcileMemberships: reconcileMemberships)
+            try writeTags(tags, at: path)
+        }
+    }
+
+    private func writeTags(_ tags: [String], at path: CatalogValue) throws {
+        try clearTags.bind([path])
+        try clearTags.step()
+        for tag in tags where !tag.isEmpty {
+            try addTag.bind([path, .text(tag.precomposedStringWithCanonicalMapping)])
+            try addTag.step()
+        }
+    }
+
+    private func writePhoto(_ file: CatalogFile, filename: String, order: String, capture: CaptureProperties,
+                            reconcileEdits: Bool, reconcileMemberships: Bool) throws {
+        let path = CatalogValue.text(file.path)
         if let identity = file.identity {
             try reconcile(path, identity: identity, movable: file.movable, reconcileEdits: reconcileEdits,
                           reconcileMemberships: reconcileMemberships)
         }
         // A rename or volume reconnect may just have recovered an existing
         // recipe. Classify the rendered photo, keeping the original size too.
-        let capture = metadata.capture
         var size = capture.uprightSize
         if reconcileEdits && size != .zero {
             try occupant.bind([path])
@@ -218,10 +264,10 @@ final class CatalogIndexer {
             }
         }
         try update.bind([path, .number(file.modified), .integer(file.bytes), file.identity.map(CatalogValue.text) ?? .null,
-                         .text(metadata.filename), .text(metadata.order), capture.taken,
+                         .text(filename), .text(order), capture.taken,
                          .integer(Int(capture.uprightSize.width)), .integer(Int(capture.uprightSize.height)),
                          LibraryFilters.Orientation.value(for: size), .text(capture.camera), .text(capture.lens), capture.iso,
-                         .integer(capture.isAnimated ? 1 : 0)])
+                         .integer(capture.isAnimated ? 1 : 0), .number(file.attributeChanged)])
         try update.step()
     }
 

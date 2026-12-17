@@ -163,11 +163,12 @@ struct LibraryFilters: Hashable, Sendable {
     var format: Format?
     var orientation: Orientation?
     var metadata = MetadataSearch()
+    var finderTag: String?
 
     var isEmpty: Bool { self == LibraryFilters() }
     var summary: String {
         [favoritesOnly ? "Favorites" : nil, edits?.rawValue, format?.rawValue, orientation?.rawValue,
-         metadata.isEmpty ? nil : metadata.summary]
+         metadata.isEmpty ? nil : metadata.summary, finderTag.map { "Tag “\($0)”" }]
             .compactMap { $0 }.joined(separator: ", ")
     }
 }
@@ -263,6 +264,10 @@ struct LibraryQuery: Hashable, Sendable {
         if let orientation = filters.orientation {
             predicates.append("orientation=?")
             values.append(.text(orientation.rawValue))
+        }
+        if let tag = filters.finderTag {
+            predicates.append("photos.path IN (SELECT path FROM finder_tags WHERE tag=?)")
+            values.append(.text(tag.precomposedStringWithCanonicalMapping))
         }
         let metadata = filters.metadata
         if !metadata.camera.isEmpty {
