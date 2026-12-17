@@ -121,44 +121,43 @@ See the [release checklist](docs/RELEASE.md) for diagnostics, endurance testing,
 
 ## Benchmark
 
-**Measured on**
+Measured on the same Mac before and after the release polish pass.
 
 ```text
 Device    MacBook Air (Mac16,12)
 Chip      Apple M4
 CPU       10 cores (4 performance, 6 efficiency)
 Memory    24 GB
-macOS     27.2.1
-Xcode     27.2
-Commit    5a0e65a
-Date      December 12, 2026
+macOS     27.3
+Xcode     27.3
+Commits   73c1142 → e7a3f38
+Date      December 18, 2026
 ```
 
-The universal Release build passed signature verification with App Sandbox enabled. All six automated test suites and the disk image reconnection check passed on Apple silicon.
+Each value is the median of three optimized runs. Reproduce the comparison with `make performance-check`. The [baseline](Tests/PerformanceBaseline.json) includes the original samples.
 
-### Performance
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Index 100,000 JPEG paths | 5.436 s | 5.567 s |
+| Read the first 128 cached records | 2.21 ms | 2.22 ms |
+| Reconcile the archive in the background | 2.716 s | 2.772 s |
+| First drawable thumbnail in a new window | 68 ms | 68 ms |
+| Grid layout across 35 jumps, median | 5.82 ms | 1.95 ms |
+| Grid layout across 35 jumps, p95 | 12.50 ms | 2.22 ms |
+| Select All, main thread | 68.51 ms | 67.02 ms |
+| Select All, including URL resolution | 187 ms | 187 ms |
+| Decode a 48 MP JPEG thumbnail | 10 ms | 10 ms |
+| Decode a 1,536 × 2,048 preview | 85 ms | 81 ms |
+| Rotate, crop, adjust exposure and export a 4,000 × 3,000 JPEG | 48 ms | 48 ms |
 
-Each result is the median of three runs. The launch check used the Mac’s current library. The archive, grid, and image benchmarks used separate test data.
+The archive uses hard-linked JPEGs across 100 folders. The grid uses a seeded 100,000-row catalog with PNGs in sampled viewports. Grid timings exclude asynchronous thumbnail decoding. The image fixture is an EXIF-rotated 8,000 × 6,000 JPEG. Median peak resident memory was 133.5 MiB for indexing, 200.7 MiB for the grid suite and 426.8 MiB for the image suite, including fixture generation.
 
-| Measurement | Result |
-| --- | ---: |
-| Launch Services request to Release app launch completion | 258.6 ms |
-| Initial index of 100,000 JPEG paths across 100 folders | 3.394 s |
-| First 128 cached records after reopening the archive | 2.46 ms |
-| Full background scan after reopening the archive | 2.206 s |
-| First drawable thumbnail after opening a cached 100,000-row catalog in a new window | 63 ms |
-| Main-thread scrolling and layout across 35 grid jumps per run | 4.11 ms median, 7.89 ms p95 |
-| Decode a 48 MP JPEG to a 240 × 320 thumbnail | 9 ms |
-| Decode the same JPEG to a 1,536 × 2,048 viewer preview | 79 ms |
-| Rotate, crop, adjust exposure, export a JPEG, and verify its 4,000 × 3,000 dimensions | 48 ms |
+The initial scan, rescan and Select All remain above the 5 s, 2.5 s and 50 ms main-thread targets respectively.
 
-The archive used hard-linked JPEGs. The grid used a seeded database with PNGs in the sampled viewports. Scroll timings exclude asynchronous thumbnail decoding. The image suite generated an 8,000 × 6,000 JPEG with EXIF rotation.
+Three launches of a separately signed Release copy with an empty library took 161.3 ms to finish launching and 307.1 ms to show a window at the median. Run `make launch-smoke` after `make app`. The test leaves your regular Focal library alone.
 
-Median peak resident memory was **117.2 MiB** for the archive test, **116.8 MiB** for the grid and sidebar resize test, and **406.3 MiB** for the image suite, including fixture generation. To reproduce the image timings and memory measurement, run `/usr/bin/time -l .build/checks/images` after `make check`.
+### Interactive stress test
 
-### Functional checks
+A separate 59-second `make stress-check` run used 518 library items. Across 240 continuous scroll updates, main-thread work measured 0.98 ms median and 2.59 ms p95. The p95 interval between updates was 17.89 ms. The viewer settled in 27.30 ms at p95 after ten-step navigation bursts.
 
-- **Library.** Overlapping folders showed each photo once. Disconnecting a temporary disk image preserved the index. Remounting it at the same path restored access.
-- **Grid and viewer.** Returning from the viewer restored keyboard focus and scroll position. After moving 50 photos ahead, the grid revealed the new selection. Tests also covered zoom, crop gestures, and sidebar resizing.
-- **Imaging.** Tests covered all eight EXIF orientations, edit persistence, export dimensions, metadata, cache eviction, and byte-for-byte preservation of the original.
-- **Earlier manual Finder checks.** Opening a photo worked with Focal running or closed. Checks covered granting and canceling folder access, browsing in filename order, editing, exporting, and reopening the library. Removing the folder left both the original and exported copy on disk.
+The run released 20 closed windows and their workspaces, returned from the viewer 100 times, toggled the sidebar 100 times and exercised 60 live adjustments on a 48 MP photo. Peak RSS was 469.7 MiB. RSS after five seconds idle was 447.3 MiB. The longer endurance test remains a separate release check.
