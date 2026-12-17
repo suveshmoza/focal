@@ -12,9 +12,9 @@
 
 Open `dist/Focal.app`. On the welcome screen, click **Choose Folders…** or drag one or more folders into the window. Focal remembers these folders and includes their subfolders. Your originals stay in place.
 
-To view photos without adding their folders to the library, drag them into the window, click **Open Photos…**, or use **Open With → Focal** in Finder.
+To view photos and videos without adding their folders to the library, drag them into the window, click **Open Files…**, or use **Open With → Focal** in Finder.
 
-Focal opens JPEG, HEIC, HEIF (including `.hif`), PNG, TIFF, WebP, GIF, AVIF, JPEG XL, JPEG 2000, and BMP (including `.dib`). Available formats depend on the image decoders in your version of macOS. Choose **View → Filter → File Format** to see the formats available on your Mac.
+Focal opens JPEG, HEIC, HEIF (including `.hif`), PNG, TIFF, WebP, GIF, AVIF, JPEG XL, JPEG 2000, and BMP (including `.dib`). Video playback supports MOV, MP4, and M4V files with codecs your Mac can play. Choose **View → Filter → File Format** to see the formats available on your Mac.
 
 ## Using Focal
 
@@ -23,7 +23,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Feature | How to use it | Shortcut |
 | --- | --- | --- |
 | Settings | Choose **Focal → Settings…** to change thumbnail size, filenames, viewer background, filmstrip visibility, and export defaults. | <kbd>⌘,</kbd> |
-| Menu bar | Turn on **Show Focal in the menu bar** in **Settings → General**. Click the Focal icon to bring back a window, open photos, or revisit up to five recent photos. The icon stays available while Focal is running, even with all windows closed. | — |
+| Menu bar | Turn on **Show Focal in the menu bar** in **Settings → General**. Click the Focal icon to bring back a window, open files, or revisit up to five recent items. The icon stays available while Focal is running, even with all windows closed. | — |
 | Thumbnail cache | In **Settings → Library**, check the space used by thumbnails or click **Clear Cache**. Focal rebuilds thumbnails as you browse. Your photos and saved edits stay intact. | — |
 | Multiple windows | Choose **File → New Window** to browse independently. Right-click a sidebar item or photo selection and choose **Open in New Window** to open it alongside the current view. | <kbd>⌥⌘N</kbd> new window · <kbd>⌘Return</kbd> open selection |
 | Photo library | Click **Add Folder…** to include a folder and its subfolders. Focal remembers your last folder or album, date view, sidebar visibility, and thumbnail size. | <kbd>⇧⌘O</kbd> |
@@ -40,13 +40,14 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Thumbnail names | Toggle **View → Show Filenames**. Hover over any thumbnail to see its name. | — |
 | Select photos | Command-click individual photos or Shift-click a range. | <kbd>⌘A</kbd> selects all results |
 | Browse photos | Double-click a thumbnail to follow the grid order, or press Return to browse only a group you selected. | <kbd>←</kbd> <kbd>→</kbd> |
+| Videos | Open a thumbnail with a video badge. Use the player to play, pause, scrub, or adjust volume. Choose **View → Filter → File Format → Video** to see standalone clips. | <kbd>Space</kbd> plays or pauses |
 | Animated GIF and WebP | Open a thumbnail with a play badge. Use the button below the photo to pause, resume, or replay. Autoplay follows your Mac’s animation and Reduce Motion settings. | <kbd>Space</kbd> |
 | Edit a frame | Pause on a frame and choose **Edit Current Frame…**. Save a separate PNG to open it in the editor. For a WebP with an existing still edit, choose **Play Original** to see the animation. | <kbd>⌘E</kbd> |
 | Filmstrip | Choose **View → Show Filmstrip**. Scroll over the strip or click a thumbnail to bring that photo to the center. | <kbd>⌥⌘S</kbd> |
 | Immersive mode | Press Tab in the viewer to hide the controls. Browse with the arrow keys and zoom as usual. Press Tab or Escape to restore the previous layout. | <kbd>Tab</kbd> |
 | Slideshow | Choose **View → Play Slideshow** to play selected photos or the current view in full screen. Move the pointer to change the timing, shuffle, or repeat. | <kbd>⌥⌘P</kbd> starts · <kbd>Space</kbd> pauses or resumes · <kbd>Esc</kbd> exits |
 | Viewer background | Choose **View → Viewer Background** to use the system color, black, gray, or white behind a photo. | — |
-| Open photos | Open several files to browse just those photos in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |
+| Open files | Open several files to browse the selection in filename order. For a single file, choose **Browse This Folder…** if prompted to see its neighbors. | <kbd>⌘O</kbd> |
 | Open With | Right-click one photo and choose **Open With**. Open the original in another app or save a full-resolution PNG with your edits and open that copy. | — |
 | Open Recent | Choose **File → Open Recent** to revisit a photo, including one you reached with the arrow keys. **Clear Menu** clears the history in both menus. | — |
 | Rename | Choose **File → Rename…** and enter a new name. Focal keeps the extension and your edits. | — |
@@ -67,6 +68,8 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 Focal may ask for folder access before renaming or moving files. Removing a folder from the library leaves its files in place. If Undo can’t restore a photo, open Trash in Finder and choose **File → Put Back**.
 
 Each window keeps its own search, selection, zoom, and editing session. All windows share the library, saved edits, and display preferences. If you edit the same photo in two windows, Focal asks before replacing changes saved in the other window.
+
+Videos open paused. Slideshows show a still preview for the selected interval. Select only photos to use image editing, printing, and export.
 
 For animations, **Copy Image**, **Print**, and **Export Current Frame…** use the frame on screen. Grid actions and batch exports use the first frame. Sharing or dragging an animation sends the original file. To rotate a frame, save it with **Edit Current Frame…** first.
 
