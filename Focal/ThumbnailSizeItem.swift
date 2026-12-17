@@ -50,9 +50,11 @@ private struct ThumbnailSizeControl: View {
     @ObservedObject var model: Workspace
 
     private var slider: some View {
-        Slider(value: $model.cellSize, in: 100...256)
-            .accessibilityLabel("Thumbnail size")
-            .help("Thumbnail size")
+        Slider(value: $model.cellSize, in: 100...256) {
+            Text("Thumbnail size")
+        }
+        .labelsHidden()
+        .help("Resize thumbnails in the grid")
     }
 
     var body: some View {
