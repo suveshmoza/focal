@@ -1,9 +1,24 @@
 import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// A local one-second clip. The changing frames let playback tests exercise
 /// time and seeking without depending on an installed sample library.
 enum VideoFixture {
     enum Failure: Error { case encoding }
+
+    static func writeStill(_ url: URL, identifier: String) throws {
+        let metadata = [kCGImagePropertyMakerAppleDictionary: ["17": identifier]]
+        let type: UTType = url.pathExtension.lowercased() == "heic" ? .heic : .jpeg
+        guard let context = CGContext(data: nil, width: 128, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let image = context.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
+            throw Failure.encoding
+        }
+        CGImageDestinationAddImage(dest, image, metadata as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw Failure.encoding }
+    }
 
     static func write(_ url: URL, identifier: String? = nil, portrait: Bool = false) async throws {
         let width = 128, height = 96

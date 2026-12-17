@@ -147,6 +147,7 @@ enum WindowChecks {
         precondition(owner.canQuit())
         let resumed = Workspace(library: library, preferences: preferences)
         precondition(resumed.folder == folder && resumed.sort == .filename && resumed.libraryView == .months)
+        try await checkMediaWindow(owner: owner, base: base)
         print("Window creation, menu routing, folder isolation, photo sets, Finder grants, drafts and close/reopen passed.")
     }
 }

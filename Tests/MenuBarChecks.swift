@@ -49,8 +49,8 @@ func checkMenuBar(owner: WindowCoordinator, first: URL, second: URL) async throw
         menu.performActionForItem(at: index)
     }
 
-    precondition(refresh().isEmpty && menu.item(withTitle: "Recent Photos") == nil)
-    for title in ["Open Photos…", "Settings…", "Quit Focal"] {
+    precondition(refresh().isEmpty && menu.item(withTitle: "Recent Files") == nil)
+    for title in ["Open Files…", "Settings…", "Quit Focal"] {
         precondition(menu.item(withTitle: title)?.action != nil)
     }
     perform("Settings…")
@@ -72,9 +72,9 @@ func checkMenuBar(owner: WindowCoordinator, first: URL, second: URL) async throw
         directory.appendingPathComponent("Photo \($0).jpg", isDirectory: false)
     }
     precondition(refresh() == Array(history.recentDocumentURLs.prefix(5)))
-    precondition(menu.item(withTitle: "Recent Photos") != nil && owner.windows.isEmpty)
+    precondition(menu.item(withTitle: "Recent Files") != nil && owner.windows.isEmpty)
     history.maximumRecentDocumentCount = 0
-    precondition(refresh().isEmpty && menu.item(withTitle: "Recent Photos") == nil)
+    precondition(refresh().isEmpty && menu.item(withTitle: "Recent Files") == nil)
     history.maximumRecentDocumentCount = 2
     precondition(refresh() == [first, second])
 
@@ -117,5 +117,5 @@ func checkMenuBar(owner: WindowCoordinator, first: URL, second: URL) async throw
     precondition(startup.statusItem?.isVisible == true && restored.windows.isEmpty)
     restored.viewing.showsMenuBarItem = false
     precondition(startup.statusItem == nil)
-    print("Menu bar visibility, recent photos, window reuse and draft preservation passed.")
+    print("Menu bar visibility, recent files, window reuse and draft preservation passed.")
 }

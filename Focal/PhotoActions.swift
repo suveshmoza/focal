@@ -57,6 +57,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         return url
     }
 
+    var hasImage: Bool { activeURL.map { !VideoFile.contains($0) } ?? false }
+
     func animationStatus(for url: URL) -> Bool? {
         if model.photo == url, model.playback.url == url, model.playback.isPrepared {
             return model.playback.isAnimated
@@ -65,7 +67,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     var canEdit: Bool {
-        guard let url = activeURL, canModifyFiles else { return false }
+        guard let url = activeURL, !VideoFile.contains(url), canModifyFiles else { return false }
         guard let animated = animationStatus(for: url) else { return false }
         return !animated || !model.isExporting
     }
@@ -100,6 +102,13 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     enum Command: Int {
         case open, openInNewWindow, edit, info, favorite, rotateLeft, rotateRight, copyImage, share, export, printPhoto, reveal, rename, trash
+
+        func supports(_ url: URL) -> Bool {
+            switch self {
+            case .edit, .rotateLeft, .rotateRight, .copyImage, .export, .printPhoto: return !VideoFile.contains(url)
+            default: return true
+            }
+        }
     }
 
     // Avoid a catalog read on every toolbar refresh while zooming or resizing.
@@ -166,7 +175,9 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             model.albumActions.addCommands(to: menu, photos: group.selection.urls)
             menu.addItem(.separator())
             add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: group)
-            add(.export, exportTitle(count: group.selection.count), "square.and.arrow.down", "e", to: menu, target: group)
+            if !group.selection.containsVideo {
+                add(.export, exportTitle(count: group.selection.count), "square.and.arrow.down", "e", to: menu, target: group)
+            }
         } else if catalogURL == url, activeURL == nil, favoriteStatus(for: url) != nil {
             addFavorite(to: menu, target: url)
             model.albumActions.addCommands(to: menu, photos: [url])
@@ -174,21 +185,28 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         } else {
             guard let target = snapshot(), target.url == url else { return nil }
             pinned = target
-            if model.photo == nil { add(.open, "Open", "photo", "\r", to: menu, target: target) }
+            let video = VideoFile.contains(url)
+            if model.photo == nil { add(.open, "Open", video ? "video" : "photo", "\r", to: menu, target: target) }
             addOpenInNewWindow(to: menu, target: target)
             openWith.add(to: menu, target: target)
             if model.canPlaySlideshow { addSlideshow(to: menu, selection: PhotoSelection(url)) }
-            add(.edit, target.frameIndex == nil ? "Edit" : "Edit Current Frame…",
-                "slider.horizontal.3", "e", to: menu, target: target)
+            if !video {
+                add(.edit, target.frameIndex == nil ? "Edit" : "Edit Current Frame…",
+                    "slider.horizontal.3", "e", to: menu, target: target)
+            }
             add(.info, model.infoVisible ? "Hide Info" : "Show Info", "info.circle", "i", to: menu, target: target)
             addFavorite(to: menu, target: target)
             model.albumActions.addCommands(to: menu, photos: [url])
             menu.addItem(.separator())
-            addRotation(to: menu, target: target)
-            menu.addItem(.separator())
-            add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
-            addSharing(to: menu, target: target)
-            addPrint(to: menu, target: target)
+            if video {
+                add(.share, "Share…", "square.and.arrow.up", "", to: menu, target: target)
+            } else {
+                addRotation(to: menu, target: target)
+                menu.addItem(.separator())
+                add(.copyImage, "Copy Image", "doc.on.doc", "c", to: menu, target: target)
+                addSharing(to: menu, target: target)
+                addPrint(to: menu, target: target)
+            }
             menu.addItem(.separator())
             add(.rename, "Rename…", "pencil", "", to: menu, target: target)
         }
@@ -269,6 +287,10 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         let target = item.representedObject as? PhotoActionTarget
         let single = target != nil || activeURL != nil
         let any = single || item.representedObject is Group || hasGroup
+        if let url = target?.url ?? activeURL, !command.supports(url) {
+            if command == .export { item.title = exportTitle(count: 1) }
+            return false
+        }
         switch command {
         case .favorite:
             let pinned = (item.representedObject as? PhotoActionTarget)?.url ?? item.representedObject as? URL
@@ -294,7 +316,12 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         case .openInNewWindow: return any && model.openInNewWindow != nil && window?.attachedSheet == nil
         case .share, .reveal, .open: return any && !preparing
         case .export:
-            let count = (item.representedObject as? Group)?.selection.count ?? (single ? 1 : model.selectedPhotos.count)
+            let group = (item.representedObject as? Group)?.selection ?? (hasGroup ? model.selectedPhotos : nil)
+            let count = group?.count ?? 1
+            if group?.containsVideo == true {
+                item.title = "Export Photos…"
+                return false
+            }
             let animated = target.map { $0.frameIndex != nil } ?? (activeURL.flatMap(animationStatus) == true)
             item.title = animated ? "Export Current Frame…" : exportTitle(count: count)
             return any && !model.isExporting && !preparing
@@ -324,7 +351,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             perform(command, on: group)
             return
         }
-        guard let photo = target ?? snapshot() else { return }
+        guard let photo = target ?? snapshot(), command.supports(photo.url) else { return }
         switch command {
         case .openInNewWindow:
             model.openInNewWindow?(.photos(PhotoSelection(photo.url)))
@@ -364,6 +391,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             return
         }
         guard [.share, .export, .reveal, .trash].contains(command) else { return }
+        guard command != .export || !group.selection.containsVideo else { return }
         preparing = true
         Task { [model] in
             defer { preparing = false }

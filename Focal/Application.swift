@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import SwiftUI
 import Combine
 
@@ -277,6 +278,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 return nil
             }
             switch event.keyCode {
+            case 49 where !self.model.isEditing && self.model.viewingVideo && self.model.video.phase != .failed:
+                guard !(self.window?.firstResponder is NSControl) else { return event }
+                if !event.isARepeat { self.model.video.togglePlayback() }
             case 49 where !self.model.isEditing && self.model.playback.isAnimated:
                 guard !self.model.animationControlFocused, !(self.window?.firstResponder is NSControl) else { return event }
                 if !event.isARepeat { self.model.toggleImagePlayback() }
@@ -296,8 +300,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 if event.isARepeat { return nil }
                 if self.model.isCropping { self.model.finishCrop(apply: true) }
                 else { self.model.commit() }
-            case 123 where !self.model.isEditing: self.model.step(-1)
-            case 124 where !self.model.isEditing: self.model.step(1)
+            case 123, 124:
+                guard !self.model.isEditing, !self.playerControlFocused else { return event }
+                self.model.step(event.keyCode == 123 ? -1 : 1)
             default: return event
             }
             return nil
@@ -307,6 +312,13 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     required init?(coder: NSCoder) { fatalError("Use init(model:)") }
 
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+    // Native playback controls use the arrow keys for seeking and volume.
+    var playerControlFocused: Bool {
+        guard model.viewingVideo, let control = window?.firstResponder as? NSControl,
+              let player = window?.contentView?.descendant(AVPlayerView.self) else { return false }
+        return control.isDescendant(of: player)
+    }
 
     func present() {
         model.endSlideshow()
@@ -342,18 +354,20 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     func windowDidResignKey(_ notification: Notification) {
         stopComparing()
         model.playback.setSuspended(true)
+        model.video.setSuspended(true)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         coordinator?.didActivate(self)
         model.playback.setSuspended(false)
+        model.video.setSuspended(false)
     }
 
     func windowWillStartLiveResize(_ notification: Notification) { photoTransition.cancel() }
 
     func windowDidResize(_ notification: Notification) {
         if let window { timelineLayout.windowWidth = window.contentLayoutRect.width }
-        if mode == "viewer", let window, let toolbar = window.toolbar {
+        if mode == "viewer" || mode == "video", let window, let toolbar = window.toolbar {
             ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width)
         }
     }
@@ -364,7 +378,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(NSText.copy(_:)) { return !model.showingLibrarySheet && model.photoActions.activeURL != nil }
+        if item.action == #selector(NSText.copy(_:)) { return !model.showingLibrarySheet && model.photoActions.hasImage }
         return true
     }
 
@@ -396,7 +410,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         guard let window, let toolbar = window.toolbar else { return }
         let current: String
         if let url = model.photo {
-            current = model.isEditing ? "editor" : "viewer"
+            current = model.isEditing ? "editor" : model.viewingVideo ? "video" : "viewer"
             window.title = url.lastPathComponent
             window.subtitle = model.isEditing ? "Editing" : (model.total > 1 ? "\((model.position + 1).formatted()) of \(model.total.formatted())" : "")
             window.representedURL = url
@@ -418,7 +432,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         }
         if mode != current {
             mode = current
-            window.titleVisibility = current == "welcome" || current == "viewer" ? .hidden : .visible
+            window.titleVisibility = current == "welcome" || current == "viewer" || current == "video" ? .hidden : .visible
             sidebar.isCollapsed = current != "library" || !model.showLibrarySidebar
             let ids: [String]
             switch current {
@@ -427,6 +441,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 ids = ["space", "sidebar", "separator", "space", "libraryView", "space", "thumbnailSize", "gap", "sort", "filter", "search"]
             case "viewer":
                 ids = ["back", "zoom", "space", "photoTitle", "space", "previous", "next", "favorite", "edit", "share", "info"]
+            case "video":
+                ids = ["back", "space", "photoTitle", "space", "previous", "next", "favorite", "share", "info"]
             case "editor": ids = ["undo","redo","space","editMode","space","cancel","done"]
             default: ids = []
             }
@@ -441,7 +457,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 }
                 toolbar.insertItem(withItemIdentifier: identifier, at: i)
             }
-            if current == "viewer" { ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width) }
+            if current == "viewer" || current == "video" { ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width) }
             if current != "library" { window.makeFirstResponder(nil) }
         }
         if current == "library" { libraryControls.refresh() }
@@ -503,7 +519,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        if id == ViewerToolbar.shareID {
+        if id == ViewerToolbar.shareID, !model.viewingVideo {
             return ViewerToolbar.shareItem(actions: model.photoActions)
         }
         if id.rawValue == "sort" { return libraryControls.sortItem(id) }
@@ -541,6 +557,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "next": spec = ("Next Photo","chevron.right")
         case "favorite": spec = ("Add to Favorites","heart")
         case "info": spec = ("Show Info","info.circle")
+        case "share": spec = ("Share…","square.and.arrow.up")
         case "edit": spec = ("Edit","slider.horizontal.3")
         case "cancel": spec = ("Cancel","xmark")
         case "done": spec = ("Done","checkmark")
@@ -559,6 +576,14 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         item.isNavigational = id.rawValue == "back"
         if item.isNavigational || id.rawValue == "sidebar" || id.rawValue == "info" { item.visibilityPriority = .high }
         item.image = NSImage(systemSymbolName: spec.1, accessibilityDescription: spec.0)
+        if id == ViewerToolbar.shareID, let image = item.image {
+            // A concrete button gives the sharing picker the same anchor as for photos.
+            let button = NSButton(image: image, target: self, action: #selector(useToolbar(_:)))
+            button.identifier = NSUserInterfaceItemIdentifier(id.rawValue)
+            button.bezelStyle = .texturedRounded
+            button.setAccessibilityLabel(spec.0)
+            item.view = button
+        }
         if ["edit", "cancel", "done"].contains(id.rawValue) {
             let button = NSButton(title: spec.0, target: self, action: #selector(useToolbar(_:)))
             button.identifier = NSUserInterfaceItemIdentifier(id.rawValue)
@@ -591,6 +616,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         case "next": model.step(1)
         case "favorite": model.photoActions.perform(.favorite)
         case "info": model.toggleInfo()
+        case "share": model.photoActions.perform(.share)
         case "edit": model.beginEditing()
         case "undo": model.undo()
         case "redo": model.redo()

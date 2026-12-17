@@ -32,18 +32,18 @@ struct WelcomeView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Color(red: 0.15, green: 0.43, blue: 0.32))
                     .keyboardShortcut(.defaultAction)
-                    .accessibilityHint("Adds photos from the selected folders and their subfolders.")
+                    .accessibilityHint("Adds photos and videos from the selected folders and their subfolders.")
                     Button(action: model.choosePhoto) {
-                        Label("Open Photos…", systemImage: "photo")
+                        Label("Open Files…", systemImage: "photo")
                             .frame(minWidth: 126)
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityHint("Opens selected photos without adding their folders to the library.")
+                    .accessibilityHint("Opens photos and videos without adding their folders to the library.")
                 }
                 .controlSize(compact ? .large : .extraLarge)
                 .padding(.top, compact ? 20 : 28)
 
-                Text(isTargeted ? "Drop to add folders or open photos" : "Drag folders or photos anywhere in this window")
+                Text(isTargeted ? "Drop to add folders or open files" : "Drag folders, photos, or videos into this window")
                     .font(.callout)
                     .foregroundStyle(isTargeted ? .primary : .secondary)
                     .padding(.top, compact ? 12 : 17)

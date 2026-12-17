@@ -28,8 +28,8 @@ private final class GridTileView: NSView {
     let surface = ThumbnailSurface()
     let caption = NSTextField(labelWithString: "")
     let unavailable = NSImageView()
-    private var animationBadge: NSImageView?
-    private var isAnimated = false
+    private var mediaBadge: NSImageView?
+    private var mediaSymbol: String?
     private var heart: NSImageView?
     private var rawBadge: NSTextField?
     private(set) var isRAW = false
@@ -65,8 +65,8 @@ private final class GridTileView: NSView {
         let offset = caption.isHidden ? 0 : GridPhotoTile.captionHeight
         surface.frame = NSRect(x: 0, y: offset, width: bounds.width, height: max(1, bounds.height - offset))
         heart?.frame = NSRect(x: 5, y: offset + 5, width: 20, height: 20)
-        animationBadge?.frame = NSRect(x: bounds.maxX - 25, y: bounds.maxY - 25, width: 20, height: 20)
-        animationBadge?.isHidden = !isAnimated || surface.frame.width < 64
+        mediaBadge?.frame = NSRect(x: bounds.maxX - 25, y: bounds.maxY - 25, width: 20, height: 20)
+        mediaBadge?.isHidden = mediaSymbol == nil || surface.frame.width < 64
         if let rawBadge {
             rawBadge.setFrameOrigin(NSPoint(x: bounds.maxX - rawBadge.frame.width - 5,
                                             y: bounds.maxY - rawBadge.frame.height - 5))
@@ -91,11 +91,17 @@ private final class GridTileView: NSView {
         return badge
     }
 
-    func showAnimation(_ animated: Bool) {
-        guard animated != isAnimated else { return }
-        isAnimated = animated
-        if animated && animationBadge == nil { animationBadge = makeBadge("play.fill") }
-        animationBadge?.isHidden = !animated || surface.frame.width < 64
+    func showMediaBadge(_ symbol: String?) {
+        guard symbol != mediaSymbol else { return }
+        mediaSymbol = symbol
+        if let symbol {
+            if let mediaBadge {
+                mediaBadge.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            } else {
+                mediaBadge = makeBadge(symbol)
+            }
+        }
+        mediaBadge?.isHidden = symbol == nil || surface.frame.width < 64
     }
 
     func showFavorite(_ marked: Bool) {
@@ -217,8 +223,13 @@ final class GridPhotoTile: NSCollectionViewItem {
         let samePhoto = request?.url == item.url
         if !samePhoto { tile.showRAW(ImageFile.rawExtensions.contains(item.url.pathExtension.lowercased())) }
         tile.showFavorite(item.isFavorite)
-        tile.showAnimation(item.isAnimated)
-        let label = tile.isRAW ? name + ", RAW" : item.isAnimated ? name + ", Animated" : name
+        let video = VideoFile.contains(item.url)
+        let badge: (symbol: String, label: String)?
+        if video { badge = ("video.fill", "Video") }
+        else if item.isAnimated { badge = ("play.fill", "Animated") }
+        else { badge = nil }
+        tile.showMediaBadge(badge?.symbol)
+        let label = tile.isRAW ? name + ", RAW" : name + (badge.map { ", " + $0.label } ?? "")
         tile.setAccessibilityLabel(item.isFavorite ? label + ", Favorite" : label)
         guard next != request else { return }
         task?.cancel()
@@ -229,7 +240,7 @@ final class GridPhotoTile: NSCollectionViewItem {
         }
         tile.caption.stringValue = name
         tile.toolTip = name
-        tile.setAccessibilityHelp("Open photo")
+        tile.setAccessibilityHelp(video ? "Open video" : "Open photo")
         tile.unavailable.isHidden = true
         task = Task { [weak self] in
             do {
@@ -243,7 +254,7 @@ final class GridPhotoTile: NSCollectionViewItem {
                 self.tile.surface.photo = nil
                 self.tile.unavailable.isHidden = false
                 self.tile.toolTip = "Preview unavailable: " + name
-                self.tile.setAccessibilityHelp("Preview unavailable. Open photo.")
+                self.tile.setAccessibilityHelp(video ? "Preview unavailable. Open video." : "Preview unavailable. Open photo.")
             }
         }
     }
@@ -257,7 +268,7 @@ final class GridPhotoTile: NSCollectionViewItem {
         tile.openPhoto = nil
         tile.photoMenu = nil
         tile.showFavorite(false)
-        tile.showAnimation(false)
+        tile.showMediaBadge(nil)
         tile.showRAW(false)
         tile.unavailable.isHidden = true
         tile.caption.stringValue = ""

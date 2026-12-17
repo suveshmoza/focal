@@ -415,9 +415,9 @@ final class PhotoFileOperations {
 
     private func askForName(_ url: URL, in window: NSWindow) async -> String? {
         let alert = NSAlert()
-        alert.messageText = "Rename Photo"
+        alert.messageText = VideoFile.contains(url) ? "Rename Video" : "Rename Photo"
         let field = NSTextField(string: url.deletingPathExtension().lastPathComponent)
-        field.setAccessibilityLabel("Photo name")
+        field.setAccessibilityLabel("File name")
         field.lineBreakMode = .byTruncatingMiddle
         // NSAlert fits an accessory stack to its minimum width. Reserve room
         // for entering a new name even if the current name is a single letter.
@@ -440,7 +440,7 @@ final class PhotoFileOperations {
         let alert = NSAlert()
         alert.messageText = files.count == 1
             ? "Move “\(files[0].url.lastPathComponent)” to Trash?"
-            : "Move \(files.count.formatted()) photos to Trash?"
+            : "Move \(files.count.formatted()) files to Trash?"
         alert.informativeText = files.count == 1
             ? "This moves the original file to Trash."
             : "This moves the original files to Trash."

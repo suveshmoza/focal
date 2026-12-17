@@ -113,7 +113,7 @@ struct LibrarySidebar: View {
         .scrollControls {
             VStack(alignment: .leading, spacing: 0) {
                 sidebarAction("Add Folder…", systemImage: "folder.badge.plus", action: model.chooseFolders)
-                sidebarAction("Open Photos…", systemImage: "photo.badge.plus", action: model.choosePhoto)
+                sidebarAction("Open Files…", systemImage: "photo.badge.plus", action: model.choosePhoto)
             }
             .buttonStyle(.borderless)
             .padding(.vertical, 7)
@@ -303,7 +303,7 @@ struct FocalContent: View {
                             Image(systemName: "photo.on.rectangle")
                                 .font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
                             Text("No Photos").font(.title2.weight(.semibold))
-                            Text("Photos in your included folders appear here.").foregroundStyle(.secondary)
+                            Text("Photos and videos in your folders appear here.").foregroundStyle(.secondary)
                             Button("Add Folder…", action: model.chooseFolders).padding(.top, 6)
                         }
                     }
@@ -349,12 +349,53 @@ struct FocalContent: View {
         return model.dragPhoto
     }
 
+    @ViewBuilder
+    private func mediaCanvas(_ url: URL) -> some View {
+        if VideoFile.contains(url) {
+            VideoCanvas(player: model.video, url: url, access: model.accessForAction(at: url),
+                        onReady: { [weak model] in model?.didDisplay(url) }, photoMenu: viewerMenu)
+                .id(model.photoVisit)
+        } else {
+            PhotoCanvas(url: url, edit: model.playingOriginal ? PhotoEdit() : model.previewEdit, zoom: $model.zoom,
+                        isCropping: model.isCropping && !model.showingOriginal,
+                        backdrop: model.isEditing ? .system : model.viewerBackground,
+                        isZooming: model.isZooming, onFitScale: model.updateFitScale,
+                        isAdjusting: model.isAdjusting,
+                        cropRect: model.crop?.rect ?? CropDraft.full,
+                        cropAspect: model.crop?.ratio(for: model.sourceSize),
+                        onCropEnded: model.endCropDrag, onPreview: { url, image in
+                            guard url == model.photo else { return }
+                            model.didDisplay(url)
+                            previewImage = image
+                            photoTransition.previewReady(url, image: image)
+                        }, onCrop: model.moveCrop,
+                        photoMenu: viewerMenu, photoDrag: viewerDrag,
+                        playback: model.playback, playbackAccess: { model.accessForAction(at: url) },
+                        visit: model.photoVisit, isEditing: model.isEditing)
+                .modifier(AnimationControls(player: model.playback, url: url,
+                                            hasEditedStill: model.edit != PhotoEdit(),
+                                            playingOriginal: model.playingOriginal,
+                                            toggle: model.toggleImagePlayback,
+                                            showStill: { model.playingOriginal = false },
+                                            onFocusChange: { model.animationControlFocused = $0 }))
+                .padding(model.isEditing ? 16 : 0)
+                .overlay(alignment: .top) {
+                    if model.showingOriginal {
+                        Text("Original").font(.headline)
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.top, 12).allowsHitTesting(false)
+                    }
+                }
+        }
+    }
+
     private func viewer(_ url: URL) -> some View {
         VStack(spacing: 0) {
             if model.folderPromptVisible {
                 HStack(spacing: 10) {
                     Image(systemName: "folder")
-                    Text("Choose the containing folder to browse nearby photos.")
+                    Text("Choose the containing folder to browse nearby photos and videos.")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Browse This Folder…", action: model.browseParent)
@@ -366,37 +407,7 @@ struct FocalContent: View {
             }
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    PhotoCanvas(url: url, edit: model.playingOriginal ? PhotoEdit() : model.previewEdit, zoom: $model.zoom,
-                                isCropping: model.isCropping && !model.showingOriginal,
-                                backdrop: model.isEditing ? .system : model.viewerBackground,
-                                isZooming: model.isZooming, onFitScale: model.updateFitScale,
-                                isAdjusting: model.isAdjusting,
-                                cropRect: model.crop?.rect ?? CropDraft.full,
-                                cropAspect: model.crop?.ratio(for: model.sourceSize),
-                                onCropEnded: model.endCropDrag, onPreview: { url, image in
-                                    guard url == model.photo else { return }
-                                    model.didDisplay(url)
-                                    previewImage = image
-                                    photoTransition.previewReady(url, image: image)
-                                }, onCrop: model.moveCrop,
-                                photoMenu: viewerMenu, photoDrag: viewerDrag,
-                                playback: model.playback, playbackAccess: { model.accessForAction(at: url) },
-                                visit: model.photoVisit, isEditing: model.isEditing)
-                        .modifier(AnimationControls(player: model.playback, url: url,
-                                                    hasEditedStill: model.edit != PhotoEdit(),
-                                                    playingOriginal: model.playingOriginal,
-                                                    toggle: model.toggleImagePlayback,
-                                                    showStill: { model.playingOriginal = false },
-                                                    onFocusChange: { model.animationControlFocused = $0 }))
-                        .padding(model.isEditing ? 16 : 0)
-                        .overlay(alignment: .top) {
-                            if model.showingOriginal {
-                                Text("Original").font(.headline)
-                                    .padding(.horizontal, 14).padding(.vertical, 6)
-                                    .background(.regularMaterial, in: Capsule())
-                                    .padding(.top, 12).allowsHitTesting(false)
-                            }
-                        }
+                    mediaCanvas(url)
                     if model.isEditing {
                         Divider()
                         EditorStatusBar(model: model)

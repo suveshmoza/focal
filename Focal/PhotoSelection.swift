@@ -6,6 +6,7 @@ struct PhotoSelection: Equatable, Sendable {
     let urls: [URL]
     let primary: URL?
     let anchor: URL?
+    let containsVideo: Bool
     private(set) var isResolving = false
     var count: Int { urls.count }
 
@@ -23,5 +24,6 @@ struct PhotoSelection: Equatable, Sendable {
         self.urls = urls
         self.primary = primary ?? urls.first
         self.anchor = anchor ?? self.primary
+        containsVideo = urls.contains(where: VideoFile.contains)
     }
 }

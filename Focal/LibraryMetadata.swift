@@ -193,6 +193,12 @@ final class CatalogIndexer {
 
     private func readProperties(_ file: CatalogFile) -> CaptureProperties {
         let url = URL(fileURLWithPath: file.path, isDirectory: false)
+        if VideoFile.contains(url) {
+            guard let movie = VideoFile.metadata(url) else { return CaptureProperties() }
+            var capture = CaptureProperties(uprightSize: movie.uprightSize)
+            if let date = movie.creationDate { capture.taken = .number(date.timeIntervalSince1970) }
+            return capture
+        }
         guard let image = try? ImageFile(url) else { return CaptureProperties() }
         let metadata = CameraMetadata(image.properties)
         var capture = CaptureProperties(isAnimated: image.isAnimated, uprightSize: image.uprightSize)

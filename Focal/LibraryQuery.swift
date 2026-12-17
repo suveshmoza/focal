@@ -2,8 +2,8 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Finder declares all candidate types. At runtime the installed Image I/O
-/// readers determine the options for browsing, importing and filtering.
+/// Finder declares all candidate types. Image I/O determines still formats.
+/// AVFoundation checks individual movie codecs when playback starts.
 enum SupportedPhotoFiles {
     private static let readers = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
     static let formats = LibraryFilters.Format.allCases.filter { !$0.supportedTypes.isEmpty }
@@ -18,6 +18,7 @@ enum SupportedPhotoFiles {
     static func canRead(_ identifier: String) -> Bool {
         // Camera readers advertise concrete formats under a common parent.
         identifier == UTType.rawImage.identifier || readers.contains(identifier)
+            || VideoFile.types.contains { $0.identifier == identifier }
     }
 }
 
@@ -123,6 +124,7 @@ struct LibraryFilters: Hashable, Sendable {
         case gif = "GIF"
         case bmp = "BMP"
         case raw = "RAW"
+        case video = "Video"
 
         typealias FileType = (identifier: String, extensions: [String])
 
@@ -139,6 +141,7 @@ struct LibraryFilters: Hashable, Sendable {
             case .gif: return [(UTType.gif.identifier, ["gif"])]
             case .bmp: return [(UTType.bmp.identifier, ["bmp", "dib"])]
             case .raw: return [(UTType.rawImage.identifier, ImageFile.rawExtensions)]
+            case .video: return VideoFile.types
             }
         }
 

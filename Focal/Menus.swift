@@ -76,7 +76,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private func buildCommands() {
         let model = window?.model
         add(.newWindow, "New Window", to: file, key: "n", modifiers: [.command, .option])
-        add(.open, "Open Photos…", to: file, key: "o")
+        add(.open, "Open Files…", to: file, key: "o")
         let recent = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
         recent.submenu = (model?.recents ?? recentWithoutWindow).menu { [weak owner] in
             owner?.presentLibrary().model
@@ -155,7 +155,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
                                                        !model.showingLibrarySheet && window.window?.isKeyWindow == true)
         let copy = #selector(NSText.copy(_:))
         if let item = menu.items.first(where: { $0.action == copy }) {
-            let image = NSApp.target(forAction: copy) is FocalWindow && model.photoActions.activeURL != nil
+            let image = NSApp.target(forAction: copy) is FocalWindow && model.photoActions.hasImage
             item.title = image ? "Copy Image" : "Copy"
         }
     }
@@ -202,7 +202,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 && !model.photoActions.isSharing && NSApp.modalWindow == nil
         case .background:
             item.state = item.title == model.viewerBackground.rawValue ? .on : .off
-            return model.photo != nil && !model.isEditing
+            return model.photo != nil && !model.isEditing && !model.viewingVideo
         case .remove: return model.folder != nil && model.photo == nil
         case .browse: return model.needsFolderAccess
         case .reveal: return model.photoActions.hasSelection
@@ -222,15 +222,15 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if let text = editingText { return text.undoManager?.canRedo == true }
             return model.canRedo
         case .revert: return model.photo != nil && model.pendingEdit != PhotoEdit()
-        case .previous: return model.canPrevious
-        case .next: return model.canNext
+        case .previous: return model.canPrevious && !window.playerControlFocused
+        case .next: return model.canNext && !window.playerControlFocused
         case .info:
             item.title = model.infoVisible ? "Hide Info" : "Show Info"
             return model.photoActions.activeURL != nil
         case .zoomIn, .zoomOut:
             guard let fit = model.fitScale, !model.isCropping else { return false }
             return model.zoom.stepped(increasing: action == .zoomIn, fit: fit) != model.zoom
-        case .fit, .actual: return model.photo != nil && !model.isCropping
+        case .fit, .actual: return model.photo != nil && !model.isCropping && !model.viewingVideo
         case .library: return model.photo != nil
         case .sidebar: return model.photo == nil && !model.library.folders.isEmpty
         }

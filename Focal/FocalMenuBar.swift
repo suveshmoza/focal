@@ -61,7 +61,7 @@ final class FocalMenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
         add("Show Focal", "macwindow", #selector(showFocal))
-        add("Open Photos…", "photo.badge.plus", #selector(openPhotos))
+        add("Open Files…", "photo.badge.plus", #selector(openPhotos))
         add("New Window", "macwindow.badge.plus", #selector(newWindow))
 
         // Use the same history as File → Open Recent. Don't open files or
@@ -69,7 +69,7 @@ final class FocalMenuBar: NSObject, NSMenuDelegate, NSMenuItemValidation {
         let photos = recents.entries(limit: 5)
         if !photos.isEmpty {
             menu.addItem(.separator())
-            menu.addItem(.sectionHeader(title: "Recent Photos"))
+            menu.addItem(.sectionHeader(title: "Recent Files"))
             for (url, title) in photos {
                 let label = title.count > 48 ? "\(title.prefix(25))…\(title.suffix(20))" : title
                 let item = menu.addItem(withTitle: label, action: #selector(openRecent(_:)), keyEquivalent: "")

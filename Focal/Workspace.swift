@@ -61,6 +61,8 @@ final class Workspace: ObservableObject {
     lazy var fileOperations = PhotoFileOperations(model: self)
     lazy var recents = RecentPhotos(model: self)
     let playback = ImagePlaybackController()
+    let video = VideoPlaybackController()
+    var viewingVideo: Bool { photo.map(VideoFile.contains) ?? false }
     var animationControlFocused = false
     private(set) var photoVisit = 0
     @Published var playingOriginal = false {
@@ -222,6 +224,7 @@ final class Workspace: ObservableObject {
     var librarySubtitle: String {
         let count = libraryCount
         var text = count == 1 ? "1 photo" : "\(count.formatted()) photos"
+        if filters.format == .video { text = count == 1 ? "1 video" : "\(count.formatted()) videos" }
         if libraryView == .allPhotos, selectedPhotos.count > 0 {
             text += " · \(selectedPhotos.count.formatted()) selected"
         } else if library.isIndexing {
@@ -248,7 +251,8 @@ final class Workspace: ObservableObject {
     var canCompare: Bool { isEditing && pendingEdit != PhotoEdit() }
 
     var prefersPlaybackFocus: Bool {
-        playback.isAnimated && (NSApp.isFullKeyboardAccessEnabled || NSWorkspace.shared.isVoiceOverEnabled)
+        (playback.isAnimated || viewingVideo)
+            && (NSApp.isFullKeyboardAccessEnabled || NSWorkspace.shared.isVoiceOverEnabled)
     }
 
     func toggleImagePlayback() {
@@ -450,7 +454,7 @@ final class Workspace: ObservableObject {
         let panel = NSOpenPanel()
         panel.title = "Choose Photo Folders"
         panel.prompt = "Add to Library"
-        panel.message = "Choose one or more folders. Focal includes photos in subfolders and remembers your choices on this Mac."
+        panel.message = "Focal includes photos and videos in subfolders and remembers your choices on this Mac."
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
@@ -507,7 +511,7 @@ final class Workspace: ObservableObject {
 
     static func openPhotosPanel() -> NSOpenPanel {
         let panel = NSOpenPanel()
-        panel.title = "Open Photos"
+        panel.title = "Open Photos and Videos"
         panel.allowsMultipleSelection = true
         panel.prompt = "Open"
         panel.allowedContentTypes = SupportedPhotoFiles.contentTypes
@@ -536,8 +540,8 @@ final class Workspace: ObservableObject {
                 return values?.isDirectory == true && values?.isPackage != true
             }
         }) else {
-            library.statusMessage = welcome ? "Drop folders together, or drop photos to open them."
-                : "Drop supported image files together. Use Add Folder… to include a folder."
+            library.statusMessage = welcome ? "Drop folders together, or drop photos and videos to open them."
+                : "Drop photos and videos together. Use Add Folder… to include a folder."
             return false
         }
         library.addFolders(urls)
@@ -670,7 +674,7 @@ final class Workspace: ObservableObject {
         let parent = photo.deletingLastPathComponent()
         let panel = NSOpenPanel()
         panel.title = "Browse This Folder"
-        panel.message = "Choose “\(parent.lastPathComponent)” to browse its photos with the arrow keys."
+        panel.message = "Choose “\(parent.lastPathComponent)” to browse its photos and videos with the arrow keys."
         panel.prompt = "Browse Folder"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -721,6 +725,7 @@ final class Workspace: ObservableObject {
 
     private func clearNavigation() {
         endSlideshow()
+        video.stop()
         playback.stop()
         if playingOriginal { playingOriginal = false }
         if isImmersive { isImmersive = false }
@@ -741,6 +746,7 @@ final class Workspace: ObservableObject {
     private func show(_ url: URL) {
         photoVisit &+= 1
         animationControlFocused = false
+        video.stop()
         playback.stop()
         if playingOriginal { playingOriginal = false }
         albumNotice = nil
@@ -808,7 +814,7 @@ final class Workspace: ObservableObject {
         let window = hostWindow
         let size = window?.contentView?.bounds.size ?? CGSize(width: 800, height: 600)
         let pixels = Int(max(size.width, size.height) * (window?.backingScaleFactor ?? 2))
-        let requests = adjacent.map { ($0, library.savedEdit(for: $0)) }
+        let requests = adjacent.filter { !VideoFile.contains($0) }.map { ($0, library.savedEdit(for: $0)) }
         prefetch = Task(priority: .utility) {
             for (url, edit) in requests {
                 guard !Task.isCancelled else { return }
@@ -970,7 +976,7 @@ final class Workspace: ObservableObject {
     }
 
     func beginEditing(target: PhotoActionTarget? = nil, cropImmediately: Bool = false) {
-        guard let photo, photoActions.canModifyFiles else { return }
+        guard let photo, !viewingVideo, photoActions.canModifyFiles else { return }
         guard !library.isMoving(photo) else {
             message("Photo in Use", "Finish moving this photo in the other window first.")
             return

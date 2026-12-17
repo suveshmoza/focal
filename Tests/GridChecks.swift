@@ -422,6 +422,11 @@ private struct GridHarness: View {
         item.isAnimated = false
         tile.display(item, edit: PhotoEdit(), pixels: 100, pipeline: pipeline) {}
         precondition(icons[0].isHidden && tile.view.accessibilityLabel() == "Moving.gif")
+        let movie = PhotoItem(url: folder.appendingPathComponent("Wake.MOV"), modified: .distantPast)
+        tile.display(movie, edit: PhotoEdit(), pixels: 100, pipeline: pipeline) {}
+        precondition(!icons[0].isHidden && tile.view.accessibilityLabel() == "Wake.MOV, Video")
+        tile.prepareForReuse()
+        precondition(icons[0].isHidden && tile.view.accessibilityLabel() == nil)
     }
 
     static func url(_ index: Int, _ folder: URL) -> URL {
