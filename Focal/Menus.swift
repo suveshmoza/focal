@@ -2,19 +2,22 @@ import AppKit
 
 @MainActor
 final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
-    private let model: Workspace
-    private let window: FocalWindow
-    private lazy var settings = SettingsWindow(model: model)
+    private unowned let owner: WindowCoordinator
+    private weak var window: FocalWindow?
+    private lazy var settings = SettingsWindow(model: owner.viewing)
+    private let recentWithoutWindow = RecentPhotos()
+    private let file = NSMenu(title: "File")
+    private let edit = NSMenu(title: "Edit")
+    private let view = NSMenu(title: "View")
 
     private enum Action: Int {
-        case open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
+        case newWindow, open, add, remove, edit, crop, undo, redo, revert, previous, next, fit, actual, sidebar, library, browse
         case zoomIn, zoomOut, info, reveal, find
         case filenames, filmstrip, background, immersive, settings
     }
 
-    init(model: Workspace, window: FocalWindow) {
-        self.model = model
-        self.window = window
+    init(owner: WindowCoordinator) {
+        self.owner = owner
     }
 
     func install() {
@@ -37,29 +40,57 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         app.addItem(.separator())
         app.addItem(withTitle: "Quit Focal", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
-        let file = menu("File")
+        for child in [file, edit, view] {
+            bar.addItem(withTitle: child.title, action: nil, keyEquivalent: "").submenu = child
+        }
         file.delegate = self
+        edit.delegate = self
+        let windows = menu("Window")
+        windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windows.addItem(.separator())
+        windows.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = windows
+        buildCommands()
+    }
+
+    // Keep AppKit’s Window menu intact while retargeting every window-specific
+    // command, including nested sort, filter, album and sharing menus.
+    func bind(_ next: FocalWindow?) {
+        guard next !== window else { return }
+        window = next
+        file.removeAllItems()
+        edit.removeAllItems()
+        view.removeAllItems()
+        buildCommands()
+    }
+
+    private func buildCommands() {
+        let model = window?.model
+        add(.newWindow, "New Window", to: file, key: "n", modifiers: [.command, .option])
         add(.open, "Open Photos…", to: file, key: "o")
         let recent = file.addItem(withTitle: "Open Recent", action: nil, keyEquivalent: "")
-        recent.submenu = model.recents.menu { [weak window] in window?.present() }
-        model.photoActions.openWith.add(to: file)
+        recent.submenu = (model?.recents ?? recentWithoutWindow).menu { [weak owner] in
+            owner?.presentLibrary().model
+        }
+        model?.photoActions.openWith.add(to: file)
         add(.add, "Add Folder…", to: file, key: "o", modifiers: [.command,.shift])
-        add(.browse, "Browse This Folder…", to: file)
-        add(.remove, "Remove Folder from Library", to: file)
-        file.addItem(.separator())
-        model.albumActions.addCommands(to: file)
-        file.addItem(.separator())
-        add(.reveal, "Reveal in Finder", to: file, key: "r")
-        model.photoActions.addSharing(to: file)
-        file.addItem(.separator())
-        model.photoActions.addFileManagement(to: file)
-        file.addItem(.separator())
-        model.photoActions.addPrint(to: file)
-        file.addItem(.separator())
+        if let model {
+            add(.browse, "Browse This Folder…", to: file)
+            add(.remove, "Remove Folder from Library", to: file)
+            file.addItem(.separator())
+            model.albumActions.addCommands(to: file)
+            file.addItem(.separator())
+            add(.reveal, "Reveal in Finder", to: file, key: "r")
+            model.photoActions.addSharing(to: file)
+            file.addItem(.separator())
+            model.photoActions.addFileManagement(to: file)
+            file.addItem(.separator())
+            model.photoActions.addPrint(to: file)
+            file.addItem(.separator())
+        }
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
-        let edit = menu("Edit")
-        edit.delegate = self
         add(.undo, "Undo", to: edit, key: "z")
         add(.redo, "Redo", to: edit, key: "z", modifiers: [.command,.shift])
         edit.addItem(.separator())
@@ -68,6 +99,7 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         edit.addItem(.separator())
+        guard let window, let model else { return }
         add(.find, "Find…", to: edit, key: "f")
         let metadata = window.libraryControls.addMetadataSearch(to: edit)
         metadata.keyEquivalent = "f"
@@ -79,7 +111,6 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         model.photoActions.addRotation(to: edit)
         add(.revert, "Revert to Original", to: edit)
 
-        let view = menu("View")
         add(.sidebar, "Toggle Sidebar", to: view, key: "s", modifiers: [.control,.command])
         let sort = view.addItem(withTitle: "Sort By", action: nil, keyEquivalent: "")
         sort.submenu = window.libraryControls.sortMenu()
@@ -106,16 +137,11 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         add(.immersive, "Enter Immersive Mode", to: view, key: "\t", modifiers: [])
         model.photoActions.addSlideshow(to: view)
         view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.control,.command]
-
-        let windows = menu("Window")
-        windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        windows.addItem(.separator())
-        windows.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
-        NSApp.windowsMenu = windows
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let window else { return }
+        let model = window.model
         model.albumActions.updateAvailability(in: menu)
         model.photoActions.openWith.updateAvailability(in: menu, enabled: model.slideshow == nil &&
                                                        !model.showingLibrarySheet && window.window?.isKeyWindow == true)
@@ -140,12 +166,19 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = Action(rawValue: item.tag) else { return true }
+        if action == .newWindow { return NSApp.modalWindow == nil && window?.model.slideshow == nil }
+        guard let window else {
+            if action == .undo { return editingText?.undoManager?.canUndo == true }
+            if action == .redo { return editingText?.undoManager?.canRedo == true }
+            return action == .settings || action == .open || action == .add
+        }
+        let model = window.model
         guard model.slideshow == nil else { return false }
         if model.showingLibrarySheet && !([.undo, .redo].contains(action) && editingText != nil) { return false }
         if action == .settings { return NSApp.modalWindow == nil && window.window?.attachedSheet == nil }
         if NSApp.keyWindow?.windowController is SettingsWindow { return action == .open || action == .add }
         switch action {
-        case .open, .add, .settings: return true
+        case .newWindow, .open, .add, .settings: return true
         case .find: return window.libraryControls.available
         case .filenames:
             item.state = model.showsFilenames ? .on : .off
@@ -198,15 +231,28 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func performCommand(_ item: NSMenuItem) {
         guard let action = Action(rawValue: item.tag) else { return }
         switch action {
+        case .newWindow: owner.newWindow()
         case .settings: settings.present()
+        case .open: owner.presentLibrary().model.choosePhoto()
+        case .add: owner.presentLibrary().model.chooseFolders()
+        case .undo where editingText != nil: editingText?.undoManager?.undo()
+        case .redo where editingText != nil: editingText?.undoManager?.redo()
+        default:
+            guard let window else { return }
+            perform(action, item: item, in: window)
+        }
+    }
+
+    private func perform(_ action: Action, item: NSMenuItem, in window: FocalWindow) {
+        let model = window.model
+        switch action {
+        case .newWindow, .settings, .open, .add: break
         case .immersive: model.toggleImmersive()
         case .find: window.libraryControls.beginSearch()
         case .filenames: model.showsFilenames.toggle()
         case .filmstrip: model.toggleFilmstrip()
         case .background:
             if let choice = ViewerBackground(rawValue: item.title) { model.viewerBackground = choice }
-        case .open: window.present(); model.choosePhoto()
-        case .add: window.present(); model.chooseFolders()
         case .remove: if let id = model.folder { model.removeFolder(id) }
         case .browse: model.browseParent()
         case .reveal: model.photoActions.perform(.reveal)
@@ -214,12 +260,8 @@ final class FocalCommands: NSObject, NSMenuItemValidation, NSMenuDelegate {
         case .crop:
             if model.isEditing { model.beginCrop() }
             else { model.beginEditing(cropImmediately: true) }
-        case .undo:
-            if let text = editingText { text.undoManager?.undo() }
-            else { model.undo() }
-        case .redo:
-            if let text = editingText { text.undoManager?.redo() }
-            else { model.redo() }
+        case .undo: model.undo()
+        case .redo: model.redo()
         case .revert: model.revert()
         case .previous: model.step(-1)
         case .next: model.step(1)

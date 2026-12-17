@@ -14,11 +14,11 @@ extension NSDocumentController: RecentPhotoHistory {}
 /// programmatic main menu and opens photos without creating NSDocuments.
 @MainActor
 final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
-    private unowned let model: Workspace
-    private var present: (() -> Void)?
+    private weak var model: Workspace?
+    private var present: (() -> Workspace?)?
     private let controller: any RecentPhotoHistory
 
-    init(model: Workspace, controller: (any RecentPhotoHistory)? = nil) {
+    init(model: Workspace? = nil, controller: (any RecentPhotoHistory)? = nil) {
         self.model = model
         self.controller = controller ?? NSDocumentController.shared
     }
@@ -28,7 +28,7 @@ final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
         controller.noteNewRecentDocumentURL(url)
     }
 
-    func menu(present: @escaping () -> Void) -> NSMenu {
+    func menu(present: @escaping () -> Workspace?) -> NSMenu {
         self.present = present
         let menu = NSMenu(title: "Open Recent")
         menu.delegate = self
@@ -54,24 +54,24 @@ final class RecentPhotos: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        !model.showingLibrarySheet && (item.action != #selector(clear(_:)) || !controller.recentDocumentURLs.isEmpty)
+        model?.showingLibrarySheet != true && (item.action != #selector(clear(_:)) || !controller.recentDocumentURLs.isEmpty)
     }
 
     @objc private func open(_ item: NSMenuItem) {
         guard let url = item.representedObject as? URL else { return }
-        present?()
+        guard let model = present?() ?? model else { return }
         if withExtendedLifetime(ScopedAccess(url), { FileManager.default.isReadableFile(atPath: url.path) }) {
             model.openExternal(url)
             return
         }
-        guard let window = NSApp.mainWindow else { return }
+        guard let window = model.hostWindow, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
         panel.title = "Locate Photo"
         panel.message = "Select “\(url.lastPathComponent)” to reopen it, or reconnect its drive."
         panel.directoryURL = url.deletingLastPathComponent()
         panel.allowedContentTypes = SupportedPhotoFiles.contentTypes
-        panel.beginSheetModal(for: window) { [weak self] response in
-            if response == .OK, let chosen = panel.url { self?.model.openExternal(chosen) }
+        panel.beginSheetModal(for: window) { [weak model] response in
+            if response == .OK, let chosen = panel.url { model?.openExternal(chosen) }
         }
     }
 

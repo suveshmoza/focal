@@ -22,7 +22,7 @@ app:
 	ditto $(BUILD)/DerivedData/Build/Products/Release/Focal.app dist/Focal.app
 	codesign --verify --deep --strict dist/Focal.app
 
-check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/actions $(CHECKS)/grid $(CHECKS)/viewer $(CHECKS)/playback
+check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(CHECKS)/actions $(CHECKS)/grid $(CHECKS)/viewer $(CHECKS)/playback $(CHECKS)/windows
 	$(CHECKS)/images
 	$(CHECKS)/info
 	$(CHECKS)/library --events
@@ -31,6 +31,7 @@ check: $(CHECKS)/images $(CHECKS)/info $(CHECKS)/library $(CHECKS)/workspace $(C
 	$(CHECKS)/grid
 	$(CHECKS)/viewer
 	$(CHECKS)/playback
+	$(CHECKS)/windows
 
 benchmark: $(CHECKS)/library $(CHECKS)/grid
 	$(CHECKS)/library --archive
@@ -62,6 +63,9 @@ $(CHECKS)/actions: $(WORKSPACE) Tests/PhotoActionChecks.swift Tests/SharingCheck
 
 $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
+
+$(CHECKS)/windows: $(WORKSPACE) Focal/Application.swift Focal/Menus.swift Focal/LibraryViews.swift Focal/PhotoTimeline.swift Focal/PhotoTransition.swift Focal/PhotoInfo.swift Focal/WelcomeView.swift Focal/Grid.swift Focal/GridLayout.swift Tests/WindowChecks.swift | $(CHECKS)
+	$(SWIFTC) -D FOCAL_WINDOW_CHECKS $^ -o $@
 
 $(CHECKS)/grid: $(LIBRARY) $(IMAGE) $(GRID) Tests/GridChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@

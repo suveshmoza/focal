@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 
+#if !FOCAL_WINDOW_CHECKS
 @main
 enum FocalApp {
     @MainActor static func main() {
@@ -13,44 +14,120 @@ enum FocalApp {
     }
 }
 
+#endif
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private lazy var model = Workspace(library: PhotoLibrary())
-    private lazy var main = FocalWindow(model: model)
-    private lazy var commands = FocalCommands(model: model, window: main)
+    private lazy var windows = WindowCoordinator(library: PhotoLibrary())
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        commands.install()
+        windows.commands.install()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        main.present()
+        if windows.active == nil { windows.newWindow() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        main.present()
-        model.openExternal(urls)
+        windows.openExternal(urls)
     }
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        application(sender, open: [URL(fileURLWithPath: filename)])
-        return true
+        windows.openExternal([URL(fileURLWithPath: filename)])
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        main.present()
+        windows.presentLibrary()
         return true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        model.endSlideshow()
-        return model.finishEditingBeforeLeaving() ? .terminateNow : .terminateCancel
+        windows.canQuit() ? .terminateNow : .terminateCancel
+    }
+}
+
+/// Windows share the catalog and app settings. The frontmost library owns
+/// the menus, including while one of its sheets is the key window.
+@MainActor
+final class WindowCoordinator {
+    private let library: PhotoLibrary
+    let viewing: ViewingPreferences
+    lazy var commands = FocalCommands(owner: self)
+    private(set) var windows = [FocalWindow]()
+    var active: FocalWindow? { windows.last }
+
+    init(library: PhotoLibrary, preferences: UserDefaults = .standard) {
+        self.library = library
+        viewing = ViewingPreferences(preferences)
+    }
+
+    @discardableResult
+    func newWindow() -> FocalWindow {
+        let previous = active
+        let model = Workspace(library: library, viewing: viewing)
+        if let previous { model.configureWindow(from: previous.model) }
+        let controller = FocalWindow(model: model, relativeTo: previous?.window)
+        controller.coordinator = self
+        windows.append(controller)
+        commands.bind(controller)
+        controller.present()
+        return controller
+    }
+
+    @discardableResult
+    func presentLibrary() -> FocalWindow {
+        guard let active else { return newWindow() }
+        active.present()
+        return active
+    }
+
+    @discardableResult
+    func openExternal(_ urls: [URL]) -> Bool {
+        guard !urls.isEmpty else { return false }
+        if urls.count == 1, let existing = windows.last(where: { $0.model.photo == urls[0].standardizedFileURL }) {
+            existing.present()
+            return true
+        }
+        // Finder should never interrupt a draft, a sheet, or an existing viewing session.
+        let destination: FocalWindow
+        if let active, active.model.photo == nil, !active.model.showingLibrarySheet,
+           active.window?.attachedSheet == nil, active.model.slideshow == nil, active.window?.isMiniaturized != true {
+            destination = active
+            active.present()
+        } else {
+            destination = newWindow()
+        }
+        return destination.model.openExternal(urls)
+    }
+
+    func didActivate(_ controller: FocalWindow) {
+        guard let index = windows.firstIndex(of: controller), controller !== active else { return }
+        windows.remove(at: index)
+        windows.append(controller)
+        commands.bind(controller)
+    }
+
+    func didClose(_ controller: FocalWindow) {
+        windows.removeAll { $0 === controller }
+        commands.bind(active)
+    }
+
+    func canQuit() -> Bool {
+        for controller in windows.reversed() {
+            controller.model.endSlideshow()
+            if controller.model.isEditing {
+                controller.present()
+                guard controller.model.finishEditingBeforeLeaving() else { return false }
+            }
+        }
+        return true
     }
 }
 
 @MainActor
 final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
-    private let model: Workspace
+    let model: Workspace
+    weak var coordinator: WindowCoordinator?
     lazy var libraryControls = LibraryControls(model: model) { [weak self] in
         guard let self, self.model.photo == nil, self.model.libraryView == .allPhotos,
               let grid = self.window?.contentView?.descendant(NSCollectionView.self) else { return }
@@ -68,7 +145,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     private var immersive = false
     private var pendingRefresh = false
 
-    init(model: Workspace) {
+    init(model: Workspace, relativeTo previous: NSWindow? = nil) {
         self.model = model
         let source = NSHostingController(rootView: LibrarySidebar(model: model, library: model.library))
         sidebar = NSSplitViewItem(sidebarWithViewController: source)
@@ -96,6 +173,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                               backing: .buffered, defer: false)
         super.init(window: window)
         model.window = window
+        shouldCascadeWindows = false
         split.splitView.isVertical = true
         split.splitView.wantsLayer = true
         split.addSplitViewItem(sidebar)
@@ -103,8 +181,24 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         window.contentViewController = split
         window.minSize = NSSize(width: 660, height: 430)
         window.setContentSize(NSSize(width: 1100, height: 735))
-        window.center()
-        window.setFrameAutosaveName("Focal Main Window")
+        if let previous {
+            let frame: NSRect
+            if #available(macOS 15, *) {
+                frame = previous.cascadingReferenceFrame
+            } else {
+                frame = previous.frame
+            }
+            if !previous.styleMask.contains(.fullScreen) { window.setFrame(frame, display: false) }
+            // AppKit returns the origin for the following window. Calculate
+            // that point on the new, still-hidden window to avoid moving the original.
+            let next = window.cascadeTopLeft(from: NSPoint(x: frame.minX, y: frame.maxY))
+            window.cascadeTopLeft(from: next)
+        } else {
+            window.center()
+            if model.preferences === UserDefaults.standard {
+                window.setFrameAutosaveName("Focal Main Window")
+            }
+        }
         timelineLayout.windowWidth = window.contentLayoutRect.width
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
@@ -143,7 +237,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
             .sink { [weak self] _ in self?.menuTrackingDepth += 1 }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)
-            .sink { [weak self] _ in self?.menuTrackingDepth -= 1 }.store(in: &subscriptions)
+            .sink { [weak self] _ in guard let self else { return }; self.menuTrackingDepth = max(0, self.menuTrackingDepth - 1) }.store(in: &subscriptions)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self, event.window === self.window else { return event }
             if event.type == .keyUp {
@@ -208,16 +302,26 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     func present() {
         model.endSlideshow()
         refresh()
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard model.finishEditingBeforeLeaving() else { return false }
-        model.backToLibrary()
+        model.finishEditingBeforeLeaving()
+    }
+
+    func windowWillClose(_ notification: Notification) {
         photoTransition.cancel()
-        return true
+        subscriptions.removeAll()
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        model.backToLibrary()
+        coordinator?.didClose(self)
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) {
+        coordinator?.didActivate(self)
     }
 
     private func stopComparing() {
@@ -232,6 +336,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        coordinator?.didActivate(self)
         model.playback.setSuspended(false)
     }
 

@@ -312,7 +312,7 @@ struct WorkspaceChecks {
         work.didDisplay(ten)
         try require(history.visits.count == 2, "Respect disabled recent items")
         history.maximumRecentDocumentCount = 3
-        let menu = work.recents.menu {}
+        let menu = work.recents.menu { [weak work] in work }
         try require(menu.items.first?.title == two.lastPathComponent, "Recents list should show the latest photo first")
         menu.performActionForItem(at: 0)
         try require(work.photo == two && work.total == 1 && work.needsFolderAccess, "Open Recent uses normal viewing")

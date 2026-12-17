@@ -1,0 +1,95 @@
+import AppKit
+
+/// Run the actual window controllers against a private catalog. No photo is
+/// exported, and no user library folders or preferences are changed.
+@main @MainActor
+enum WindowChecks {
+    static func main() async throws {
+        let app = NSApplication.shared
+        let name = "Focal.Windows." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: name)!
+        let files = FileManager.default
+        let base = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(name, isDirectory: true)
+        defer {
+            preferences.removePersistentDomain(forName: name)
+            try? files.removeItem(at: base)
+        }
+        let camera = base.appendingPathComponent("Camera", isDirectory: true)
+        let phone = base.appendingPathComponent("Phone", isDirectory: true)
+        for folder in [camera, phone] { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let image = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP438DwHwAGgAJ/EEwb4QAAAABJRU5ErkJggg==")!
+        let first = camera.appendingPathComponent("Trip 2.png")
+        let second = camera.appendingPathComponent("Trip 10.png")
+        let other = phone.appendingPathComponent("Phone.png")
+        let external = base.appendingPathComponent("Temporary.png")
+        for url in [first, second, other, external] { try image.write(to: url) }
+
+        let library = PhotoLibrary(databaseURL: base.appendingPathComponent("Catalog.sqlite"), watchChanges: false)
+        library.addFolders([camera, phone])
+        let deadline = Date().addingTimeInterval(5)
+        while library.isIndexing && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let folder = library.folders.first { $0.url == camera }!.id
+        let phoneFolder = library.folders.first { $0.url == phone }!.id
+        let owner = WindowCoordinator(library: library, preferences: preferences)
+        owner.commands.install()
+        defer {
+            for controller in owner.windows { controller.close() }
+            app.windowsMenu = nil
+            app.mainMenu = nil
+        }
+        let file = app.mainMenu!.item(withTitle: "File")!.submenu!
+        let view = app.mainMenu!.item(withTitle: "View")!.submenu!
+        func perform(_ command: String, in menu: NSMenu) {
+            menu.update()
+            let index = menu.indexOfItem(withTitle: command)
+            precondition(index >= 0 && menu.items[index].isEnabled, "Missing or disabled command: \(command)")
+            menu.performActionForItem(at: index)
+        }
+        perform("New Window", in: file)
+        let left = owner.active!
+        left.model.chooseLibraryFolder(folder)
+        left.model.setSort(.filename)
+        left.model.search("Trip", immediately: true)
+        left.model.selection = first
+        precondition(file.item(withTitle: "New Window")?.keyEquivalentModifierMask == [.command, .option])
+        precondition(file.item(withTitle: "New Album…")?.keyEquivalentModifierMask == .command)
+        perform("New Window", in: file)
+        let right = owner.active!
+        precondition(owner.windows.count == 2 && right !== left && right.model !== left.model)
+        precondition(right.window?.frame.origin != left.window?.frame.origin)
+        precondition(right.model.library === library && right.model.hostWindow === right.window)
+        precondition(right.model.folder == folder && right.model.selection == nil && right.model.searchText.isEmpty)
+        right.model.chooseLibraryFolder(phoneFolder)
+        right.model.setSort(.fileSize)
+        right.model.openFromGrid(other)
+        right.model.zoom = .actual
+        right.model.viewerBackground = .black
+        precondition(left.model.folder == folder && left.model.libraryCount == 2 && left.model.selection == first)
+        precondition(left.model.sort == .filename && left.model.viewerBackground == .black && left.model.zoom == .fit)
+        precondition(left.model.searchText == "Trip")
+        // Route native commands through the active window, including its nested menus.
+        left.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification))
+        precondition(view.item(withTitle: "Sort By")?.submenu?.items.first?.target === left.libraryControls)
+
+        // A new Finder request must not replace a live draft in another window.
+        right.present()
+        owner.didActivate(right)
+        right.model.beginEditing()
+        right.model.updateEdit(PhotoEdit(exposure: 0.25))
+        precondition(owner.openExternal([external, second]))
+        let finder = owner.active!
+        precondition(finder !== right && right.model.isEditing && right.model.pendingEdit.exposure == 0.25)
+        precondition(finder.model.total == 2 && finder.model.photo == external)
+        finder.model.step(1)
+        finder.close()
+        right.model.cancelEditing()
+        right.close()
+        precondition(owner.windows.count == 1 && owner.active === left && left.model.selection == first)
+        left.close()
+        precondition(owner.windows.isEmpty)
+        perform("New Window", in: file)
+        precondition(owner.windows.count == 1 && owner.active?.model.photo == nil)
+        precondition(owner.canQuit())
+        print("Window creation, menu routing, folder isolation, Finder requests, drafts and close/reopen passed.")
+    }
+}

@@ -586,6 +586,16 @@ final class Workspace: ObservableObject {
         prefetchNeighbors()
     }
 
+    func configureWindow(from source: Workspace) {
+        sort = source.sort
+        ascending = source.ascending
+        showLibrarySidebar = source.showLibrarySidebar
+        folder = source.folder
+        album = source.album
+        favoritesOnly = source.favoritesOnly
+        libraryView = source.libraryView
+    }
+
     func browseParent() {
         guard let photo else { return }
         let parent = photo.deletingLastPathComponent()
