@@ -103,17 +103,21 @@ Each export starts at original size. A long edge limit only reduces larger photo
 
 ## Build and test
 
-Open `Focal.xcodeproj` and run the **Focal** scheme, or run these commands from this directory. The Release build uses local ad-hoc signing and includes Apple silicon and Intel binaries. The checked-in project was built with Xcode 27.2.
+Open `Focal.xcodeproj` and run the **Focal** scheme, or use these commands in a logged-in Mac desktop session. The universal Release build was verified with Xcode 27.3.
 
 | Command | Result |
 | --- | --- |
-| `make app` | Build and verify the sandboxed Release bundle at `dist/Focal.app`. |
-| `make check` | Test imaging, indexing, search, navigation, editing, selection, file operations, recent photos, and sharing. |
-| `make benchmark` | Create an isolated 100,000-file archive, time indexing and reopening, and measure grid scrolling and memory. |
-| `make launch-check` | With the built app closed, time its next launch against your current library. |
-| `make volume-check` | Disconnect and reconnect a temporary disk image and verify the offline index survives. |
+| `make app` | Build and verify `dist/Focal.app`. |
+| `make dmg` | Create a drag-to-Applications installer and its SHA-256 file in `dist/`. |
+| `make check` | Run the optimized Swift checks against temporary fixtures. |
+| `make ui-check` | Exercise the native interface in a separate test sandbox. Keep the desktop free. |
+| `make visual-check` | Compare light and dark appearances against reviewed references on supported OS versions. |
+| `make accessibility-check` | Check core control names and hit regions. Collect native accessibility observations. |
+| `make performance-check` | Run three archive, grid and 48 MP image measurements. |
+| `make stress-check` | Exercise repeated browsing, scrolling, resizing, editing and window closure. |
+| `make release-check` | Collect the automated checks, installer and `dist/release-report.md`. |
 
-Run the checks from a logged-in Mac desktop so AppKit, security-scoped bookmarks, and the system image codecs are available. The test executables create and clean up temporary fixtures.
+See the [release checklist](docs/RELEASE.md) for diagnostics, endurance testing, visual review, CI and manual verification. Licensing is a separate pre-publication decision.
 
 ## Benchmark
 
