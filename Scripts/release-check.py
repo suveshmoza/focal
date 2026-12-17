@@ -1,0 +1,102 @@
+"""Build a local candidate, keeping evidence even when one of the checks fails."""
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+import tempfile
+
+DIST = Path("dist")
+QUALITY = Path(".build/quality")
+STEPS = ("check", "sandbox-check", "volume-check", "analyze", "address", "thread",
+         "ui-check", "accessibility-check", "visual-check", "stress-check", "performance-check", "dmg")
+
+
+def run(step, folder):
+    print(f"Running make {step}", flush=True)
+    with (folder / f"{step}.log").open("w") as log:
+        process = subprocess.Popen(["make", "-s", step], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, errors="replace")
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            log.write(line)
+        return process.wait() == 0
+
+
+def capture(*cmd):
+    return subprocess.check_output(cmd, text=True).strip()
+
+
+def report(folder, results):
+    revision = capture("git", "rev-parse", "--short", "HEAD")
+    if capture("git", "status", "--porcelain"):
+        revision += " with local changes"
+    host = " · ".join([capture("sysctl", "-n", "hw.model"), capture("uname", "-m"),
+                       "macOS " + capture("sw_vers", "-productVersion"),
+                       capture("xcodebuild", "-version").splitlines()[0]])
+    lines = ["# Focal release report", "", "**Publication blocked pending manual review**", "",
+             f"Built {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC} from `{revision}`", "", host, "",
+             "| Check | Result |", "| --- | --- |"]
+    for step in STEPS:
+        status = {True: "Passed", False: "**Failed**", None: "Pending"}[results.get(step)]
+        lines.append(f"| `make {step}` | {status} |")
+    if results.get("dmg"):
+        with (DIST / "Focal.app/Contents/Info.plist").open("rb") as stream:
+            version = plistlib.load(stream)["CFBundleShortVersionString"]
+        checksum = (DIST / f"Focal-{version}-macOS.dmg.sha256").read_text().strip()
+        style = os.getenv("FOCAL_DMG_STYLE", "finder")
+        lines += ["", "## Local installer", "", f"Universal ad-hoc build with {style} layout.",
+                  "", "```text", checksum, "```"]
+    if results.get("ui-check"):
+        cases = (folder / "ui-check.log").read_text().count("]' passed (")
+        lines += ["", f"{cases} UI journeys passed."]
+    if results.get("accessibility-check"):
+        audit = (folder / "accessibility-check.log").read_text()
+        counts = re.findall(r"Accessibility: .+?, (\d+) advisory", audit)
+        if counts:
+            lines += ["", f"Review {sum(map(int, counts))} advisory observations across {len(counts)} scenes in the XCTest attachments."]
+    if results.get("visual-check"):
+        visual = (folder / "visual-check.log").read_text()
+        diffs = re.findall(r"([\d.]+)% changed", visual)
+        lines += ["", f"Compared {len(diffs)} captures. Largest difference {max(map(float, diffs)):.3f}%."
+                  if diffs else "Capture and geometry only. This OS needs reviewed visual baselines."]
+    if results.get("stress-check"):
+        lines += ["", "## Interaction stress", "", "```text",
+                  (QUALITY / "stress-check.log").read_text().strip(), "```"]
+    if results.get("performance-check"):
+        data = json.loads((QUALITY / "performance/results.json").read_text())
+        lines += ["", "## Performance", "", "Three-run medians. Scroll layout excludes thumbnail decoding.", "",
+                  "| Measurement | Median |", "| --- | ---: |"]
+        for key, value in data["medians"].items():
+            lines.append(f"| `{key}` | {value} |")
+        if not data["comparable"]:
+            lines += ["", "Trend only. Reference hardware or software differs."]
+        for key, title in (("regressions", "Review changes over 10%"), ("missed_targets", "Missed targets")):
+            if data[key]:
+                lines += ["", title, ""] + [f"- `{name}`" for name in data[key]]
+    lines += ["", "## Publication checklist", "", "Complete the manual checks in `docs/RELEASE.md`.",
+              "Resolve licensing separately before publication. Confirm installer behavior on a clean Mac,",
+              "Finder permissions, accessibility, Intel and macOS 14 coverage, endurance, and hosted CI results.",
+              "", f"Local logs are in `{folder}`. No release was published."]
+    (DIST / "release-report.md").write_text("\n".join(lines) + "\n")
+
+
+def main():
+    DIST.mkdir(exist_ok=True)
+    QUALITY.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix="candidate-", dir=QUALITY))
+    results = {}
+    report(folder, results)
+    for step in STEPS:
+        results[step] = run(step, folder)
+        report(folder, results)
+    print("Review dist/release-report.md")
+    if not all(results.values()):
+        sys.exit("One or more automated checks failed.")
+
+
+if __name__ == "__main__":
+    main()

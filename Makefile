@@ -112,3 +112,7 @@ stress-check endurance-check: $(CHECKS)/stress
 
 $(CHECKS)/stress: $(WINDOWS) Tests/AnimationFixture.swift Tests/RawFixture.swift Tests/StressChecks.swift | $(CHECKS)
 	$(SWIFTC) -D FOCAL_WINDOW_CHECKS $^ -o $@
+
+.PHONY: release-check
+release-check:
+	python3 Scripts/release-check.py
