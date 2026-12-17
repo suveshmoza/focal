@@ -10,6 +10,7 @@ import SwiftUI
 
 @MainActor
 func checkFilmstrip() async throws {
+    checkGlide()
     let fm = FileManager.default
     let name = "Focal-filmstrip-" + UUID().uuidString
     let folder = fm.temporaryDirectory.appendingPathComponent(name).resolvingSymlinksInPath()
@@ -201,4 +202,24 @@ func checkFilmstrip() async throws {
     precondition(!model.filmstripVisible, "An unauthorized folder should show only the opened photo")
     precondition(history.recentDocumentURLs.isEmpty, "Thumbnails polluted Open Recent")
     print("Filmstrip navigation, large-library scrolling, resizing and edited thumbnails passed.")
+}
+
+private func checkGlide() {
+    for rate in [60.0, 120.0] {
+        let interval = 1 / rate
+        var glide = FilmstripGlide(from: 0, to: 384)
+        glide.advance(by: interval)
+        precondition(glide.x > 0 && glide.x < 96, "A long click skipped the start of the glide")
+        let speed = glide.velocity
+        glide = FilmstripGlide(from: glide.x, to: 480, velocity: speed)
+        precondition(speed > 0 && glide.velocity == speed)
+        glide.advance(by: interval)
+        glide = FilmstripGlide(from: glide.x, to: 0, velocity: glide.velocity)
+        for _ in 0..<Int(rate * 0.3) {
+            let previous = glide.x
+            glide.advance(by: interval)
+            precondition(glide.x >= 0 && glide.x <= previous, "A reversal overshot the selected photo")
+        }
+        precondition(glide.x == 0 && glide.velocity == 0, "The strip did not finish centering")
+    }
 }

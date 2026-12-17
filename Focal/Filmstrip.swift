@@ -101,17 +101,43 @@ private final class StripLayout: NSCollectionViewFlowLayout {
     }
 }
 
+// Keep subpixel position and velocity between display frames. A new click can
+// continue the current glide or change direction without overshooting its target.
+struct FilmstripGlide {
+    private(set) var x: CGFloat
+    private(set) var velocity: CGFloat
+    let target: CGFloat
+    private let spring: Spring
+
+    init(from x: CGFloat, to target: CGFloat, velocity: CGFloat = 0) {
+        self.x = x
+        self.target = target
+        let distance = target - x
+        let steps = abs(distance) / StripLayout.pitch
+        let duration = min(0.26, 0.12 + 0.04 * sqrt(steps))
+        spring = Spring(settlingDuration: duration, dampingRatio: 1)
+        self.velocity = distance * velocity > 0 ? velocity : 0
+    }
+
+    mutating func advance(by interval: TimeInterval) {
+        let remaining = target - x
+        spring.update(value: &x, velocity: &velocity, target: target, deltaTime: interval)
+        if abs(target - x) < 0.25 || (target - x) * remaining <= 0 {
+            x = target
+            velocity = 0
+        }
+    }
+}
+
 private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, NSCollectionViewDelegate {
     private let model: Workspace
     private let strip = NSCollectionView()
     private let row = StripLayout()
     private var movement: CADisplayLink?
-    private var startX: CGFloat = 0
-    private var started: CFTimeInterval = 0
+    private var glide: FilmstripGlide?
+    private var lastFrame: CFTimeInterval = 0
     private var wheelPosition: CGFloat?
     private var isScrubbing = false
-    private static let easing = UnitCurve.bezier(startControlPoint: .init(x: 0.23, y: 1),
-                                                 endControlPoint: .init(x: 0.32, y: 1))
     private var source: StripContent?
     private var viewport = CGSize.zero
     private let pageSize = 32
@@ -199,7 +225,7 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
         guard source != nil, viewport.width > 0 else { return }
         row.selectedIndex = model.position
         let target = CGFloat(model.position) * StripLayout.pitch
-        startX = contentView.bounds.minX
+        let startX = contentView.bounds.minX
         let travel = abs(target - startX)
         guard animated, travel > 0, travel <= viewport.width / 2, window?.occlusionState.contains(.visible) == true,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
@@ -208,7 +234,9 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
             return
         }
         // Retarget the current motion instead of queueing one per photo.
-        started = CACurrentMediaTime()
+        if glide?.target == target { return }
+        glide = FilmstripGlide(from: startX, to: target, velocity: glide?.velocity ?? 0)
+        lastFrame = CACurrentMediaTime()
         guard movement == nil else { return }
         let link = displayLink(target: self, selector: #selector(advance(_:)))
         movement = link
@@ -216,13 +244,15 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
     }
 
     @objc private func advance(_ link: CADisplayLink) {
-        let target = CGFloat(model.position) * StripLayout.pitch
-        let progress = max(0, (link.targetTimestamp - started) / FocalMotion.control.rawValue)
-        if progress >= 1 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        guard var glide, link === movement else { return }
+        glide.advance(by: max(0, link.targetTimestamp - lastFrame))
+        lastFrame = link.targetTimestamp
+        if glide.x == glide.target || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             stopMovement()
-            scrollStrip(to: target)
+            scrollStrip(to: glide.target)
         } else {
-            scrollStrip(to: startX + (target - startX) * Self.easing.value(at: progress))
+            self.glide = glide
+            scrollStrip(to: glide.x)
         }
     }
 
@@ -234,6 +264,7 @@ private final class StripScrollView: NSScrollView, NSCollectionViewDataSource, N
     private func stopMovement() {
         movement?.invalidate()
         movement = nil
+        glide = nil
     }
 
     private func resetWheel() {
