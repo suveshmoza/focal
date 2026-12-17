@@ -15,6 +15,33 @@ enum LibraryView: Int, CaseIterable {
     }
 }
 
+// Shared display settings apply to all windows. Navigation and drafts belong to one workspace.
+@MainActor
+final class ViewingPreferences: ObservableObject {
+    let preferences: UserDefaults
+    @Published var cellSize: Double {
+        didSet { preferences.set(cellSize, forKey: "thumbnailSize") }
+    }
+    @Published var showsFilenames: Bool {
+        didSet { preferences.set(showsFilenames, forKey: "showsFilenames") }
+    }
+    @Published var showsFilmstrip: Bool {
+        didSet { preferences.set(showsFilmstrip, forKey: "showsFilmstrip") }
+    }
+    @Published var viewerBackground: ViewerBackground {
+        didSet { preferences.set(viewerBackground.rawValue, forKey: "viewerBackground") }
+    }
+
+    init(_ preferences: UserDefaults) {
+        self.preferences = preferences
+        let size = preferences.double(forKey: "thumbnailSize")
+        cellSize = size > 0 ? min(256, max(100, size)) : 164
+        showsFilenames = preferences.object(forKey: "showsFilenames") as? Bool ?? true
+        showsFilmstrip = preferences.bool(forKey: "showsFilmstrip")
+        viewerBackground = preferences.string(forKey: "viewerBackground").flatMap(ViewerBackground.init) ?? .system
+    }
+}
+
 @MainActor
 final class Workspace: ObservableObject {
     let library: PhotoLibrary
@@ -62,20 +89,26 @@ final class Workspace: ObservableObject {
     }
     @Published private(set) var libraryView: LibraryView = .allPhotos
     private(set) var yearToReveal: Date?
-    @Published var cellSize: Double {
-        didSet { preferences.set(cellSize, forKey: "thumbnailSize") }
-    }
     var showLibrarySidebar: Bool {
         didSet { preferences.set(!showLibrarySidebar, forKey: "hideSidebar") }
     }
-    @Published var showsFilenames: Bool {
-        didSet { preferences.set(showsFilenames, forKey: "showsFilenames") }
+    let viewing: ViewingPreferences
+    private var viewingUpdates: AnyCancellable?
+    var cellSize: Double {
+        get { viewing.cellSize }
+        set { viewing.cellSize = newValue }
     }
-    @Published var showsFilmstrip: Bool {
-        didSet { preferences.set(showsFilmstrip, forKey: "showsFilmstrip") }
+    var showsFilenames: Bool {
+        get { viewing.showsFilenames }
+        set { viewing.showsFilenames = newValue }
     }
-    @Published var viewerBackground: ViewerBackground {
-        didSet { preferences.set(viewerBackground.rawValue, forKey: "viewerBackground") }
+    var showsFilmstrip: Bool {
+        get { viewing.showsFilmstrip }
+        set { viewing.showsFilmstrip = newValue }
+    }
+    var viewerBackground: ViewerBackground {
+        get { viewing.viewerBackground }
+        set { viewing.viewerBackground = newValue }
     }
     // Immersive mode hides the controls for this session without changing their preferences.
     @Published private(set) var isImmersive = false
@@ -117,18 +150,19 @@ final class Workspace: ObservableObject {
     private var history = EditHistory<PhotoEdit>()
     private var cropHistory = EditHistory<CropDraft>()
 
-    init(library: PhotoLibrary, preferences: UserDefaults = .standard) {
+    convenience init(library: PhotoLibrary, preferences: UserDefaults = .standard) {
+        self.init(library: library, viewing: ViewingPreferences(preferences))
+    }
+
+    init(library: PhotoLibrary, viewing: ViewingPreferences) {
         self.library = library
+        self.viewing = viewing
+        let preferences = viewing.preferences
         self.preferences = preferences
         let order = preferences.string(forKey: "librarySort").flatMap(LibrarySort.init(rawValue:)) ?? .dateTaken
         sort = order
         ascending = preferences.object(forKey: "librarySortAscending") as? Bool ?? order.defaultAscending
-        let size = preferences.double(forKey: "thumbnailSize")
-        cellSize = size > 0 ? min(256, max(100, size)) : 164
         showLibrarySidebar = !preferences.bool(forKey: "hideSidebar")
-        showsFilenames = preferences.object(forKey: "showsFilenames") as? Bool ?? true
-        showsFilmstrip = preferences.bool(forKey: "showsFilmstrip")
-        viewerBackground = preferences.string(forKey: "viewerBackground").flatMap(ViewerBackground.init) ?? .system
 
         // A disconnected folder still has an entry in the cached catalog.
         let savedFolder = preferences.string(forKey: "libraryFolder")
@@ -151,6 +185,7 @@ final class Workspace: ObservableObject {
                 self?.reconcileGridPosition()
                 self?.photoActions.prepareFavoriteSelection()
             }
+        viewingUpdates = viewing.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     }
 
     var selectedFolder: LibraryFolder? { library.folders.first { $0.id == folder } }

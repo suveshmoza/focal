@@ -12,7 +12,11 @@ enum ExportPreferenceKey {
 final class SettingsWindow: NSWindowController {
     let cache: ThumbnailCacheSettings
 
-    init(model: Workspace, pipeline: ImagePipeline = .shared) {
+    convenience init(model: Workspace, pipeline: ImagePipeline = .shared) {
+        self.init(model: model.viewing, pipeline: pipeline)
+    }
+
+    init(model: ViewingPreferences, pipeline: ImagePipeline = .shared) {
         cache = ThumbnailCacheSettings(pipeline)
         let content = SettingsForm(model: model, cache: cache).defaultAppStorage(model.preferences)
         let host = NSHostingController(rootView: content)
@@ -35,7 +39,7 @@ final class SettingsWindow: NSWindowController {
 }
 
 private struct SettingsForm: View {
-    @ObservedObject var model: Workspace
+    @ObservedObject var model: ViewingPreferences
     let cache: ThumbnailCacheSettings
     // Keep an open Settings window in sync when an export changes these defaults.
     @AppStorage(ExportPreferenceKey.camera) private var camera = true
