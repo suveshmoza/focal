@@ -26,8 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
     private let startup = FocalInterval("Launch to initial window")
     private var menuBar: FocalMenuBar?
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        pressure.setEventHandler { ImagePipeline.shared.releaseWorkingMemory(underPressure: true) }
+        pressure.resume()
         windows.commands.install()
     }
 
@@ -126,7 +129,21 @@ final class WindowCoordinator {
         commands.bind(controller)
     }
 
+    private var reclaimTask: Task<Void, Never>?
+
+    fileprivate func viewingChanged(opening: Bool) {
+        reclaimTask?.cancel()
+        guard !opening else { return }
+        // Keep fit previews warm for quick returns. Leave other viewers alone.
+        reclaimTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self, !windows.contains(where: { $0.model.photo != nil || $0.model.slideshow != nil }) else { return }
+            ImagePipeline.shared.releaseWorkingMemory(underPressure: false)
+        }
+    }
+
     func didClose(_ controller: FocalWindow) {
+        viewingChanged(opening: false)
         windows.removeAll { $0 === controller }
         if windows.isEmpty { controller.model.rememberLibraryState() }
         commands.bind(active)
@@ -256,6 +273,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             }.store(in: &subscriptions)
         model.$photo.dropFirst().sink { [weak self] next in
             guard let self else { return }
+            self.coordinator?.viewingChanged(opening: next != nil)
             self.photoTransition.change(from: self.model.photo, to: next, in: self.window, fromGrid: self.model.browsingGrid,
                                         background: self.model.viewerBackground.color,
                                         bottomInset: self.model.filmstripVisible ? Filmstrip.height : 0)

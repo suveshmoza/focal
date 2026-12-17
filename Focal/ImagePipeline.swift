@@ -578,6 +578,20 @@ final class ImagePipeline: @unchecked Sendable {
         try await perform(priority: .normal) { _ in try self.diskCache?.size() ?? 0 }
     }
 
+    // Release decoded working surfaces without touching offline disk thumbnails.
+    // Wait for render operations already using the shared CIContext to finish.
+    func releaseWorkingMemory(underPressure: Bool) {
+        workers.addBarrierBlock { [weak self] in
+            guard let self else { return }
+            self.previewSources.removeAllObjects()
+            self.context.clearCaches()
+            if underPressure {
+                self.thumbnailGeneration &+= 1
+                self.thumbnails.removeAllObjects()
+            }
+        }
+    }
+
     func clearThumbnailCache() async throws {
         // Drain outstanding writes before clearing. A late decode from another
         // window must not immediately repopulate either tier of the cache.
