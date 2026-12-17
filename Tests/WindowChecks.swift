@@ -49,6 +49,7 @@ enum WindowChecks {
         let left = owner.active!
         left.model.chooseLibraryFolder(folder)
         left.model.setSort(.filename)
+        left.model.changeLibraryView(.months)
         left.model.search("Trip", immediately: true)
         left.model.selection = first
         precondition(file.item(withTitle: "New Window")?.keyEquivalentModifierMask == [.command, .option])
@@ -89,7 +90,16 @@ enum WindowChecks {
         precondition(owner.windows.isEmpty)
         perform("New Window", in: file)
         precondition(owner.windows.count == 1 && owner.active?.model.photo == nil)
+        let reopened = owner.active!.model
+        precondition(reopened.folder == folder && reopened.sort == .filename)
+        precondition(reopened.libraryView == .months && reopened.searchInput.isEmpty)
+        let peer = owner.newWindow()
+        peer.model.chooseLibraryFolder(phoneFolder)
+        peer.model.setSort(.fileSize)
+        owner.didActivate(owner.windows.first!)
         precondition(owner.canQuit())
+        let resumed = Workspace(library: library, preferences: preferences)
+        precondition(resumed.folder == folder && resumed.sort == .filename && resumed.libraryView == .months)
         print("Window creation, menu routing, folder isolation, Finder requests, drafts and close/reopen passed.")
     }
 }

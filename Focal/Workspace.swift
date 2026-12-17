@@ -91,6 +91,7 @@ final class Workspace: ObservableObject {
                      favoritesOnly: favoritesOnly, filters: filters)
     }
     @Published private(set) var libraryView: LibraryView = .allPhotos
+    private var preferredLibraryView: LibraryView = .allPhotos
     private(set) var yearToReveal: Date?
     var showLibrarySidebar: Bool {
         didSet { preferences.set(!showLibrarySidebar, forKey: "hideSidebar") }
@@ -182,6 +183,7 @@ final class Workspace: ObservableObject {
             }
         }
 
+        preferredLibraryView = libraryView
         libraryUpdates = library.$revision.dropFirst()
             .debounce(for: .milliseconds(120), scheduler: RunLoop.main)
             .sink { [weak self] _ in
@@ -383,7 +385,7 @@ final class Workspace: ObservableObject {
         favoritesOnly = favorites
         if favorites && filters.favoritesOnly { filters.favoritesOnly = false }
         folder = favorites ? nil : id
-        preferences.set(favorites ? "favorites" : id?.uuidString, forKey: "libraryFolder")
+        rememberScope()
     }
 
     func chooseAlbum(_ id: UUID) {
@@ -394,11 +396,29 @@ final class Workspace: ObservableObject {
         favoritesOnly = false
         albumNotice = nil
         album = id
-        preferences.set("album:" + id.uuidString, forKey: "libraryFolder")
+        rememberScope()
+    }
+
+    private func rememberScope() {
+        let scope = album.map { "album:" + $0.uuidString } ?? folder?.uuidString
+        preferences.set(favoritesOnly ? "favorites" : scope, forKey: "libraryFolder")
+    }
+
+    // Restore one coherent view on launch, even when the most recent changes
+    // to sort order, folder and timeline came from different windows.
+    func rememberLibraryState() {
+        rememberScope()
+        preferences.set(preferredLibraryView.rawValue, forKey: "libraryView")
+        preferences.set(sort.rawValue, forKey: "librarySort")
+        preferences.set(ascending, forKey: "librarySortAscending")
+        preferences.set(!showLibrarySidebar, forKey: "hideSidebar")
     }
 
     func changeLibraryView(_ view: LibraryView, remember: Bool = true) {
-        if remember { preferences.set(view.rawValue, forKey: "libraryView") }
+        if remember {
+            preferredLibraryView = view
+            preferences.set(view.rawValue, forKey: "libraryView")
+        }
         if view != .allPhotos { search("") }
         guard view != libraryView else { return }
         yearToReveal = nil
@@ -594,6 +614,7 @@ final class Workspace: ObservableObject {
         album = source.album
         favoritesOnly = source.favoritesOnly
         libraryView = source.libraryView
+        preferredLibraryView = source.preferredLibraryView
     }
 
     func browseParent() {

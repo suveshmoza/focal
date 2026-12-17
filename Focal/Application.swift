@@ -109,10 +109,12 @@ final class WindowCoordinator {
 
     func didClose(_ controller: FocalWindow) {
         windows.removeAll { $0 === controller }
+        if windows.isEmpty { controller.model.rememberLibraryState() }
         commands.bind(active)
     }
 
     func canQuit() -> Bool {
+        let frontmost = active
         for controller in windows.reversed() {
             controller.model.endSlideshow()
             if controller.model.isEditing {
@@ -120,6 +122,7 @@ final class WindowCoordinator {
                 guard controller.model.finishEditingBeforeLeaving() else { return false }
             }
         }
+        frontmost?.model.rememberLibraryState()
         return true
     }
 }
