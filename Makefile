@@ -2,7 +2,7 @@
 
 BUILD := .build
 CHECKS := $(BUILD)/checks
-SWIFTC := xcrun swiftc -O -swift-version 5 -module-cache-path $(CHECKS)/modules
+SWIFTC := xcrun swiftc -O -swift-version 5 -target $(shell uname -m)-apple-macosx14.0 -module-cache-path $(CHECKS)/modules
 LIBRARY := Focal/Library.swift Focal/LibraryDatabase.swift Focal/LibraryScanner.swift Focal/LibraryQuery.swift Focal/LibraryMetadata.swift Focal/PhotoSelection.swift
 LIBRARY += Focal/LibraryAlbums.swift
 IMAGE := Focal/ImagePipeline.swift Focal/WebPEncoder.swift Focal/BitmapSource.swift Focal/ImagePlayback.swift
