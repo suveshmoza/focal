@@ -181,7 +181,7 @@ enum WindowChecks {
         let count = owner.windows.count
         precondition(owner.openExternal([external]) && owner.windows.count == count && owner.active === clone)
         clone.close()
-        right.model.cancelEditing()
+        try await checkIdleMaintenance(owner: owner, grid: left.model, editor: right.model, base: base)
         right.close()
         precondition(owner.windows.count == 1 && owner.active === left && left.model.selection == second)
         left.close()
@@ -203,6 +203,62 @@ enum WindowChecks {
         try await checkMediaWindow(owner: owner, base: base)
         try await checkExportShutdown(owner: owner, base: base, photo: first)
         print("Window creation, menu routing, folder isolation, photo sets, Finder grants, drafts and close/reopen passed.")
+    }
+
+    private static func checkIdleMaintenance(owner: WindowCoordinator, grid: Workspace, editor: Workspace,
+                                             base: URL) async throws {
+        let library = grid.library
+        let db = try LibraryDatabase(path: base.appendingPathComponent("Catalog.sqlite").path, createSchema: false)
+        try db.exec("""
+            CREATE TABLE disposable(data BLOB);
+            INSERT INTO disposable VALUES(zeroblob(34 * 1024 * 1024));
+            DROP TABLE disposable;
+            PRAGMA wal_checkpoint(TRUNCATE);
+            """)
+        func freePages() -> Int {
+            guard let row = try? db.query("PRAGMA freelist_count"), (try? row.step()) == true else {
+                preconditionFailure("Couldn’t measure free pages")
+            }
+            return row.integer(0)
+        }
+
+        let selection = grid.selectedPhotos
+        let current = editor.photo!
+        let before = freePages()
+        precondition(before > 0 && editor.isEditing)
+        defer { owner.cancelMaintenance() }
+        owner.scheduleMaintenance(after: .milliseconds(30))
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(freePages() == before, "A draft in another window should block compaction")
+        editor.cancelEditing()
+
+        let reserved = try library.beginExporting([current])
+        owner.scheduleMaintenance(after: .milliseconds(30))
+        try await Task.sleep(for: .milliseconds(150))
+        library.endExporting(reserved)
+        precondition(freePages() == before, "An export should block compaction")
+
+        owner.scheduleMaintenance(after: .milliseconds(30))
+        precondition(owner.requestTermination { _ in } == .terminateNow)
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(freePages() == before, "Quitting should cancel the pending deadline")
+
+        library.startMaintenanceIfIdle()
+        precondition(owner.openExternal([current]))
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(freePages() == before, "Finder should interrupt the maintenance worker")
+
+        let revision = library.revision
+        owner.scheduleMaintenance(after: .milliseconds(100))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while revision == library.revision && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(freePages() == 0, "Idle maintenance failed to reclaim the catalog")
+        precondition(library.revision == revision + 1 && library.statusMessage == nil)
+        precondition(grid.selectedPhotos == selection && editor.photo == current)
+        precondition(library.urls(in: grid.query, at: IndexSet(integersIn: 0..<selection.count)) == selection.urls)
+        print("Idle cleanup respected drafts, exports and Finder requests across windows.")
     }
 
     private static func checkExportShutdown(owner: WindowCoordinator, base: URL, photo: URL) async throws {

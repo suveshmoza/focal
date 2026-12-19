@@ -37,6 +37,7 @@ final class PhotoLibrary: ObservableObject {
     // A file can be edited in another window while a confirmation sheet is
     // open. Reserve the affected URLs before yielding for a rename or Trash.
     func beginMoving(_ urls: Set<URL>) throws -> UUID {
+        cancelMaintenance()
         guard exportSources.values.allSatisfy({ $0.isDisjoint(with: urls) }) else {
             throw CatalogError(message: "Wait for these photos to finish exporting before moving them.")
         }
@@ -58,6 +59,7 @@ final class PhotoLibrary: ObservableObject {
 
     // Readers may share a source, including across windows. Only a move conflicts.
     func beginExporting(_ urls: Set<URL>) throws -> UUID {
+        cancelMaintenance()
         guard moving.values.allSatisfy({ $0.isDisjoint(with: urls) }) else {
             throw CatalogError(message: "Wait for the selected photos to finish moving before exporting.")
         }
@@ -78,6 +80,8 @@ final class PhotoLibrary: ObservableObject {
     private let databasePath: String
     private let watchChanges: Bool
     private let worker = DispatchQueue(label: "Focal.Library.Index", qos: .utility)
+    private var maintenance: ScanToken?
+    private var backgroundRequests = 0
     private var db: LibraryDatabase?
     private var access: [UUID: ScopedAccess] = [:]
     private var bookmarks: [UUID: Data] = [:]
@@ -118,12 +122,40 @@ final class PhotoLibrary: ObservableObject {
     }
 
     deinit {
+        maintenance?.cancel()
         active.values.forEach { $0.cancel() }
         if let activatedObserver { NotificationCenter.default.removeObserver(activatedObserver) }
         for observer in mountObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
+    // Share the scanner's serial queue so compaction never competes with an
+    // in-flight traversal, including one whose cancellation is still pending.
+    func startMaintenanceIfIdle() {
+        guard db != nil, maintenance == nil, active.isEmpty, pending.isEmpty,
+              moving.isEmpty, exportSources.isEmpty, backgroundRequests == 0 else { return }
+        let token = ScanToken()
+        maintenance = token
+        let path = databasePath
+        worker.async { [weak self] in
+            let changed = (try? LibraryDatabase.reclaimSpace(at: path) { token.isCancelled }) == true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.maintenance = nil
+                // Even a last-moment cancellation may have raced a successful commit.
+                if changed {
+                    self.browsingPages.removeAll()
+                    self.revision += 1
+                }
+            }
+        }
+    }
+
+    func cancelMaintenance() {
+        maintenance?.cancel()
+    }
+
     private func database() throws -> LibraryDatabase {
+        cancelMaintenance()
         guard let db else { throw CatalogError(message: "Focal’s photo catalog is unavailable.") }
         return db
     }
@@ -230,6 +262,9 @@ final class PhotoLibrary: ObservableObject {
     }
 
     private func withBackgroundDatabase<T: Sendable>(_ work: @escaping @Sendable (LibraryDatabase) throws -> T) async throws -> T {
+        cancelMaintenance()
+        backgroundRequests += 1
+        defer { backgroundRequests -= 1 }
         let path = databasePath
         let task = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
@@ -507,6 +542,9 @@ final class PhotoLibrary: ObservableObject {
 
     func recordMoves(_ changes: [URL: URL], trashing: Bool = false) async throws {
         guard !changes.isEmpty else { return }
+        cancelMaintenance()
+        backgroundRequests += 1
+        defer { backgroundRequests -= 1 }
         let roots = folders.filter(\.isAvailable)
         let affected = roots.filter { root in
             changes.contains { pathIsWithin($0.key.path, directory: root.url.path)
@@ -678,6 +716,7 @@ final class PhotoLibrary: ObservableObject {
     }
 
     private func onActivation() {
+        cancelMaintenance()
         checkFolders()
         if watcher == nil {
             rebuildWatch()
@@ -762,6 +801,7 @@ final class PhotoLibrary: ObservableObject {
 
     private func queue(_ url: URL, in id: UUID) {
         guard let root = folders.first(where: { $0.id == id })?.url else { return }
+        cancelMaintenance()
         let path = url.standardizedFileURL.path
         var paths = pending[id] ?? []
         if paths.contains(where: { pathIsWithin(path, directory: $0) }) { return }

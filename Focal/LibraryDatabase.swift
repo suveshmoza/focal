@@ -111,16 +111,20 @@ final class LibraryDatabase {
     private var matchCache: [(query: LibraryQuery, revision: Revision, ids: [Int])] = []
 
     // Each connection stays on its owning queue. WAL lets the grid read during scans.
-    init(path: String, createSchema: Bool = true) throws {
+    private init(path: String, flags: Int32) throws {
         var handle: OpaquePointer?
-        let result = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI, nil)
+        let result = sqlite3_open_v2(path, &handle, flags, nil)
         guard result == SQLITE_OK, let handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "Couldn’t open Focal’s library."
             if let handle { sqlite3_close(handle) }
             throw CatalogError(message: message)
         }
         db = handle
-        sqlite3_busy_timeout(handle, 2000)
+    }
+
+    convenience init(path: String, createSchema: Bool = true) throws {
+        try self.init(path: path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_URI)
+        sqlite3_busy_timeout(db, 2000)
         try exec("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")
         if createSchema {
             try exec("""
@@ -229,6 +233,60 @@ final class LibraryDatabase {
 
     deinit { sqlite3_close(db) }
 
+    // A maintenance connection cannot create a catalog or wait for a busy writer.
+    // Return true only if VACUUM committed and cached row IDs may have changed.
+    static func reclaimSpace(at path: String, availableBytes: Int? = nil,
+                             cancelled: @escaping @Sendable () -> Bool) throws -> Bool {
+        guard !cancelled(), FileManager.default.fileExists(atPath: path) else { return false }
+        let worker = try LibraryDatabase(path: path, flags: SQLITE_OPEN_READWRITE)
+        do {
+            guard let bytes = try worker.compactionSize(), !cancelled() else { return false }
+            let url = URL(fileURLWithPath: path)
+            let capacity = availableBytes ?? (try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+                .volumeAvailableCapacity)
+            // VACUUM can need up to twice the catalog size for its copy and journal.
+            guard let capacity, capacity >= 2 * bytes, !cancelled() else { return false }
+            sqlite3_wal_autocheckpoint(worker.db, 0)
+            guard worker.checkpoint(), !cancelled() else { return false }
+            return try withUnsafePointer(to: cancelled) { check in
+                sqlite3_progress_handler(worker.db, 1_000, { context in
+                    guard let context else { return 1 }
+                    let isCancelled = context.assumingMemoryBound(to: (@Sendable () -> Bool).self).pointee
+                    return isCancelled() ? 1 : 0
+                }, UnsafeMutableRawPointer(mutating: check))
+                defer { sqlite3_progress_handler(worker.db, 0, nil, nil) }
+                try worker.exec("VACUUM")
+                // A new reader can defer the final truncation until a later checkpoint.
+                if !cancelled() { _ = worker.checkpoint() }
+                return true
+            }
+        } catch {
+            switch sqlite3_errcode(worker.db) {
+            case SQLITE_BUSY, SQLITE_LOCKED, SQLITE_INTERRUPT: return false
+            default: throw error
+            }
+        }
+    }
+
+    private func checkpoint() -> Bool {
+        sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_TRUNCATE, nil, nil) == SQLITE_OK
+    }
+
+    private func compactionSize() throws -> Int? {
+        let space = try query("""
+            SELECT page_size,page_count,freelist_count
+            FROM pragma_page_size(),pragma_page_count(),pragma_freelist_count()
+            """)
+        guard try space.step() else { return nil }
+        let pageSize = space.integer(0), pages = space.integer(1), free = space.integer(2)
+        guard Self.needsCompaction(pageSize: pageSize, pages: pages, free: free) else { return nil }
+        return pages * pageSize
+    }
+
+    static func needsCompaction(pageSize: Int, pages: Int, free: Int) -> Bool {
+        free * pageSize >= 32 * 1024 * 1024 && free * 4 >= pages
+    }
+
     var changes: Int { Int(sqlite3_changes(db)) }
 
     func exec(_ sql: String) throws {
@@ -247,11 +305,13 @@ final class LibraryDatabase {
         try query(sql, values).step()
     }
 
-    func transaction(readOnly: Bool = false, _ action: () throws -> Void) throws {
+    func transaction<Result>(readOnly: Bool = false, _ action: () throws -> Result) throws -> Result {
+        if readOnly && sqlite3_get_autocommit(db) == 0 { return try action() }
         try exec(readOnly ? "BEGIN" : "BEGIN IMMEDIATE")
         do {
-            try action()
+            let result = try action()
             try exec("COMMIT")
+            return result
         } catch {
             try? exec("ROLLBACK")
             throw error
@@ -388,6 +448,14 @@ final class LibraryDatabase {
 
     func page(in selection: LibraryQuery, offset: Int, limit: Int) throws -> [PhotoItem] {
         guard offset >= 0, limit > 0 else { return [] }
+        // VACUUM may renumber implicit rowids. Resolve and consume cached IDs
+        // in one snapshot, even if another connection commits in between.
+        return try transaction(readOnly: true) {
+            try readPage(in: selection, offset: offset, limit: limit)
+        }
+    }
+
+    private func readPage(in selection: LibraryQuery, offset: Int, limit: Int) throws -> [PhotoItem] {
         let q: CatalogStatement
         let fields = "path,modified,animated,path IN (SELECT still FROM live_pairs),"
             + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
@@ -490,6 +558,10 @@ final class LibraryDatabase {
     }
 
     func index(of path: String, in selection: LibraryQuery) throws -> Int? {
+        try transaction(readOnly: true) { try readIndex(of: path, in: selection) }
+    }
+
+    private func readIndex(of path: String, in selection: LibraryQuery) throws -> Int? {
         let lookup = try query("SELECT rowid FROM photos WHERE path=?", [.text(path)])
         guard try lookup.step() else { return nil }
         let id = lookup.integer(0)

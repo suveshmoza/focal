@@ -48,10 +48,20 @@ struct FocalMediaSmoke {
         try check(paired == [still: motion], "HEIC and MOV recognized by content identifier")
         let videoDetails = try await PhotoInfoReader.shared.read(movie)
         try check(videoDetails.size == CGSize(width: 96, height: 128), "Video orientation and dimensions")
-        let library = PhotoLibrary(databaseURL: scope.appendingPathComponent("Index.sqlite"), watchChanges: false)
+        let catalog = scope.appendingPathComponent("Index.sqlite")
+        let library = PhotoLibrary(databaseURL: catalog, watchChanges: false)
         library.addFolders([folder])
         try await wait("Private media folder indexed") { !library.isIndexing }
         if let issue = library.statusMessage { throw Failure(message: issue) }
+        // Exercise capacity lookup, SQLite temporary files and checkpointing
+        // with exactly the same sandbox entitlements as the shipping app.
+        let db = try LibraryDatabase(path: catalog.path, createSchema: false)
+        try db.exec("CREATE TABLE padding(data BLOB); INSERT INTO padding VALUES(zeroblob(33 * 1024 * 1024)); DROP TABLE padding;")
+        let revision = library.revision
+        library.startMaintenanceIfIdle()
+        try await wait("Sandboxed catalog compacted") { library.revision > revision }
+        let free = try db.query("PRAGMA freelist_count")
+        try check(try free.step() && free.integer(0) == 0, "Catalog free pages reclaimed")
         try check(library.count(in: nil) == 2, "One Live Photo, one standalone video")
         try check(library.liveMotion(for: still) == motion, "Live motion lookup")
         let query = LibraryQuery(filters: .init(finderTag: "Blue"))

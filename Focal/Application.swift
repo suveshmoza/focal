@@ -43,9 +43,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(1))
             await ImagePipeline.shared.maintainThumbnailCache()
         }
+        if !NSApp.isActive { windows.scheduleMaintenance() }
         #if FOCAL_UI_TESTS
         FocalUITestScene.present(windows)
         #endif
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        windows.scheduleMaintenance()
+    }
+
+    func applicationWillBecomeActive(_ notification: Notification) {
+        windows.cancelMaintenance()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -75,14 +84,32 @@ final class WindowCoordinator {
     lazy var commands = FocalCommands(owner: self)
     private(set) var windows = [FocalWindow]()
     var active: FocalWindow? { windows.last }
+    private var idleMaintenance: AnyCancellable?
 
     init(library: PhotoLibrary, preferences: UserDefaults = .standard) {
         self.library = library
         viewing = ViewingPreferences(preferences)
     }
 
+    // One inactivity deadline shared by every window. A new scan resets the
+    // deadline, so a busy library gets a full quiet interval after it finishes.
+    func scheduleMaintenance(after delay: DispatchQueue.SchedulerTimeType.Stride = .seconds(60)) {
+        idleMaintenance = library.$isIndexing.removeDuplicates()
+            .debounce(for: delay, scheduler: DispatchQueue.main)
+            .sink { [weak self] scanning in
+                guard let self, !scanning, !self.windows.contains(where: { $0.preventsMaintenance }) else { return }
+                self.library.startMaintenanceIfIdle()
+            }
+    }
+
+    func cancelMaintenance() {
+        idleMaintenance = nil
+        library.cancelMaintenance()
+    }
+
     @discardableResult
     func newWindow(from source: FocalWindow? = nil, request: Workspace.WindowRequest? = nil) -> FocalWindow {
+        cancelMaintenance()
         let previous = source ?? active
         let model = Workspace(library: library, viewing: viewing)
         #if FOCAL_UI_TESTS
@@ -103,6 +130,7 @@ final class WindowCoordinator {
 
     @discardableResult
     func presentLibrary() -> FocalWindow {
+        cancelMaintenance()
         guard let active else { return newWindow() }
         active.present()
         return active
@@ -111,6 +139,7 @@ final class WindowCoordinator {
     @discardableResult
     func openExternal(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty else { return false }
+        cancelMaintenance()
         if urls.count == 1, let existing = windows.last(where: { $0.model.photo == urls[0].standardizedFileURL }) {
             existing.present()
             return true
@@ -157,6 +186,7 @@ final class WindowCoordinator {
     private var decidingAboutExports = false
 
     func requestTermination(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
+        cancelMaintenance()
         guard !decidingAboutExports else { return .terminateCancel }
         guard windows.contains(where: { $0.model.batchTask != nil }) else {
             return canQuit() ? .terminateNow : .terminateCancel
@@ -467,6 +497,12 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         model.isExporting || model.fileOperations.isBusy || model.photoActions.preparing ||
             model.photoActions.openWith.isOpening || model.photoActions.isChangingFavorites ||
             model.albumActions.isUpdating
+    }
+
+    fileprivate var preventsMaintenance: Bool {
+        hasPendingWork || model.isEditing || model.showingLibrarySheet || window?.attachedSheet != nil ||
+            model.slideshow != nil || model.playback.isPlaying || model.video.phase == .loading ||
+            (model.video.player?.rate ?? 0) != 0
     }
 
     fileprivate func showPendingWork() {

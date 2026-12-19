@@ -56,7 +56,7 @@ $(CHECKS)/video: $(IMAGE) $(VIEWER) Focal/VideoPlayback.swift Tests/VideoFixture
 $(CHECKS)/info: $(IMAGE) Focal/PhotoInfo.swift Tests/PhotoInfoChecks.swift Tests/VideoFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
-$(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift Tests/AlbumChecks.swift Tests/LivePhotoChecks.swift Tests/VideoFixture.swift | $(CHECKS)
+$(CHECKS)/library: $(LIBRARY) $(IMAGE) Tests/LibraryChecks.swift Tests/CatalogMaintenanceChecks.swift Tests/AlbumChecks.swift Tests/LivePhotoChecks.swift Tests/VideoFixture.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
 
 $(CHECKS)/workspace: $(WORKSPACE) Tests/WorkspaceChecks.swift Tests/WindowSyncChecks.swift Tests/FilmstripChecks.swift Tests/SettingsChecks.swift Tests/SlideshowChecks.swift Tests/FilterChecks.swift Tests/StraightenChecks.swift Tests/FormatChecks.swift Tests/AnimationFixture.swift | $(CHECKS)
