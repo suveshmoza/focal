@@ -1,31 +1,18 @@
-name: Local-install candidate
+name: Build DMG
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   candidate:
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 15
     env:
       FOCAL_DMG_STYLE: plain
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: xcrun swift Scripts/ConfigureTestDisplay.swift
-      - run: make release-check
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: candidate-evidence
-          include-hidden-files: true
-          retention-days: 14
-          path: |
-            dist/release-report.md
-            .build/quality/candidate-*/*.log
-            .build/quality/performance/results.json
-            .build/ui/results/*/Focal.xcresult
-            .build/ui/results/*/*.png
+      - run: make dmg
       - uses: actions/upload-artifact@v7
         with:
           name: Focal-macOS

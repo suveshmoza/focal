@@ -49,11 +49,13 @@ Use copies of fixtures and record the machine, OS, commit, result and evidence f
 - [ ] **File safety** — Replace a source during a draft, clipboard operation and export. Confirm Focal preserves the draft, declines stale actions and can retry a repaired file. Test rename collisions, Trash confirmation, multi-file Undo and partial failures. Confirm Finder’s Put Back guidance if sandbox restoration fails. Compare source checksums and exported metadata.
 - [ ] **Window behavior** — Check compact, wide and full-screen layouts at 1× and 2×. Open a second window while editing. Confirm toolbar independence, keyboard focus and selection restoration. Try closing or quitting during an export or file operation. Check sharing, printing and Open With cancellation.
 - [ ] **Motion and accessibility** — Test VoiceOver, Full Keyboard Access, Reduce Motion, Reduce Transparency and Increase Contrast. Check arrow keys in text fields, Tab in the viewer, zoom and crop menus, slider names, sidebar landmarks, light and dark appearance, and playback suspension. Review every native audit advisory.
-- [ ] **Quality gates** — Review visual differences, diagnostics, endurance, performance regressions and results from both [GitHub-hosted Mac architectures](https://github.com/actions/runner-images). Resolve or document exceptions with evidence.
+- [ ] **Quality gates** — Review local visual differences, diagnostics, endurance and performance regressions alongside the GitHub native check results. Resolve or document exceptions with evidence.
 - [ ] **Licensing** — Choose and add an open-source license separately. Check redistribution rights for included artwork and promotional screenshots before publishing.
 
 ## GitHub Actions
 
-Mac checks run on pull requests and pushes to `main`. Extended checks run weekly or on demand on Intel and Apple silicon, with separate sanitizer jobs. The manual candidate workflow uploads temporary artifacts for review. It uses the plain layout and read-only repository permissions. It never publishes a GitHub release. Review failed UI sessions for desktop and permission issues. A skipped or unavailable test is an open check.
+**Mac checks** runs `make -j 2 check` on pull requests and pushes to `main` using the Xcode 27 runner. Run `make release-check` on your Mac for the full release verification and `make endurance-check` for the separate endurance run.
+
+**Build DMG** runs on demand. It builds and verifies the plain installer and uploads the DMG and its SHA-256 checksum as a temporary Actions artifact. Publishing remains manual.
 
 For regressions, use the crash, performance or interface issue form. Share only the minimal redacted evidence needed to reproduce the problem. Keep full XCTest bundles, traces, paths, location metadata and personal photos private.
