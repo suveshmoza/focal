@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - run: xcrun swift Scripts/ConfigureTestDisplay.swift
       - run: make ui-check
       - if: always()
         run: make accessibility-check
