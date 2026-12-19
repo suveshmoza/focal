@@ -70,7 +70,7 @@ $(CHECKS)/viewer: $(IMAGE) $(VIEWER) Tests/ViewerChecks.swift Tests/AnimationFix
 
 WINDOWS := $(WORKSPACE) Focal/Application.swift Focal/Menus.swift Focal/FocalMenuBar.swift Focal/LibraryViews.swift Focal/PhotoTimeline.swift Focal/PhotoTransition.swift Focal/PhotoInfo.swift Focal/WelcomeView.swift Focal/Grid.swift Focal/GridLayout.swift Tests/VideoFixture.swift
 $(CHECKS)/windows: $(WINDOWS) Tests/WindowChecks.swift Tests/MenuBarChecks.swift Tests/MediaWindowChecks.swift | $(CHECKS)
-	$(SWIFTC) -D FOCAL_WINDOW_CHECKS $^ -o $@
+	$(SWIFTC) -assert-config Debug -D FOCAL_WINDOW_CHECKS $^ -o $@
 
 $(CHECKS)/grid: $(LIBRARY) $(IMAGE) $(GRID) Tests/GridChecks.swift | $(CHECKS)
 	$(SWIFTC) $^ -o $@
