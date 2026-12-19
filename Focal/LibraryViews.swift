@@ -244,8 +244,12 @@ private struct FileProgressOverlay: View {
                         Button {
                             export.stop(model.batchTask)
                         } label: {
-                            Image(systemName: "xmark.circle.fill").font(.title3)
-                                .frame(width: 24, height: 24).contentShape(Circle())
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.primary.opacity(0.8))
+                                .frame(width: 24, height: 24)
+                                .background(Color.primary.opacity(0.08), in: Circle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .disabled(status.stopping)
