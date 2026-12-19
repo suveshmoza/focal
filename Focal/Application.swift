@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        windows.canQuit() ? .terminateNow : .terminateCancel
+        windows.requestTermination { sender.reply(toApplicationShouldTerminate: $0) }
     }
 }
 
@@ -147,6 +147,55 @@ final class WindowCoordinator {
         windows.removeAll { $0 === controller }
         if windows.isEmpty { controller.model.rememberLibraryState() }
         commands.bind(active)
+    }
+
+    private var decidingAboutExports = false
+
+    func requestTermination(reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
+        guard !decidingAboutExports else { return .terminateCancel }
+        guard windows.contains(where: { $0.model.batchTask != nil }) else {
+            return canQuit() ? .terminateNow : .terminateCancel
+        }
+        guard confirmStoppingExports(closing: nil, completion: { [weak self] stop in
+            reply(stop && self?.canQuit() == true)
+        }) else { return .terminateCancel }
+        return .terminateLater
+    }
+
+    // Capture the jobs covered by the question. A job that finishes while the
+    // sheet is up must never cause a subsequent export to be canceled.
+    @discardableResult
+    func confirmStoppingExports(closing controller: FocalWindow?, completion: @escaping (Bool) -> Void) -> Bool {
+        let affected = controller.map { [$0] } ?? windows
+        let jobs = affected.compactMap { $0.model.batchTask }
+        guard !decidingAboutExports, !jobs.isEmpty,
+              let host = affected.last(where: { $0.model.batchTask != nil }),
+              let window = host.window else { return false }
+        guard window.attachedSheet == nil else {
+            host.showPendingWork()
+            return false
+        }
+        decidingAboutExports = true
+        let alert = NSAlert()
+        alert.messageText = controller == nil ? "Stop exporting and quit Focal?" : "Stop exporting and close this window?"
+        alert.informativeText = (jobs.count > 1 ? "Photos are being exported in \(jobs.count) windows. " : "")
+            + "Copies already saved will stay in their destination folders."
+        alert.addButton(withTitle: "Keep Exporting").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: controller == nil ? "Stop and Quit" : "Stop and Close")
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        alert.beginSheetModal(for: window) { response in
+            Task { @MainActor in
+                let stop = response == .alertSecondButtonReturn
+                if stop {
+                    for job in jobs { job.cancel() }
+                    for job in jobs { _ = await job.value }
+                }
+                self.decidingAboutExports = false
+                completion(stop)
+            }
+        }
+        return true
     }
 
     func canQuit() -> Bool {
@@ -432,6 +481,12 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if model.batchTask != nil, let coordinator {
+            coordinator.confirmStoppingExports(closing: self) { [weak self] stop in
+                if stop { self?.window?.performClose(nil) }
+            }
+            return false
+        }
         guard !hasPendingWork else { showPendingWork(); return false }
         return model.finishEditingBeforeLeaving()
     }

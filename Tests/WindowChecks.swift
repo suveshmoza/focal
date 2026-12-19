@@ -1,7 +1,7 @@
 import AppKit
 
-/// Run the actual window controllers against a private catalog. No photo is
-/// exported, and no user library folders or preferences are changed.
+/// Run the actual window controllers against a private catalog. All files,
+/// including exported copies, live under the temporary fixture directory.
 @main @MainActor
 enum WindowChecks {
     static func main() async throws {
@@ -182,7 +182,45 @@ enum WindowChecks {
         let resumed = Workspace(library: library, preferences: preferences)
         precondition(resumed.folder == folder && resumed.sort == .filename && resumed.libraryView == .months)
         try await checkMediaWindow(owner: owner, base: base)
+        try await checkExportShutdown(owner: owner, base: base, photo: first)
         print("Window creation, menu routing, folder isolation, photo sets, Finder grants, drafts and close/reopen passed.")
+    }
+
+    private static func checkExportShutdown(owner: WindowCoordinator, base: URL, photo: URL) async throws {
+        let destination = base.appendingPathComponent("Exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let targets = try (0..<48).map { index -> PhotoActionTarget in
+            let url = base.appendingPathComponent("Export-\(index).png")
+            try FileManager.default.copyItem(at: photo, to: url)
+            return PhotoActionTarget(url: url, edit: PhotoEdit())
+        }
+        let left = owner.newWindow()
+        let right = owner.newWindow()
+        let one = try await left.model.startBatch(targets, to: destination, format: .png, options: ExportOptions())
+        let two = try await right.model.startBatch(targets, to: destination, format: .png, options: ExportOptions())
+        var decision: Bool?
+        let result = owner.requestTermination { decision = $0 }
+        guard result == .terminateLater, let window = right.window, let question = window.attachedSheet else {
+            preconditionFailure("Quit must ask once about both exports")
+        }
+        precondition(left.window?.attachedSheet == nil)
+        window.endSheet(question, returnCode: .alertSecondButtonReturn)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while decision == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(decision == true && !left.model.isExporting && !right.model.isExporting)
+        let first = await one.value
+        let second = await two.value
+        precondition((try? FileManager.default.contentsOfDirectory(atPath: destination.path).count) == first.saved + second.saved)
+
+        // Completion while the close question is open must not cause another
+        // prompt or close the window after choosing Keep Exporting.
+        let short = try await right.model.startBatch([targets[0]], to: destination, format: .png, options: ExportOptions())
+        precondition(!right.windowShouldClose(window))
+        guard let sheet = window.attachedSheet else { preconditionFailure("Missing stop export sheet") }
+        let report = await short.value
+        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(window.isVisible && window.attachedSheet == nil && report.saved == 1)
     }
 
     private static func checkLibraryTitle(in window: NSWindow) async throws {
