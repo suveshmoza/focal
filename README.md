@@ -75,7 +75,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | Open With | Right-click one photo and choose **Open With**. Open the original in another app or save a full-resolution PNG with your edits and open that copy. | — |
 | Open Recent | Choose **File → Open Recent** to revisit a photo, including one you reached with the arrow keys. **Clear Menu** clears the history in both menus. | — |
 | Rename | Choose **File → Rename…** and enter a new name. Focal keeps the extension and your edits. | — |
-| Move to Trash | Confirm the selected originals, or cancel to leave them in place. Use Undo to restore them during the same session. | <kbd>⌘⌫</kbd> · <kbd>⌘Z</kbd> |
+| Move to Trash | Move the selected originals to Trash immediately. For a batch, the bottom-right progress indicator counts files moved. Use Undo in the same window to restore the batch. | <kbd>⌘⌫</kbd> · <kbd>⌘Z</kbd> |
 | Zoom and pan | Pinch or use the zoom slider. Drag to pan while zoomed in. | <kbd>⌘+</kbd> <kbd>⌘−</kbd> |
 | Photo details | Click **Info** to see dimensions, file details, and camera settings. | <kbd>⌘I</kbd> |
 | Light and color | Click **Edit** to adjust exposure, highlights, shadows, contrast, saturation, temperature, and tint in one sidebar. **Done** saves edits separately from the original. | <kbd>⌘E</kbd> · Hold <kbd>M</kbd> to compare with the original |
