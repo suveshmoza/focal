@@ -179,8 +179,17 @@ private struct TrashProgressOverlay: View {
                                 .animation(motion, value: fraction)
                         }
                         .frame(width: 16, height: 16)
-                    Text("Deleted \(deleted) / \(total)")
-                        .font(.body.weight(.medium).monospacedDigit())
+                    HStack(spacing: 4) {
+                        Text("Deleted")
+                        // Reserve the widest count so the pill stays still at 9 → 10.
+                        Text(total).hidden().overlay(alignment: .trailing) {
+                            Text(deleted)
+                                .contentTransition(reduceMotion ? .identity : .numericText(value: Double(progress.deleted)))
+                                .animation(motion, value: progress.deleted)
+                        }
+                        Text("/ \(total)")
+                    }
+                    .font(.body.weight(.medium).monospacedDigit())
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
