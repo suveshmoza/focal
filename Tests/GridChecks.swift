@@ -69,14 +69,19 @@ private struct GridHarness: View {
         hosting.autoresizingMask = [.width, .height]
         pane.addSubview(hosting)
         window.contentView = pane
-        // The window stays behind any other windows. Attaching it to the window
-        // server exercises AppKit's real visible-item lifecycle and clipping.
-        window.orderBack(nil)
+        // Give AppKit an onscreen window so it can draw layer-backed thumbnails.
+        // Ordering it without activation leaves the current app's focus alone.
+        window.center()
+        window.orderFrontRegardless()
         // Measure the warm catalog from opening its connection through the first
         // window with a decoded, drawable thumbnail, including main-loop work.
         let timeout = openStarted + 5
         while !hasDrawableThumbnail(in: hosting) {
-            precondition(ProcessInfo.processInfo.systemUptime < timeout, "First thumbnail did not appear")
+            guard ProcessInfo.processInfo.systemUptime < timeout else {
+                let items = findCollection(in: hosting)?.visibleItems().compactMap { $0 as? GridPhotoTile } ?? []
+                fatalError("First thumbnail did not draw in the grid (\(items.count) visible tiles, "
+                           + "\(items.filter { $0.thumbnail != nil }.count) decoded, window: \(window.occlusionState))")
+            }
             spin(for: 0.002)
         }
         let windowSeconds = ProcessInfo.processInfo.systemUptime - openStarted
@@ -521,6 +526,7 @@ private struct GridHarness: View {
 
     @MainActor static func hasDrawableThumbnail(in hosting: NSView) -> Bool {
         hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
         guard let collection = findCollection(in: hosting) else { return false }
         return collection.visibleItems().contains { item in
             item.view.subviews.contains { view in
