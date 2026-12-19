@@ -58,7 +58,10 @@ def main():
             print(f"Running sample {number}/3", flush=True)
             with path.open("w") as log:
                 for cmd in (["make", "-s", "benchmark"], ["/usr/bin/time", "-l", ".build/checks/images"]):
-                    subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
+                    result = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
+                    if result.returncode:
+                        print(path.read_text(), file=sys.stderr, end="")
+                        sys.exit(f"Performance sample {number} failed with exit code {result.returncode}.")
         samples.append(parse(path.read_text()))
     medians = {name: statistics.median(run[name] for run in samples) for name in samples[0]}
     reference = json.loads(args.reference.read_text()) if args.reference.exists() else {}
