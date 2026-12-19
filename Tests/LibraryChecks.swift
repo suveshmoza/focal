@@ -456,6 +456,7 @@ struct LibraryChecks {
         defer { try? fm.removeItem(at: base) }
         if CommandLine.arguments.contains("--archive") {
             try await archive(base)
+            try benchmarkStorage(base)
             return
         }
         if CommandLine.arguments.contains("--volume") {
