@@ -162,6 +162,7 @@ final class Workspace: ObservableObject {
     @Published var isZooming = false
     @Published private(set) var isShowingInfo = false
     @Published private(set) var isExporting = false
+    let exportFeedback = ExportFeedback()
     private(set) var batchTask: Task<BatchExport.Report, Never>?
 
     private enum Origin { case grid(LibraryQuery), selected, finder, externalSet }
@@ -1349,8 +1350,16 @@ final class Workspace: ObservableObject {
     }
 
     func exportCopies(_ targets: [PhotoActionTarget]) async {
-        guard !isEditing, !isExporting, !targets.isEmpty else { return }
-        await BatchExport.present(targets, model: self)
+        guard !isEditing, !isExporting, !targets.isEmpty, let window = hostWindow,
+              let destination = await BatchExport.destination(for: targets, preferences: preferences, in: window)
+        else { return }
+        do {
+            // Return as soon as the job owns the captured selection. This lets
+            // PhotoActions release its preparation lock while rendering continues.
+            _ = try await startBatch(targets, to: destination.folder, format: destination.format, options: destination.options)
+        } catch {
+            message("Couldn’t Export Photos", error.localizedDescription)
+        }
     }
 
     // Each window owns its job. The renderer uses the original targets, edits and
@@ -1368,18 +1377,22 @@ final class Workspace: ObservableObject {
             isExporting = false
             throw error
         }
+        exportFeedback.start(total: targets.count)
         let job = Task { [self] in
             defer {
                 library.endExporting(reservation)
                 batchTask = nil
                 isExporting = false
             }
-            return await BatchExport.run(targets, to: folder, format: format, options: options) { [library] event in
-                if case .finished(let url, _, _) = event {
+            let report = await BatchExport.run(targets, to: folder, format: format, options: options) { [library, exportFeedback] event in
+                if case .finished(let url, let saved, let failed) = event {
                     library.finishedExporting(url, in: reservation)
+                    exportFeedback.update(saved: saved, failed: failed)
                 }
                 progress(event)
             }
+            exportFeedback.finish(report, in: window)
+            return report
         }
         batchTask = job
         return job

@@ -1,4 +1,79 @@
 import AppKit
+import Combine
+
+// Publish frequent progress only to the pill, not to the grid or viewer.
+@MainActor
+final class ExportFeedback: ObservableObject {
+    struct Status {
+        let total: Int
+        var saved = 0
+        var failed = 0
+        var stopping = false
+        var report: BatchExport.Report?
+
+        var label: String {
+            let count = saved.formatted()
+            guard let report else {
+                if stopping { return "Stopping export…" }
+                return "Exported \(count) / \(total.formatted())"
+            }
+            if report.cancelled { return "Canceled · \(count) saved" }
+            if failed > 0 { return "Exported \(count) / \(total.formatted())" }
+            return saved == 1 ? "Exported 1 photo" : "Exported \(count) photos"
+        }
+    }
+
+    @Published private(set) var status: Status?
+    // Resurface an unreviewed report when a newer result is dismissed.
+    private var earlierFailures = [Status]()
+    private var dismissal: Task<Void, Never>?
+
+    func start(total: Int) {
+        dismissal?.cancel()
+        if let status, let report = status.report, report.failed > 0 { earlierFailures.append(status) }
+        status = Status(total: total)
+    }
+
+    func update(saved: Int, failed: Int) {
+        guard var next = status else { return }
+        next.saved = saved
+        next.failed = failed
+        status = next
+    }
+
+    func stop(_ task: Task<BatchExport.Report, Never>?) {
+        guard let task, status?.report == nil else { return }
+        status?.stopping = true
+        task.cancel()
+    }
+
+    func finish(_ report: BatchExport.Report, in window: NSWindow?) {
+        guard let total = status?.total else { return }
+        let result = Status(total: total, saved: report.saved, failed: report.failed, report: report)
+        status = result
+        if let window {
+            let message = report.failed > 0 ? "\(result.label). Review export errors." : result.label
+            NSAccessibility.post(element: window, notification: .announcementRequested,
+                                 userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+        // Errors stay available until acknowledged, without interrupting browsing.
+        guard report.failed == 0 else { return }
+        dismissal = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.dismissResult()
+        }
+    }
+
+    private func dismissResult() {
+        status = earlierFailures.popLast()
+    }
+
+    func reviewErrors(in window: NSWindow?) {
+        guard let window, window.attachedSheet == nil, let status, let report = status.report, report.failed > 0 else { return }
+        BatchExport.showErrors(report, count: status.total, in: window)
+        dismissResult()
+    }
+}
 
 enum BatchExport {
     enum Event: Sendable, Equatable {
@@ -33,6 +108,9 @@ enum BatchExport {
         var nextNumber = [String: Int]()
         for (index, target) in targets.enumerated() {
             do {
+                #if FOCAL_UI_TESTS
+                await FocalUITestScene.waitDuringExport(index: index)
+                #endif
                 try Task.checkCancellation()
                 await progress(.starting(index: index, filename: target.url.lastPathComponent))
                 let stem = target.url.deletingPathExtension().lastPathComponent
@@ -107,55 +185,25 @@ enum BatchExport {
     }
 
     @MainActor
-    static func present(_ targets: [PhotoActionTarget], model: Workspace) async {
-        guard let window = model.hostWindow, window.attachedSheet == nil else { return }
+    static func destination(for targets: [PhotoActionTarget], preferences: UserDefaults, in window: NSWindow)
+        async -> (folder: URL, format: ExportFormat, options: ExportOptions)? {
+        guard window.attachedSheet == nil else { return nil }
+        #if FOCAL_UI_TESTS
+        if let folder = FocalUITestScene.batchDestination { return (folder, .png, ExportOptions()) }
+        #endif
         let panel = NSOpenPanel()
         let count = targets.count
-        let accessory = configure(panel, count: count, preferences: model.preferences)
+        let accessory = configure(panel, count: count, preferences: preferences)
         if targets.contains(where: { $0.frameIndex != nil }) {
             panel.message += " Animated images export as stills of their first frame."
         }
         guard await panel.beginSheetModal(for: window) == .OK, let folder = panel.url,
-              let options = accessory.acceptOptions() else { return }
-        let format = accessory.selectedFormat
-        let alert = NSAlert()
-        alert.messageText = "Exporting \(count.formatted()) Photos"
-        alert.informativeText = "Completed copies will stay in “\(folder.lastPathComponent)” if you cancel."
-        let bar = NSProgressIndicator()
-        bar.isIndeterminate = false
-        bar.maxValue = Double(count)
-        bar.setAccessibilityLabel("Export progress")
-        let name = NSTextField(labelWithString: "")
-        name.lineBreakMode = .byTruncatingMiddle
-        name.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        name.textColor = .secondaryLabelColor
-        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let status = NSStackView(views: [bar, name])
-        status.orientation = .vertical
-        status.alignment = .leading
-        bar.widthAnchor.constraint(equalToConstant: 320).isActive = true
-        name.widthAnchor.constraint(equalTo: bar.widthAnchor).isActive = true
-        status.setFrameSize(status.fittingSize)
-        alert.accessoryView = status
-        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        let job: Task<Report, Never>
-        do {
-            job = try await model.startBatch(targets, to: folder, format: format, options: options) { event in
-                switch event {
-                case .starting(let index, let filename):
-                    name.stringValue = "\((index + 1).formatted()) of \(count.formatted()) · \(filename)"
-                case .finished(_, let saved, let failed):
-                    bar.doubleValue = Double(saved + failed)
-                }
-            }
-        } catch {
-            model.message("Couldn’t Export Photos", error.localizedDescription)
-            return
-        }
-        alert.beginSheetModal(for: window) { _ in job.cancel() }
-        let report = await job.value
-        if alert.window.sheetParent === window { window.endSheet(alert.window) }
-        guard window.isVisible, !report.failures.isEmpty else { return }
+              let options = accessory.acceptOptions() else { return nil }
+        return (folder, accessory.selectedFormat, options)
+    }
+
+    @MainActor
+    static func showErrors(_ report: Report, count: Int, in window: NSWindow) {
         let summary = NSAlert()
         summary.messageText = "Exported \(report.saved.formatted()) of \(count.formatted()) Photos"
         if let reason = report.interrupted {
@@ -174,6 +222,6 @@ enum BatchExport {
         scroll.documentView = text
         summary.accessoryView = scroll
         summary.addButton(withTitle: "OK")
-        await summary.beginSheetModal(for: window)
+        summary.beginSheetModal(for: window)
     }
 }

@@ -26,6 +26,39 @@ enum FocalUITestScene {
     private static var folder: URL { root.appendingPathComponent("Coast", isDirectory: true) }
     private static let testTrash = root.appendingPathComponent("Trash-\(UUID().uuidString)", isDirectory: true)
 
+    private static weak var exportModel: Workspace?
+
+    // Keep the destination out of the indexed folder and inside the test sandbox.
+    static var batchDestination: URL? {
+        let scene = environment["FOCAL_SCENE"]
+        guard scene == "batchExport" || scene == "batchError" else { return nil }
+        let destination = root.appendingPathComponent("Exports", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            if scene == "batchError" {
+                // Simulate a source being moved in Finder after selection.
+                try FileManager.default.moveItem(at: folder.appendingPathComponent("Island.png"),
+                                                 to: root.appendingPathComponent("Island.png"))
+            }
+        } catch { fatalError("Could not prepare the test export folder: \(error)") }
+        return destination
+    }
+
+    // Hold the eighth write until the viewer confirms a copy or the test cancels.
+    // Waiting for an observable action keeps slow CI runs independent of render speed.
+    static func waitDuringExport(index: Int) async {
+        guard index == 7, let model = exportModel else { return }
+        let deadline = ContinuousClock.now + .seconds(45)
+        while !Task.isCancelled && ContinuousClock.now < deadline {
+            if model.actionNotice == "Image copied" {
+                // Keep the notice and progress visible together.
+                try? await Task.sleep(for: .seconds(2))
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     static func makeCoordinator() -> WindowCoordinator {
         precondition(Bundle.main.bundleIdentifier == identifier)
         precondition(root.pathComponents.contains(identifier), "Requires the isolated UI test sandbox")
@@ -49,6 +82,7 @@ enum FocalUITestScene {
             window.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 8, y: screen.visibleFrame.maxY - 8))
         }
         guard environment["FOCAL_RESUME"] != "1", let scene = environment["FOCAL_SCENE"], scene != "welcome" else { return }
+        if scene == "batchExport" { exportModel = main.model }
         Task {
             do {
                 let photos = try await makeFiles(scene)
@@ -68,9 +102,16 @@ enum FocalUITestScene {
         guard urls.allSatisfy({ $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == parent }) else {
             return ([:], "UI tests can only move generated photos.")
         }
-        if environment["FOCAL_SCENE"] == "batchTrash", files.fileExists(atPath: testTrash.path) {
+        if files.fileExists(atPath: testTrash.path) {
             // Let XCTest inspect the first completed move while the second is pending.
-            try? await Task.sleep(for: .seconds(2))
+            if environment["FOCAL_SCENE"] == "batchTrash" {
+                try? await Task.sleep(for: .seconds(2))
+            } else if let model = exportModel {
+                let deadline = ContinuousClock.now + .seconds(15)
+                while model.isExporting && !Task.isCancelled && ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
         }
         var moved = [URL: URL]()
         do {
@@ -112,8 +153,8 @@ enum FocalUITestScene {
             let photos = ["Bay 2.png", "Bay 10.png", "Cape.png", "Côte.png", "Island.png", "Lagoon.png", "Pier.png",
                           "Reef.png"].map { directory.appendingPathComponent($0) }
             for (i, url) in photos.enumerated() { try draw(url, index: i) }
-            if scene == "filmstrip" {
-                for i in 1...32 {
+            if scene == "filmstrip" || scene == "batchExport" {
+                for i in 1...(scene == "batchExport" ? 4 : 32) {
                     let url = directory.appendingPathComponent("Shot \(i).png")
                     try FileManager.default.copyItem(at: photos[i % photos.count], to: url)
                 }

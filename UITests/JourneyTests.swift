@@ -256,6 +256,97 @@ final class JourneyTests: FocalCase {
         ready(second)
     }
 
+    private func startBatchExport() -> XCUIElement {
+        launch("batchExport")
+        ready(window.buttons["Shot 4.png"])
+        window.buttons["Bay 2.png"].click()
+        command("a")
+        let counts = window.descendants(matching: .any)["library-counts"]
+        wait("Expected all 12 photos to be selected") { counts.exists && counts.label.contains("12 selected") }
+        command("e", modifiers: [.command, .shift])
+        let progress = window.descendants(matching: .any)["export-progress"]
+        wait("Missing export progress") { progress.exists && progress.label == "Exported 7 / 12" }
+        XCTAssertFalse(window.sheets.firstMatch.exists)
+        XCTAssertGreaterThan(progress.frame.minX, window.frame.midX)
+        XCTAssertGreaterThan(progress.frame.minY, window.frame.midY)
+        XCTAssertTrue(window.buttons["Cancel Export"].isHittable)
+        return progress
+    }
+
+    func testBrowseAndCopyDuringExport() {
+        let progress = startBatchExport()
+        app.typeKey(.escape, modifierFlags: [])
+        open()
+        app.typeKey(.rightArrow, modifierFlags: [])
+        ready(window.staticTexts["Bay 10.png"])
+        wait("Viewer still loading") { self.edit.isEnabled }
+        command("s", modifiers: [.command, .option])
+        let strip = window.collectionViews["Filmstrip"]
+        ready(strip)
+        XCTAssertLessThan(progress.frame.maxY, strip.frame.minY)
+        XCTAssertTrue(window.buttons["Cancel Export"].isHittable)
+        XCTAssertEqual(progress.label, "Exported 7 / 12")
+        command("c")
+        let notice = window.descendants(matching: .any)["action-notice"]
+        wait("Missing copy confirmation") { notice.exists && notice.label == "Image copied" }
+        XCTAssertFalse(progress.frame.intersects(notice.frame))
+        wait("Export lost its original selection") { progress.exists && progress.label == "Exported 12 photos" }
+        XCTAssertFalse(window.buttons["Cancel Export"].exists)
+        XCTAssertTrue(window.staticTexts["Bay 10.png"].exists)
+    }
+
+    func testCancelExportDuringTrash() {
+        let progress = startBatchExport()
+        // The first two files have already been exported and must be unlocked.
+        app.typeKey(.escape, modifierFlags: [])
+        window.buttons["Bay 2.png"].click()
+        app.typeKey(.rightArrow, modifierFlags: .shift)
+        app.typeKey(.delete, modifierFlags: .command)
+        let trash = window.descendants(matching: .any)["trash-progress"]
+        wait("Trash did not start alongside export") { trash.exists && trash.label == "Deleted 1 / 2" }
+        let cancel = window.buttons["Cancel Export"]
+        XCTAssertFalse(trash.frame.intersects(progress.frame.union(cancel.frame)))
+        XCTAssertTrue(cancel.isHittable)
+        cancel.click()
+        wait("Cancellation lost completed copies") { progress.exists && progress.label == "Canceled · 7 saved" }
+        wait("Cancellation interrupted Trash") { !trash.exists && !self.window.buttons["Bay 10.png"].exists }
+    }
+
+    func testReviewPartialExport() {
+        launch("batchError")
+        let first = window.buttons["Bay 2.png"]
+        ready(first)
+        first.click()
+        command("a")
+        command("e", modifiers: [.command, .shift])
+        let details = window.buttons["Review Export Errors"]
+        ready(details)
+        XCTAssertFalse(window.sheets.firstMatch.exists)
+        let progress = window.descendants(matching: .any)["export-progress"]
+        XCTAssertEqual(progress.label, "Exported 7 / 8")
+        first.click()
+        details.click()
+        ready(app.staticTexts["Exported 7 of 8 Photos"])
+        app.buttons["OK"].click()
+        wait("Reviewed errors remained visible") { !details.exists && !progress.exists }
+    }
+
+    func testCloseDuringExport() {
+        let progress = startBatchExport()
+        command("w")
+        let keep = app.buttons["Keep Exporting"]
+        ready(keep)
+        keep.click()
+        wait("Keeping the export closed the window") {
+            !keep.exists && progress.exists && progress.label == "Exported 7 / 12"
+        }
+        command("w")
+        let stop = app.buttons["Stop and Close"]
+        ready(stop)
+        stop.click()
+        wait("Stop and Close did not close the window") { !self.window.exists }
+    }
+
     func testNewWindowWithDraft() {
         launch()
         open()

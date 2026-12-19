@@ -85,7 +85,7 @@ enum StressChecks {
             log("Stress pass \(pass) begins with \(items.count) indexed items")
             try await checkWindowRelease(owner, urls: urls)
             try await scroll(window)
-            try await checkNavigation(window, urls: urls)
+            try await checkExportWhileNavigating(window, urls: urls, home: home)
             try await checkOpening(window, urls: urls)
             try await checkToggles(window)
             try await checkLargeEdit(window, url: photos.appendingPathComponent("Large.jpg"))
@@ -214,6 +214,39 @@ enum StressChecks {
                    percentile(work, 0.5), percentile(work, 0.95), percentile(cadence, 0.95)))
     }
 
+    private static func checkExportWhileNavigating(_ controller: FocalWindow, urls: [URL], home: URL) async throws {
+        let folder = home.appendingPathComponent("Exports", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let sources = urls.filter { $0.pathExtension == "jpg" && $0.lastPathComponent != "Live.jpg" }
+        try require(sources.count == 513 && sources[0].lastPathComponent == "Large.jpg", "Missing export fixtures")
+        // The 512 small JPEGs are byte-for-byte copies of Photo 0.
+        let (large, small, targets) = try await Task.detached {
+            (try Data(contentsOf: sources[0]), try Data(contentsOf: sources[1]),
+             sources.map { PhotoActionTarget(url: $0, edit: PhotoEdit()) })
+        }.value
+        let model = controller.model
+        let job = try await model.startBatch(targets, to: folder, format: .jpeg, options: ExportOptions())
+        do {
+            try await checkNavigation(controller, urls: urls)
+        } catch {
+            job.cancel()
+            _ = await job.value
+            throw error
+        }
+        let report = await job.value
+        try require(!report.cancelled && report.failed == 0 && report.saved == sources.count, "Incomplete stress export")
+        try require(!model.isExporting && model.batchTask == nil, "Export retained its job")
+        model.library.endMoving(try model.library.beginMoving(Set(sources)))
+        let intact = try await Task.detached {
+            try sources.allSatisfy { try Data(contentsOf: $0) == ($0 == sources[0] ? large : small) }
+        }.value
+        try require(intact, "Export changed an original")
+        try require(try fm.contentsOfDirectory(atPath: folder.path).count == report.saved, "Missing export output")
+        log("Exported \(report.saved) JPEGs including one 48 MP photo. All originals unchanged.")
+    }
+
     private static func checkNavigation(_ controller: FocalWindow, urls: [URL]) async throws {
         let model = controller.model
         model.openFromGrid(urls[6])
@@ -221,6 +254,7 @@ enum StressChecks {
         var position = 6
         var direction = 1
         var settle = [Double]()
+        var duringExport = [Double]()
         for step in 1...1_000 {
             if position == urls.count - 1 { direction = -1 }
             if position == 0 { direction = 1 }
@@ -228,9 +262,12 @@ enum StressChecks {
             model.step(direction)
             try require(model.photo == urls[position] && !model.viewerReadyForActions, "Navigation exposed the preceding photo")
             if step.isMultiple(of: 10) {
+                let exporting = model.isExporting
                 let start = now
                 try await waitForPhoto(controller, url: urls[position])
-                settle.append((now - start) * 1_000)
+                let elapsed = (now - start) * 1_000
+                settle.append(elapsed)
+                if exporting { duringExport.append(elapsed) }
             } else {
                 try await Task.sleep(for: .milliseconds(6))
             }
@@ -239,6 +276,9 @@ enum StressChecks {
         try await waitForGrid(controller)
         log(String(format: "1,000 navigation steps. Burst settle median %.2f ms, p95 %.2f ms.",
                    percentile(settle, 0.5), percentile(settle, 0.95)))
+        try require(!duringExport.isEmpty, "No navigation bursts overlapped the export")
+        log(String(format: "%d bursts during export. Settle median %.2f ms, p95 %.2f ms.",
+                   duringExport.count, percentile(duringExport, 0.5), percentile(duringExport, 0.95)))
     }
 
     private static func checkOpening(_ controller: FocalWindow, urls: [URL]) async throws {

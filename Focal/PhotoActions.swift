@@ -493,8 +493,16 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     }
 
     private func copyImage(_ target: PhotoActionTarget) {
-        let operation = startCopy(target, to: .general)
+        #if FOCAL_UI_TESTS
+        let board = NSPasteboard.withUniqueName()
+        #else
+        let board = NSPasteboard.general
+        #endif
+        let operation = startCopy(target, to: board)
         Task { [model] in
+            #if FOCAL_UI_TESTS
+            defer { board.releaseGlobally() }
+            #endif
             do { try await operation.value }
             catch is CancellationError { return }
             catch { model.message("Couldn’t Copy Image", error.localizedDescription) }

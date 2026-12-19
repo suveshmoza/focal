@@ -165,16 +165,35 @@ func checkBatchExport(_ base: URL) async throws {
         if case .finished(_, 1, 0) = event {
             model.selection = unavailable
             precondition((try? library.beginMoving([second])) == nil)
-            model.batchTask?.cancel()
+            precondition(model.exportFeedback.status?.label == "Exported 1 / 2")
+            model.exportFeedback.stop(model.batchTask)
+            precondition(model.exportFeedback.status?.stopping == true)
         }
     }
     let cancelled = await batch.value
     precondition(cancelled.cancelled && cancelled.saved == 1 && model.selection == unavailable)
+    precondition(model.exportFeedback.status?.label == "Canceled · 1 saved")
     precondition(model.batchTask == nil && !model.isExporting)
     library.endMoving(try library.beginMoving([first, second]))
     let delivered = try ImageFile(delivery.appendingPathComponent("Lake.png"))
     precondition(delivered.uprightSize == cropped.uprightSize)
     precondition((try? fm.contentsOfDirectory(atPath: delivery.path).count) == 1)
+    // A second batch can finish before the previous errors have been reviewed.
+    let partial = try await model.startBatch([targets[0], missing, targets[1]], to: delivery,
+                                             format: .jpeg, options: options)
+    _ = await partial.value
+    let feedback = model.exportFeedback
+    precondition(feedback.status?.label == "Exported 2 / 3" && feedback.status?.failed == 1)
+    let retry = try await model.startBatch(targets, to: delivery, format: .jpeg, options: options)
+    _ = await retry.value
+    precondition(feedback.status?.label == "Exported 2 photos")
+    try await Task.sleep(for: .milliseconds(2_150))
+    precondition(feedback.status?.report?.failures.first?.contains(unavailable.lastPathComponent) == true)
+    let window = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
+    feedback.reviewErrors(in: window)
+    guard let details = window.attachedSheet else { preconditionFailure("Missing export error details") }
+    window.endSheet(details)
+    precondition(feedback.status == nil)
     precondition((try? Data(contentsOf: first)) == bytes && (try? Data(contentsOf: second)) == bytes)
     precondition((try? Data(contentsOf: existing)) == sentinel)
     print("Batch export preferences, collision handling, partial failures, cancellation and saved edits passed.")
