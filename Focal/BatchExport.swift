@@ -94,11 +94,11 @@ enum BatchExport {
     }
 
     @MainActor
-    static func present(_ targets: [PhotoActionTarget], preferences: UserDefaults, in window: NSWindow?) async {
-        guard let window, window.attachedSheet == nil else { return }
+    static func present(_ targets: [PhotoActionTarget], model: Workspace) async {
+        guard let window = model.hostWindow, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
         let count = targets.count
-        let accessory = configure(panel, count: count, preferences: preferences)
+        let accessory = configure(panel, count: count, preferences: model.preferences)
         if targets.contains(where: { $0.frameIndex != nil }) {
             panel.message += " Animated images export as stills of their first frame."
         }
@@ -125,8 +125,9 @@ enum BatchExport {
         status.setFrameSize(status.fittingSize)
         alert.accessoryView = status
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        let job = Task {
-            await run(targets, to: folder, format: format, options: options) { event in
+        let job: Task<Report, Never>
+        do {
+            job = try await model.startBatch(targets, to: folder, format: format, options: options) { event in
                 switch event {
                 case .starting(let index, let filename):
                     name.stringValue = "\((index + 1).formatted()) of \(count.formatted()) · \(filename)"
@@ -134,6 +135,9 @@ enum BatchExport {
                     bar.doubleValue = Double(saved + failed)
                 }
             }
+        } catch {
+            model.message("Couldn’t Export Photos", error.localizedDescription)
+            return
         }
         alert.beginSheetModal(for: window) { _ in job.cancel() }
         let report = await job.value

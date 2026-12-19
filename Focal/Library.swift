@@ -24,6 +24,7 @@ final class PhotoLibrary: ObservableObject {
 
     private let observers = NSHashTable<AnyObject>.weakObjects()
     private var moving = [UUID: Set<URL>]()
+    private var exportSources = [UUID: Set<URL>]()
 
     func observe(_ observer: any LibraryObserver) { observers.add(observer) }
 
@@ -36,6 +37,9 @@ final class PhotoLibrary: ObservableObject {
     // A file can be edited in another window while a confirmation sheet is
     // open. Reserve the affected URLs before yielding for a rename or Trash.
     func beginMoving(_ urls: Set<URL>) throws -> UUID {
+        guard exportSources.values.allSatisfy({ $0.isDisjoint(with: urls) }) else {
+            throw CatalogError(message: "Wait for these photos to finish exporting before moving them.")
+        }
         for case let observer as any LibraryObserver in observers.allObjects {
             if let url = observer.editingPhoto, urls.contains(url) {
                 throw CatalogError(message: "Finish editing “\(url.lastPathComponent)” in the other window first.")
@@ -51,6 +55,19 @@ final class PhotoLibrary: ObservableObject {
 
     func isMoving(_ url: URL) -> Bool { moving.values.contains { $0.contains(url) } }
     func endMoving(_ id: UUID) { moving[id] = nil }
+
+    // Readers may share a source, including across windows. Only a move conflicts.
+    func beginExporting(_ urls: Set<URL>) throws -> UUID {
+        guard moving.values.allSatisfy({ $0.isDisjoint(with: urls) }) else {
+            throw CatalogError(message: "Wait for the selected photos to finish moving before exporting.")
+        }
+        let id = UUID()
+        exportSources[id] = urls
+        return id
+    }
+
+    func finishedExporting(_ url: URL, in id: UUID) { exportSources[id]?.remove(url) }
+    func endExporting(_ id: UUID) { exportSources[id] = nil }
 
     @Published private(set) var folders: [LibraryFolder] = []
     @Published private(set) var albums: [LibraryAlbum] = []

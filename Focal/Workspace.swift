@@ -162,6 +162,7 @@ final class Workspace: ObservableObject {
     @Published var isZooming = false
     @Published private(set) var isShowingInfo = false
     @Published private(set) var isExporting = false
+    private(set) var batchTask: Task<BatchExport.Report, Never>?
 
     private enum Origin { case grid(LibraryQuery), selected, finder, externalSet }
     private var origin: Origin = .finder
@@ -1349,9 +1350,39 @@ final class Workspace: ObservableObject {
 
     func exportCopies(_ targets: [PhotoActionTarget]) async {
         guard !isEditing, !isExporting, !targets.isEmpty else { return }
+        await BatchExport.present(targets, model: self)
+    }
+
+    // Each window owns its job. The renderer uses the original targets, edits and
+    // security grants even if the user switches folders or opens a different photo.
+    func startBatch(_ targets: [PhotoActionTarget], to folder: URL, format: ExportFormat, options: ExportOptions,
+                    progress: @escaping @MainActor @Sendable (BatchExport.Event) -> Void = { _ in })
+        async throws -> Task<BatchExport.Report, Never> {
+        guard !isExporting, !targets.isEmpty else { throw CocoaError(.userCancelled) }
         isExporting = true
-        defer { isExporting = false }
-        await BatchExport.present(targets, preferences: preferences, in: hostWindow)
+        let sources = await Task.detached(priority: .userInitiated) { Set(targets.map(\.url)) }.value
+        let reservation: UUID
+        do {
+            reservation = try library.beginExporting(sources)
+        } catch {
+            isExporting = false
+            throw error
+        }
+        let job = Task { [self] in
+            defer {
+                library.endExporting(reservation)
+                batchTask = nil
+                isExporting = false
+            }
+            return await BatchExport.run(targets, to: folder, format: format, options: options) { [library] event in
+                if case .finished(let url, _, _) = event {
+                    library.finishedExporting(url, in: reservation)
+                }
+                progress(event)
+            }
+        }
+        batchTask = job
+        return job
     }
 
     func exportCopy(_ target: PhotoActionTarget) {

@@ -141,6 +141,34 @@ func checkBatchExport(_ base: URL) async throws {
     precondition(folded.saved == 1 && folded.failed == 1 && !fm.fileExists(atPath: differentCase.path))
     let failures = await BatchExport.run(Array(repeating: missing, count: 60), to: empty, format: .jpeg, options: options)
     precondition(failures.failed == 60 && failures.failures.count == 50)
+
+    let library = PhotoLibrary(databaseURL: base.appendingPathComponent("batch.sqlite"), watchChanges: false)
+    let model = Workspace(library: library, preferences: preferences)
+    let delivery = folder.appendingPathComponent("Delivery", isDirectory: true)
+    try fm.createDirectory(at: delivery, withIntermediateDirectories: true)
+    let locked = try library.beginMoving([first])
+    do {
+        _ = try await model.startBatch(targets, to: delivery, format: .png, options: options)
+        preconditionFailure("A conflicting batch should have been refused")
+    } catch is CatalogError {}
+    precondition(!model.isExporting && model.batchTask == nil)
+    library.endMoving(locked)
+
+    let batch = try await model.startBatch(targets, to: delivery, format: .png, options: options) { event in
+        precondition(model.isExporting)
+        if case .finished(_, 1, 0) = event {
+            model.selection = unavailable
+            precondition((try? library.beginMoving([second])) == nil)
+            model.batchTask?.cancel()
+        }
+    }
+    let cancelled = await batch.value
+    precondition(cancelled.cancelled && cancelled.saved == 1 && model.selection == unavailable)
+    precondition(model.batchTask == nil && !model.isExporting)
+    library.endMoving(try library.beginMoving([first, second]))
+    let delivered = try ImageFile(delivery.appendingPathComponent("Lake.png"))
+    precondition(delivered.uprightSize == cropped.uprightSize)
+    precondition((try? fm.contentsOfDirectory(atPath: delivery.path).count) == 1)
     precondition((try? Data(contentsOf: first)) == bytes && (try? Data(contentsOf: second)) == bytes)
     precondition((try? Data(contentsOf: existing)) == sentinel)
     print("Batch export preferences, collision handling, partial failures, cancellation and saved edits passed.")

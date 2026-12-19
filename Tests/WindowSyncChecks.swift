@@ -32,6 +32,24 @@ func checkWindowSync() async throws {
     let left = Workspace(library: library, preferences: preferences)
     let right = Workspace(library: library, preferences: preferences)
     let grid = Workspace(library: library, preferences: preferences)
+    // Independent windows may export the same original. Only pending readers
+    // prevent moving it, and unrelated photos stay available.
+    let reader = try library.beginExporting([a, b])
+    let secondReader = try library.beginExporting([a])
+    library.finishedExporting(a, in: reader)
+    do {
+        _ = try library.beginMoving([a])
+        preconditionFailure("Moving a photo out from under the other export")
+    } catch is CatalogError {}
+    library.endExporting(secondReader)
+    let moving = try library.beginMoving([a, c])
+    do {
+        _ = try library.beginExporting([c])
+        preconditionFailure("Exporting a photo that is moving")
+    } catch is CatalogError {}
+    library.endMoving(moving)
+    library.endExporting(reader)
+    library.endMoving(try library.beginMoving([a, b, c]))
     grid.chooseLibraryFolder(library.folders.first { $0.url == other }!.id)
     grid.search("C", immediately: true)
     grid.selection = c
