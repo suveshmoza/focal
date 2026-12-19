@@ -357,6 +357,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     @objc private func runCommand(_ item: NSMenuItem) {
         guard let command = Command(rawValue: item.tag) else { return }
+        // Advancing the viewer must not turn one held shortcut into several deletions.
+        if command == .trash, let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat { return }
         if command == .favorite, let url = item.representedObject as? URL {
             toggleFavorites([url])
         } else if let pinned = item.representedObject as? Group {

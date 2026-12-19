@@ -1,7 +1,7 @@
 import AppKit
 import Darwin
 
-/// Pin the directory entry before asking the user. A replacement at the same
+/// Pin the directory entry before requesting access. A replacement at the same
 /// path must never inherit a pending Rename, Move to Trash or Undo command.
 struct PhotoFileSnapshot: Sendable {
     let url: URL
@@ -214,7 +214,7 @@ final class PhotoFileOperations {
                 do {
                     let reservation = try model.library.beginMoving(requested)
                     defer { model.library.endMoving(reservation) }
-                    guard !model.isEditing, await confirmTrash(files, in: window) else { return }
+                    guard !model.isEditing else { return }
                     let grants = try await authorize(parents, in: window)
                     guard !model.isEditing else { return }
                     let (batch, errors) = await Self.recycle(files, grants: grants)
@@ -406,11 +406,15 @@ final class PhotoFileOperations {
     }
 
     private static func recycleURLs(_ urls: [URL]) async -> ([URL: URL], String?) {
+        #if FOCAL_UI_TESTS
+        await FocalUITestScene.recycle(urls)
+        #else
         await withCheckedContinuation { continuation in
             NSWorkspace.shared.recycle(urls) { moved, error in
                 continuation.resume(returning: (moved, error?.localizedDescription))
             }
         }
+        #endif
     }
 
     private func askForName(_ url: URL, in window: NSWindow) async -> String? {
@@ -434,27 +438,6 @@ final class PhotoFileOperations {
         alert.window.initialFirstResponder = field
         guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return nil }
         return field.stringValue
-    }
-
-    private func confirmTrash(_ files: [PhotoFileSnapshot], in window: NSWindow) async -> Bool {
-        let alert = NSAlert()
-        alert.messageText = files.count == 1
-            ? "Move “\(files[0].url.lastPathComponent)” to Trash?"
-            : "Move \(files.count.formatted()) files to Trash?"
-        if files.count == 1 {
-            let url = files[0].url
-            let movie = (model.photo == url ? model.liveMotion : nil) ?? model.library.liveMotion(for: url)
-            if let movie {
-                alert.informativeText = "Only the still photo will move to Trash. The Live Photo video “\(movie.lastPathComponent)” will stay in its folder."
-            } else {
-                alert.informativeText = "This moves the original file to Trash."
-            }
-        } else {
-            alert.informativeText = "Only the selected files will move to Trash. Paired Live Photo videos stay in their folders."
-        }
-        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
-        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 
     private func report(_ failures: [String], title: String, hint: String? = nil) {

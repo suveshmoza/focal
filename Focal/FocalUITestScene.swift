@@ -24,6 +24,7 @@ enum FocalUITestScene {
     private static let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("FocalScenes", isDirectory: true)
     private static var folder: URL { root.appendingPathComponent("Coast", isDirectory: true) }
+    private static let testTrash = root.appendingPathComponent("Trash-\(UUID().uuidString)", isDirectory: true)
 
     static func makeCoordinator() -> WindowCoordinator {
         precondition(Bundle.main.bundleIdentifier == identifier)
@@ -58,6 +59,25 @@ enum FocalUITestScene {
                 }
             } catch { fatalError("Could not seed UI fixtures: \(error)") }
         }
+    }
+
+    // Keep the actual move and Undo paths, but never send fixtures to Finder's Trash.
+    static func recycle(_ urls: [URL]) async -> ([URL: URL], String?) {
+        let files = FileManager.default
+        let parent = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        guard urls.allSatisfy({ $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == parent }) else {
+            return ([:], "UI tests can only move generated photos.")
+        }
+        var moved = [URL: URL]()
+        do {
+            try files.createDirectory(at: testTrash, withIntermediateDirectories: true)
+            for source in urls {
+                let destination = testTrash.appendingPathComponent(source.lastPathComponent)
+                try files.moveItem(at: source, to: destination)
+                moved[source] = destination
+            }
+            return (moved, nil)
+        } catch { return (moved, error.localizedDescription) }
     }
 
     nonisolated private static func draw(_ url: URL, index: Int) throws {

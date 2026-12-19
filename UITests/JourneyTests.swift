@@ -171,7 +171,7 @@ final class JourneyTests: FocalCase {
         ready(window.staticTexts["Weekends"])
     }
 
-    func testRenameAndCancelTrash() {
+    func testRenameAndUndoTrash() {
         launch()
         open()
         menu("File", "Rename…")
@@ -179,12 +179,18 @@ final class JourneyTests: FocalCase {
         ready(renameSheet.textFields["File name"])
         app.typeText("Reef sunset")
         renameSheet.buttons["Rename"].click()
-        ready(window.staticTexts["Reef sunset.png"])
+        let title = window.staticTexts["Reef sunset.png"]
+        ready(title)
         app.typeKey(.delete, modifierFlags: .command)
-        let trashSheet = window.sheets.firstMatch
-        ready(trashSheet.buttons["Move to Trash"])
-        trashSheet.buttons["Cancel"].click()
-        ready(window.staticTexts["Reef sunset.png"])
+        XCTAssertFalse(window.sheets.firstMatch.exists)
+        wait("Viewer did not advance after Move to Trash") { !title.exists && self.edit.isEnabled }
+        XCTAssertFalse(window.descendants(matching: .any)["trash-progress"].exists)
+        command("[")
+        ready(window.buttons["Reef.png"])
+        let renamed = window.buttons["Reef sunset.png"]
+        XCTAssertFalse(renamed.exists)
+        command("z")
+        ready(renamed)
     }
 
     func testNewWindowWithDraft() {
