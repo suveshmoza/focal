@@ -387,10 +387,13 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
         awaitingMaintenance = deferInitialMaintenance
     }
 
-    func location(for key: ThumbnailKey) -> URL? {
+    func location(for key: ThumbnailKey, legacy: Bool = false) -> URL? {
+        // A shared disk slot keeps only the largest requested preview. Decoded
+        // images in the memory cache are still sized for each individual view.
+        let identity = legacy ? key : ThumbnailKey(url: key.url, date: key.date, edit: key.edit, pixels: 0)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        guard let encoded = try? encoder.encode(key) else { return nil }
+        guard let encoded = try? encoder.encode(identity) else { return nil }
         let name = SHA256.hash(data: encoded).map { String(format: "%02x", $0) }.joined()
         return folder.appendingPathComponent(name)
     }
@@ -400,28 +403,79 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
     private struct Entry: Codable {
         let version: ImageSourceVersion
         let image: Data
+        let pixels: Int? // Older entries encoded the size in the filename.
     }
 
-    func read(_ url: URL, version: ImageSourceVersion?) -> CGImage? {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+    func read(_ url: URL, key: ImageCacheKey) -> CGImage? {
+        guard (try? checkDirectory()) != nil else { return nil }
+        let requested = key.value.pixels
+        if let hit = readFile(url, key: key, shared: true), let entry = hit.entry {
+            let size = entry.pixels ?? 0
+            if size > requested, let version = key.version, let legacy = location(for: key.value, legacy: true) {
+                // A previous release may have written both sizes. Retire the
+                // smaller one lazily, only after reading a valid replacement.
+                if let file = try? fileInfo(legacy), let old = try? Data(contentsOf: legacy),
+                   (try? PropertyListDecoder().decode(Entry.self, from: old))?.version == version {
+                    lock.withLock {
+                        guard (try? fileInfo(url)) != nil, (try? FileManager.default.removeItem(at: legacy)) != nil else { return }
+                        total? -= file.bytes
+                    }
+                }
+            } else if size < requested, let legacy = location(for: key.value, legacy: true),
+                      let larger = readFile(legacy, key: key, shared: false), larger.entry?.version == entry.version {
+                return larger.image
+            }
+            return hit.image
+        }
+        if let legacy = location(for: key.value, legacy: true),
+           let hit = readFile(legacy, key: key, shared: false) {
+            if let version = key.version, let entry = hit.entry {
+                // Migrate only a verified exact match, without another lossy encode.
+                store(Entry(version: version, image: entry.image, pixels: requested),
+                      at: url, source: key.value.url, replacing: legacy)
+            }
+            return hit.image
+        }
+        // The old grid and date covers used 64-pixel steps. Probe a bounded
+        // set of larger keys only when the original cannot be decoded offline.
+        if key.version == nil {
+            for size in stride(from: 128, through: 1024, by: 64) where size > requested {
+                let other = ThumbnailKey(url: key.value.url, date: key.value.date, edit: key.value.edit, pixels: size)
+                if let legacy = location(for: other, legacy: true),
+                   let hit = readFile(legacy, key: key, shared: false) { return hit.image }
+            }
+        }
+        return nil
+    }
+
+    private func readFile(_ url: URL, key: ImageCacheKey, shared: Bool) -> (image: CGImage, entry: Entry?)? {
+        guard let file = try? fileInfo(url),
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         let pixels: Data
-        if let entry = try? PropertyListDecoder().decode(Entry.self, from: data) {
-            guard version == nil || version == entry.version else { return nil }
+        let requested = key.value.pixels
+        let entry = try? PropertyListDecoder().decode(Entry.self, from: data)
+        if let entry {
+            // Offline, a smaller verified tile is preferable to a placeholder.
+            // A reconnected volume always checks the source and requested size.
+            guard key.version == nil || (key.version == entry.version &&
+                  (!shared || (entry.pixels ?? 0) >= requested)) else { return nil }
             pixels = entry.image
         } else {
-            // Legacy thumbnails are usable offline. Refresh them on reconnect.
-            guard version == nil else { return nil }
+            // Unversioned exact-size thumbnails remain available offline.
+            guard !shared, key.version == nil else { return nil }
             pixels = data
         }
         guard let src = CGImageSourceCreateWithData(pixels as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-        else { return nil }
+              let image = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, requested)
+              ] as CFDictionary) else { return nil }
         // Refresh the eviction order at most daily for frequently viewed photos.
-        if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-           date.timeIntervalSinceNow < -86_400 {
+        if file.modified.timeIntervalSinceNow < -86_400 {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         }
-        return image
+        return (image, entry)
     }
 
     // Eviction, storage reporting and Clear Cache must agree on which files
@@ -505,16 +559,19 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
         }
     }
 
-    func write(_ image: CGImage, to url: URL, version: ImageSourceVersion) {
+    func write(_ image: CGImage, to url: URL, key: ImageCacheKey) {
+        guard let version = key.version else { return }
         let encoded = NSMutableData()
         let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
         let type = opaque ? UTType.jpeg : .png
         guard let dest = CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-        guard CGImageDestinationFinalize(dest),
-              let data = try? PropertyListEncoder().encode(Entry(version: version, image: encoded as Data)),
-              data.count <= limit else { return }
+        guard CGImageDestinationFinalize(dest) else { return }
+        store(Entry(version: version, image: encoded as Data, pixels: key.value.pixels), at: url, source: key.value.url)
+    }
 
+    private func store(_ entry: Entry, at url: URL, source: URL, replacing legacy: URL? = nil) {
+        guard let data = try? PropertyListEncoder().encode(entry), data.count <= limit else { return }
         lock.withLock {
             let fm = FileManager.default
             do {
@@ -528,11 +585,20 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
                 var previous = 0
                 do {
                     previous = try fileInfo(target).bytes
+                    // Concurrent workers can finish a smaller request last.
+                    if let bytes = try? Data(contentsOf: target, options: .mappedIfSafe),
+                       let current = try? PropertyListDecoder().decode(Entry.self, from: bytes),
+                       current.version == entry.version, (current.pixels ?? 0) > (entry.pixels ?? 0) { return }
                 } catch CocoaError.fileReadNoSuchFile {}
+                try entry.version.validate(at: source)
                 try data.write(to: target, options: .atomic)
                 target.removeAllCachedResourceValues()
                 let published = try fileInfo(target).bytes
                 total? += published - previous
+                if let legacy, legacy != target, let file = try? fileInfo(legacy) {
+                    try fm.removeItem(at: legacy)
+                    total? -= file.bytes
+                }
                 // At launch the shared pipeline gets an explicit background
                 // pass after the first grid. Never scan the directory before it.
                 if !awaitingMaintenance && (total == nil || (total ?? 0) > limit) { try trimIfNeeded() }
@@ -662,7 +728,7 @@ final class ImagePipeline: @unchecked Sendable {
             let generation = self.thumbnailGeneration
             if let found = self.thumbnails.object(forKey: key) { return (found, generation, key) }
             let location = self.diskCache?.location(for: key.value)
-            if let location, let hit = self.diskCache?.read(location, version: key.version) {
+            if let location, let hit = self.diskCache?.read(location, key: key) {
                 self.thumbnails.setObject(hit, forKey: key, cost: hit.bytesPerRow * hit.height)
                 return (hit, generation, key)
             }
@@ -690,7 +756,7 @@ final class ImagePipeline: @unchecked Sendable {
 
     private func storeThumbnail(_ image: CGImage, key: ImageCacheKey, location: URL?) {
         thumbnails.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
-        if let location, let version = key.version { diskCache?.write(image, to: location, version: version) }
+        if let location { diskCache?.write(image, to: location, key: key) }
     }
 
     func dimensions(url: URL, edit: PhotoEdit, source: ImageSourceVersion? = nil) async throws -> CGSize {

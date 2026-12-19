@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -205,6 +206,79 @@ struct ImageChecks {
         if fullSize { print("Thumbnail budget passed. Kept 200 and 256 MiB, trimmed 264 to 192 MiB.") }
     }
 
+    static func checkThumbnailReuse(in dir: URL) async throws {
+        let fm = FileManager.default
+        let folder = dir.appendingPathComponent("thumbnail-reuse", isDirectory: true)
+        let photo = dir.appendingPathComponent("transparent.png")
+        let detached = dir.appendingPathComponent("unmounted.png")
+        let edit = PhotoEdit(geometry: [.rotateRight])
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try createPhoto(photo, type: .png, width: 1024, height: 768, alpha: 0.5)
+        let pipeline = ImagePipeline(thumbnailDirectory: folder)
+        func files() throws -> [URL] { try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) }
+        @Sendable func load(_ cache: ImagePipeline, _ pixels: Int) async throws -> CGImage {
+            try await cache.thumbnail(url: photo, modified: date, edit: edit, pixels: pixels)
+        }
+        _ = try await load(pipeline, 128)
+        let initial = try Data(contentsOf: files()[0])
+        async let grid = load(pipeline, 512)
+        async let strip = load(pipeline, 192)
+        let outputs = try await (grid, strip)
+        try check(outputs.0.height == 512 && outputs.1.height == 192, "Concurrent thumbnail dimensions")
+        let saved = try files()
+        try check(saved.count == 1, "Different sizes created redundant disk thumbnails")
+        let shared = saved[0]
+        let data = try Data(contentsOf: shared)
+        try fm.moveItem(at: photo, to: detached)
+        let offline = ImagePipeline(thumbnailDirectory: folder)
+        let large = try await load(offline, 512)
+        let small = try await load(offline, 192)
+        try check(large.height == 512 && small.width == 144 && small.height == 192, "Offline resize lost the largest preview")
+        try check(try (126...129).contains(sample(small, 0.25, 0.25, includeAlpha: true)[3]), "Thumbnail reuse lost transparency")
+        try check(try Data(contentsOf: shared) == data, "A smaller request overwrote the larger thumbnail")
+
+        // Simulate the old, size-specific property list on a disconnected volume.
+        struct LegacyKey: Encodable { let url: URL; let date: Date; let edit: PhotoEdit; let pixels: Int }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        func legacyFile(_ pixels: Int) throws -> URL {
+            let key = try encoder.encode(LegacyKey(url: photo, date: date, edit: edit, pixels: pixels))
+            return folder.appendingPathComponent(SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined())
+        }
+        let location = try legacyFile(512)
+        var entry = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
+        entry.removeValue(forKey: "pixels")
+        try PropertyListSerialization.data(fromPropertyList: entry, format: .binary, options: 0).write(to: location)
+        try fm.removeItem(at: shared)
+        let legacy = ImagePipeline(thumbnailDirectory: folder)
+        try check(try await load(legacy, 192).height == 192, "Offline filmstrip missed a larger legacy grid preview")
+        try check(try await load(legacy, 512).height == 512, "Legacy exact thumbnail missing offline")
+        try check(try files().map(\.lastPathComponent) == [location.lastPathComponent],
+                  "A disconnected thumbnail was migrated without validation")
+        try fm.moveItem(at: detached, to: photo)
+        try initial.write(to: legacyFile(128))
+        _ = try await load(legacy, 512)
+        _ = try await load(legacy, 128)
+        try check(try files().map(\.lastPathComponent) == [shared.lastPathComponent],
+                  "A validated legacy thumbnail was duplicated or lost")
+        _ = try await legacy.thumbnail(url: photo, modified: date, edit: PhotoEdit(), pixels: 192)
+        try check(try files().count == 2, "Different edits incorrectly shared a thumbnail")
+        async let maintenance: Void = legacy.maintainThumbnailCache()
+        try await legacy.clearThumbnailCache()
+        await maintenance
+        try check(try files().isEmpty, "Background maintenance repopulated a cleared cache")
+
+        // A same-date replacement has a smaller, newer tile. Prefer it over a
+        // stale large preview until the drive is reconnected.
+        try fm.moveItem(at: photo, to: detached)
+        try createPhoto(photo, type: .png, width: 768, height: 1024)
+        _ = try await load(legacy, 192)
+        try data.write(to: location)
+        try fm.moveItem(at: photo, to: dir.appendingPathComponent("replacement.png"))
+        let fallback = try await load(legacy, 512)
+        try check(fallback.width > fallback.height, "Offline grid used a stale preview of a replaced source")
+    }
+
     static func checkThumbnailCache(in dir: URL) async throws {
         let folder = dir.appendingPathComponent("thumbnail-test", isDirectory: true)
         let pipeline = ImagePipeline(thumbnailDirectory: folder)
@@ -384,6 +458,7 @@ struct ImageChecks {
         let disk = dir.appendingPathComponent("cache", isDirectory: true)
         let pipeline = ImagePipeline(thumbnailDirectory: disk, diskLimit: 8 * 1024)
         try await checkThumbnailBudget(in: dir, fullSize: CommandLine.arguments.contains("--cache-budget"))
+        try await checkThumbnailReuse(in: dir)
         try await checkThumbnailCache(in: dir)
         try await checkTones(in: dir, pipeline: pipeline)
         try await checkRAW(in: dir, pipeline: pipeline)
