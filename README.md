@@ -47,7 +47,7 @@ Right-click a photo for quick actions. While editing, choose **Done** or **Cance
 | --- | --- | --- |
 | Settings | Choose **Focal → Settings…** to change thumbnail size, filenames, viewer background, filmstrip visibility, and export defaults. | <kbd>⌘,</kbd> |
 | Menu bar | Turn on **Show Focal in the menu bar** in **Settings → General**. Click the Focal icon to bring back a window, open files, or revisit up to five recent items. The icon stays available while Focal is running, even with all windows closed. | — |
-| Thumbnail cache | In **Settings → Library**, check the space used by thumbnails or click **Clear Cache**. Focal rebuilds thumbnails as you browse. Your photos and saved edits stay intact. | — |
+| Thumbnail cache | Check disk usage or choose **Clear Cache** in **Settings → Library**. Above 256 MiB, Focal removes the oldest thumbnails until about 192 MiB remain. Clearing thumbnails leaves your library and edits intact. | — |
 | Multiple windows | Choose **File → New Window** to browse independently. Right-click a sidebar item or photo selection and choose **Open in New Window** to open it alongside the current view. | <kbd>⌥⌘N</kbd> new window · <kbd>⌘Return</kbd> open selection |
 | Photo library | Click **Add Folder…** to include a folder and its subfolders. Focal remembers your last folder or album, date view, sidebar visibility, and thumbnail size. | <kbd>⇧⌘O</kbd> |
 | Camera RAW | Open a RAW file from a camera supported by your Mac. Look for the **RAW** badge in the grid or choose **View → Filter → File Format → RAW**. | — |
@@ -101,6 +101,12 @@ For animations, **Copy Image**, **Print**, and **Export Current Frame…** use t
 
 Each export starts at original size. A long edge limit only reduces larger photos. For WebP, each side must be 16,383 pixels or less. Focal remembers JPEG and HEIC quality separately. Both metadata options start enabled and also apply to edited copies created by dragging or using **Open With**. Unedited files you drag out and photos you share can include camera details and GPS location. Focal shares edited photos as JPEG and uses PNG to preserve transparency.
 
+### Library storage
+
+The grid, timeline and filmstrip share previews. Cached previews remain available while a drive is disconnected and can age out as you browse other photos.
+
+After Focal has been inactive for a minute, it can reclaim unused space in the library database. Cleanup runs when at least 32 MiB and 25% of the database are free. It waits for indexing to finish and skips active edits, exports and playback. **Clear Cache** only removes thumbnails.
+
 ## Build and test
 
 Open `Focal.xcodeproj` and run the **Focal** scheme, or use these commands in a logged-in Mac desktop session. The universal Release build was verified with Xcode 27.3.
@@ -110,6 +116,8 @@ Open `Focal.xcodeproj` and run the **Focal** scheme, or use these commands in a 
 | `make app` | Build and verify `dist/Focal.app`. |
 | `make dmg` | Create a drag-to-Applications installer and its SHA-256 file in `dist/`. |
 | `make check` | Run the optimized Swift checks against temporary fixtures. |
+| `make benchmark` | Measure 100,000-photo browsing and catalog storage before and after removing a test folder. |
+| `make volume-check` | Check offline previews and reconnection with a temporary disk image. |
 | `make ui-check` | Exercise the native interface in a separate test sandbox. Keep the desktop free. |
 | `make visual-check` | Compare light and dark appearances against reviewed references on supported OS versions. |
 | `make accessibility-check` | Check core control names and hit regions. Collect native accessibility observations. |
