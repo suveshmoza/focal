@@ -34,6 +34,17 @@ func checkCatalogMaintenance(_ base: URL) throws {
     let album = try db.createAlbum(named: "Keep", photos: [photo])
     try require(try !compact(), "A small healthy catalog was rewritten")
 
+    func hasLegacyIndex(_ connection: LibraryDatabase) throws -> Bool {
+        try connection.query("SELECT 1 FROM sqlite_master WHERE name='entry_order'").step()
+    }
+    try require(try !hasLegacyIndex(db), "New libraries built an unused folder sort index")
+    try db.exec("CREATE INDEX entry_order ON entries(folder,modified DESC,path)")
+    try require(try !LibraryDatabase.reclaimSpace(at: path, availableBytes: 0) { false } && hasLegacyIndex(db),
+                "An index was changed without sufficient disk space")
+    try require(try !compact() && !hasLegacyIndex(db) && !hasLegacyIndex(LibraryDatabase(path: path)),
+                "Idle index removal must survive relaunch without rebuilding a small catalog")
+    try require(try db.page(in: query, offset: 0, limit: 1).first?.url == photo, "Folder lookup lost a photo")
+
     // Keep enough real rows for the progress handler to interrupt VACUUM.
     // Create free pages independently of the schema's per-photo footprint.
     try db.exec("""

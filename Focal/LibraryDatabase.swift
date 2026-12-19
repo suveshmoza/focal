@@ -134,7 +134,6 @@ final class LibraryDatabase {
                     folder TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
                     path TEXT NOT NULL, modified REAL NOT NULL, PRIMARY KEY(folder,path)
                 ) WITHOUT ROWID;
-                CREATE INDEX IF NOT EXISTS entry_order ON entries(folder,modified DESC,path);
                 CREATE INDEX IF NOT EXISTS membership ON entries(path);
                 CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, modified REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS photo_order ON photos(modified DESC,path);
@@ -240,12 +239,12 @@ final class LibraryDatabase {
         guard !cancelled(), FileManager.default.fileExists(atPath: path) else { return false }
         let worker = try LibraryDatabase(path: path, flags: SQLITE_OPEN_READWRITE)
         do {
-            guard let bytes = try worker.compactionSize(), !cancelled() else { return false }
+            guard let work = try worker.maintenancePlan(), !cancelled() else { return false }
             let url = URL(fileURLWithPath: path)
             let capacity = availableBytes ?? (try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
                 .volumeAvailableCapacity)
             // VACUUM can need up to twice the catalog size for its copy and journal.
-            guard let capacity, capacity >= 2 * bytes, !cancelled() else { return false }
+            guard let capacity, capacity >= 2 * work.bytes, !cancelled() else { return false }
             sqlite3_wal_autocheckpoint(worker.db, 0)
             guard worker.checkpoint(), !cancelled() else { return false }
             return try withUnsafePointer(to: cancelled) { check in
@@ -255,6 +254,13 @@ final class LibraryDatabase {
                     return isCancelled() ? 1 : 0
                 }, UnsafeMutableRawPointer(mutating: check))
                 defer { sqlite3_progress_handler(worker.db, 0, nil, nil) }
+                if work.legacyIndex {
+                    // Folder membership uses the (folder,path) primary key. All
+                    // four sort orders read photos. Retire the old index off launch.
+                    try worker.exec("DROP INDEX IF EXISTS entry_order")
+                    guard !cancelled(), worker.checkpoint(), try worker.maintenancePlan() != nil,
+                          !cancelled() else { return false }
+                }
                 try worker.exec("VACUUM")
                 // A new reader can defer the final truncation until a later checkpoint.
                 if !cancelled() { _ = worker.checkpoint() }
@@ -272,15 +278,17 @@ final class LibraryDatabase {
         sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_TRUNCATE, nil, nil) == SQLITE_OK
     }
 
-    private func compactionSize() throws -> Int? {
+    private func maintenancePlan() throws -> (bytes: Int, legacyIndex: Bool)? {
         let space = try query("""
-            SELECT page_size,page_count,freelist_count
+            SELECT page_size,page_count,freelist_count,
+                   EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name='entries' AND name='entry_order')
             FROM pragma_page_size(),pragma_page_count(),pragma_freelist_count()
             """)
         guard try space.step() else { return nil }
         let pageSize = space.integer(0), pages = space.integer(1), free = space.integer(2)
-        guard Self.needsCompaction(pageSize: pageSize, pages: pages, free: free) else { return nil }
-        return pages * pageSize
+        let legacyIndex = space.integer(3) == 1
+        guard legacyIndex || Self.needsCompaction(pageSize: pageSize, pages: pages, free: free) else { return nil }
+        return (pages * pageSize, legacyIndex)
     }
 
     static func needsCompaction(pageSize: Int, pages: Int, free: Int) -> Bool {
