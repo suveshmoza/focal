@@ -220,8 +220,7 @@ private struct FileProgressOverlay: View {
             if let progress = operations.trashProgress {
                 FileProgressLabel(verb: "Deleted", count: progress.deleted, total: progress.total)
                     .fileProgressPill()
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Deleted \(progress.deleted.formatted()) / \(progress.total.formatted())")
+                    .accessibilityRepresentation { Text(verbatim: "Deleted \(progress.deleted.formatted()) / \(progress.total.formatted())") }
                     .accessibilityIdentifier("trash-progress")
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -239,8 +238,7 @@ private struct FileProgressOverlay: View {
                             FileProgressLabel(verb: "Exported", count: status.saved, total: status.total, failed: status.failed)
                         }
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(status.label)
+                    .accessibilityRepresentation { Text(verbatim: status.label) }
                     .accessibilityIdentifier("export-progress")
                     if status.report == nil {
                         Button {
@@ -315,8 +313,7 @@ struct FocalContent: View {
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.regularMaterial, in: Capsule())
                         .padding().allowsHitTesting(false)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(notice)
+                        .accessibilityRepresentation { Text(verbatim: notice) }
                         .accessibilityIdentifier("action-notice")
                         .transition(.opacity)
                 }

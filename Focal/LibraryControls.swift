@@ -388,9 +388,8 @@ private struct LibraryTitle: View {
                 }
             }
             .font(.system(size: NSFont.smallSystemFontSize))
-            .foregroundStyle(.secondary)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(counts.text)
+            .foregroundStyle(Color.primary.opacity(0.7))
+            .accessibilityRepresentation { Text(verbatim: counts.text) }
             .accessibilityIdentifier("library-counts")
         }
         .lineLimit(1)

@@ -23,18 +23,18 @@ final class JourneyTests: FocalCase {
         let tile = window.buttons["Bay 2.png"]
         ready(tile)
         let tabs = window.toolbars.radioGroups["Library view"]
-        let count = window.descendants(matching: .any)["library-counts"]
+        let count = window.staticTexts["library-counts"]
         ready(count)
         let center = tabs.frame.midX
         XCTAssertEqual(center, window.frame.midX, accuracy: 8)
         tile.click()
         for _ in 1..<9 { app.typeKey(.rightArrow, modifierFlags: .shift) }
-        wait("Missing nine selected photos") { count.label.contains("9 selected") }
+        wait("Missing nine selected photos") { (count.value as? String)?.contains("9 selected") == true }
         app.typeKey(.rightArrow, modifierFlags: .shift)
-        wait("Missing ten selected photos") { count.label.contains("10 selected") }
+        wait("Missing ten selected photos") { (count.value as? String)?.contains("10 selected") == true }
         XCTAssertEqual(tabs.frame.midX, center, accuracy: 1)
         command("a")
-        wait("Missing Select All count") { count.label.contains("40 selected") }
+        wait("Missing Select All count") { (count.value as? String)?.contains("40 selected") == true }
         XCTAssertEqual(tabs.frame.midX, center, accuracy: 1)
     }
 
@@ -223,7 +223,7 @@ final class JourneyTests: FocalCase {
         app.typeKey(.delete, modifierFlags: .command)
         XCTAssertFalse(window.sheets.firstMatch.exists)
         wait("Viewer did not advance after Move to Trash") { !title.exists && self.edit.isEnabled }
-        XCTAssertFalse(window.descendants(matching: .any)["trash-progress"].exists)
+        XCTAssertFalse(window.staticTexts["trash-progress"].exists)
         command("[")
         ready(window.buttons["Reef.png"])
         let renamed = window.buttons["Reef sunset.png"]
@@ -241,8 +241,8 @@ final class JourneyTests: FocalCase {
         app.typeKey(.rightArrow, modifierFlags: .shift)
         app.typeKey(.delete, modifierFlags: .command)
         XCTAssertFalse(window.sheets.firstMatch.exists)
-        let pill = window.descendants(matching: .any)["trash-progress"]
-        wait("Missing intermediate Trash count") { pill.exists && pill.label == "Deleted 1 / 2" }
+        let pill = window.staticTexts["trash-progress"]
+        wait("Missing intermediate Trash count") { pill.exists && pill.value as? String == "Deleted 1 / 2" }
         XCTAssertGreaterThan(pill.frame.minX, window.frame.midX)
         XCTAssertGreaterThan(pill.frame.minY, window.frame.midY)
         let capture = XCTAttachment(screenshot: window.screenshot())
@@ -261,11 +261,11 @@ final class JourneyTests: FocalCase {
         ready(window.buttons["Shot 4.png"])
         window.buttons["Bay 2.png"].click()
         command("a")
-        let counts = window.descendants(matching: .any)["library-counts"]
-        wait("Expected all 12 photos to be selected") { counts.exists && counts.label.contains("12 selected") }
+        let counts = window.staticTexts["library-counts"]
+        wait("Expected all 12 photos to be selected") { counts.exists && (counts.value as? String)?.contains("12 selected") == true }
         command("e", modifiers: [.command, .shift])
-        let progress = window.descendants(matching: .any)["export-progress"]
-        wait("Missing export progress") { progress.exists && progress.label == "Exported 7 / 12" }
+        let progress = window.staticTexts["export-progress"]
+        wait("Missing export progress") { progress.exists && progress.value as? String == "Exported 7 / 12" }
         XCTAssertFalse(window.sheets.firstMatch.exists)
         XCTAssertGreaterThan(progress.frame.minX, window.frame.midX)
         XCTAssertGreaterThan(progress.frame.minY, window.frame.midY)
@@ -285,12 +285,12 @@ final class JourneyTests: FocalCase {
         ready(strip)
         XCTAssertLessThan(progress.frame.maxY, strip.frame.minY)
         XCTAssertTrue(window.buttons["Cancel Export"].isHittable)
-        XCTAssertEqual(progress.label, "Exported 7 / 12")
+        XCTAssertEqual(progress.value as? String, "Exported 7 / 12")
         command("c")
-        let notice = window.descendants(matching: .any)["action-notice"]
-        wait("Missing copy confirmation") { notice.exists && notice.label == "Image copied" }
+        let notice = window.staticTexts["action-notice"]
+        wait("Missing copy confirmation") { notice.exists && notice.value as? String == "Image copied" }
         XCTAssertFalse(progress.frame.intersects(notice.frame))
-        wait("Export lost its original selection") { progress.exists && progress.label == "Exported 12 photos" }
+        wait("Export lost its original selection") { progress.exists && progress.value as? String == "Exported 12 photos" }
         XCTAssertFalse(window.buttons["Cancel Export"].exists)
         XCTAssertTrue(window.staticTexts["Bay 10.png"].exists)
     }
@@ -302,13 +302,13 @@ final class JourneyTests: FocalCase {
         window.buttons["Bay 2.png"].click()
         app.typeKey(.rightArrow, modifierFlags: .shift)
         app.typeKey(.delete, modifierFlags: .command)
-        let trash = window.descendants(matching: .any)["trash-progress"]
-        wait("Trash did not start alongside export") { trash.exists && trash.label == "Deleted 1 / 2" }
+        let trash = window.staticTexts["trash-progress"]
+        wait("Trash did not start alongside export") { trash.exists && trash.value as? String == "Deleted 1 / 2" }
         let cancel = window.buttons["Cancel Export"]
         XCTAssertFalse(trash.frame.intersects(progress.frame.union(cancel.frame)))
         XCTAssertTrue(cancel.isHittable)
         cancel.click()
-        wait("Cancellation lost completed copies") { progress.exists && progress.label == "Canceled · 7 saved" }
+        wait("Cancellation lost completed copies") { progress.exists && progress.value as? String == "Canceled · 7 saved" }
         wait("Cancellation interrupted Trash") { !trash.exists && !self.window.buttons["Bay 10.png"].exists }
     }
 
@@ -322,8 +322,8 @@ final class JourneyTests: FocalCase {
         let details = window.buttons["Review Export Errors"]
         ready(details)
         XCTAssertFalse(window.sheets.firstMatch.exists)
-        let progress = window.descendants(matching: .any)["export-progress"]
-        XCTAssertEqual(progress.label, "Exported 7 / 8")
+        let progress = window.staticTexts["export-progress"]
+        XCTAssertEqual(progress.value as? String, "Exported 7 / 8")
         first.click()
         details.click()
         ready(app.staticTexts["Exported 7 of 8 Photos"])
@@ -338,7 +338,7 @@ final class JourneyTests: FocalCase {
         ready(keep)
         keep.click()
         wait("Keeping the export closed the window") {
-            !keep.exists && progress.exists && progress.label == "Exported 7 / 12"
+            !keep.exists && progress.exists && progress.value as? String == "Exported 7 / 12"
         }
         command("w")
         let stop = app.buttons["Stop and Close"]
