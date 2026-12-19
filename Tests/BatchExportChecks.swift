@@ -141,6 +141,12 @@ func checkBatchExport(_ base: URL) async throws {
     precondition(folded.saved == 1 && folded.failed == 1 && !fm.fileExists(atPath: differentCase.path))
     let failures = await BatchExport.run(Array(repeating: missing, count: 60), to: empty, format: .jpeg, options: options)
     precondition(failures.failed == 60 && failures.failures.count == 50)
+    let diskFull = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+    let wrapped = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                          userInfo: [NSUnderlyingErrorKey: diskFull])
+    precondition(BatchExport.outOfSpace(CocoaError(.fileWriteOutOfSpace), at: folder))
+    precondition(BatchExport.outOfSpace(wrapped, at: folder))
+    precondition(!BatchExport.outOfSpace(ImagePipeline.Failure.unreadable, at: folder))
 
     let library = PhotoLibrary(databaseURL: base.appendingPathComponent("batch.sqlite"), watchChanges: false)
     let model = Workspace(library: library, preferences: preferences)

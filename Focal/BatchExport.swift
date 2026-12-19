@@ -66,16 +66,29 @@ enum BatchExport {
                 if report.failures.count < 50 {
                     report.failures.append("\(target.url.path) — \(error.localizedDescription)")
                 }
-                if !FileManager.default.isWritableFile(atPath: directory.path) {
-                    report.interrupted = "The destination folder is no longer writable. Check its permissions or reconnect the drive."
-                } else if case CocoaError.fileWriteOutOfSpace = error {
+                if outOfSpace(error, at: directory) {
                     report.interrupted = "The destination is out of space."
+                } else if !FileManager.default.isWritableFile(atPath: directory.path) {
+                    report.interrupted = "The destination folder is no longer writable. Check its permissions or reconnect the drive."
                 }
             }
             await progress(.finished(url: target.url, saved: report.saved, failed: report.failed))
             if report.interrupted != nil { break }
         }
         return report
+    }
+
+    static func outOfSpace(_ error: Error, at directory: URL) -> Bool {
+        if case CocoaError.fileWriteOutOfSpace = error { return true }
+        let failure = error as NSError
+        if failure.domain == NSPOSIXErrorDomain && failure.code == Int(ENOSPC) { return true }
+        if let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError {
+            return outOfSpace(cause, at: directory)
+        }
+        // Image I/O may fail at finalization without returning the filesystem error.
+        guard case ImagePipeline.Failure.writing = error else { return false }
+        let values = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return values?.volumeAvailableCapacity == 0
     }
 
     @MainActor
