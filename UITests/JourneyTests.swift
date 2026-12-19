@@ -203,6 +203,7 @@ final class JourneyTests: FocalCase {
         ready(add)
         app.typeKey(.leftArrow, modifierFlags: [])
         ready(remove)
+        wait("Viewer favorite action did not become available") { remove.isEnabled }
         app.typeKey("f", modifierFlags: [])
         ready(add)
         window.toolbars.buttons["Back to Library"].click()

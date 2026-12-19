@@ -357,6 +357,17 @@ struct PhotoActionChecks {
         actions.perform(.favorite)
         try await settle()
         precondition(!library.isFavorite(urls[0]) && additions.count == 2)
+        // Remove the catalog entry before the queued write starts.
+        model.backToLibrary()
+        model.selection = urls[0]
+        let window = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
+        model.window = window
+        actions.perform(.favorite)
+        library.removeFolder(library.folders[0].id)
+        try await settle()
+        guard let warning = window.attachedSheet else { preconditionFailure("Expected a missing favorite warning") }
+        window.endSheet(warning)
+        precondition(additions.count == 2, "A failed favorite must stay quiet")
         for url in urls { precondition((try? Data(contentsOf: url)) == png) }
     }
 

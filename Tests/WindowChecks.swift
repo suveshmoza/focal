@@ -153,7 +153,26 @@ enum WindowChecks {
         let finder = owner.active!
         precondition(finder !== right && right.model.isEditing && right.model.pendingEdit.exposure == 0.25)
         precondition(finder.model.total == 2 && finder.model.photo == external)
+        let narrow = finder.window!
+        narrow.setFrame(NSRect(origin: narrow.frame.origin, size: narrow.minSize), display: true)
+        finder.model.didDisplay(external)
+        finder.present()
+        guard let favorite = finder.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "favorite" }),
+              let overflow = favorite.menuFormRepresentation else { preconditionFailure("Missing favorite overflow item") }
+        precondition(overflow.view == nil && !overflow.isEnabled && !favorite.isEnabled)
         finder.model.step(1)
+        finder.model.didDisplay(second)
+        finder.present()
+        precondition(overflow.isEnabled && overflow.title == "Add to Favorites" && overflow.image != nil)
+        let menu = NSMenu()
+        menu.addItem(overflow.copy() as! NSMenuItem)
+        perform("Add to Favorites", in: menu)
+        let favoriteDeadline = ContinuousClock.now + .seconds(5)
+        while finder.model.photoActions.isChangingFavorites && ContinuousClock.now < favoriteDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        finder.present()
+        precondition(library.isFavorite(second) && overflow.title == "Remove from Favorites" && overflow.image != nil)
         finder.model.openInNewWindow?(.photos(PhotoSelection(second)))
         let clone = owner.active!
         finder.close()

@@ -651,6 +651,14 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 if item.label != label {
                     item.label = label
                 }
+                if let overflow = item.menuFormRepresentation {
+                    overflow.isEnabled = item.isEnabled
+                    if overflow.title != label {
+                        overflow.title = label
+                        overflow.image = NSImage(systemSymbolName: status == true ? "heart.slash" : "heart",
+                                                 accessibilityDescription: nil)
+                    }
+                }
                 item.view?.setAccessibilityLabel(label)
                 (item.view as? FavoriteButton)?.update(url: url, marked: status == true)
             }
@@ -771,6 +779,10 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         if item.isNavigational || id.rawValue == "sidebar" || id.rawValue == "info" { item.visibilityPriority = .high }
         if id.rawValue == "favorite" {
             item.view = FavoriteButton(target: self, action: #selector(useToolbar(_:)))
+            // AppKit would otherwise archive the custom button for the overflow menu.
+            let menu = NSMenu()
+            model.photoActions.addFavorite(to: menu)
+            item.menuFormRepresentation = menu.items.first?.copy() as? NSMenuItem
             return item
         }
         item.image = NSImage(systemSymbolName: spec.1, accessibilityDescription: spec.0)
