@@ -83,7 +83,7 @@ struct PhotoTrashBatch: Sendable {
 }
 
 @MainActor
-final class PhotoFileOperations {
+final class PhotoFileOperations: ObservableObject {
     private struct Rotation {
         let file: PhotoFileSnapshot
         var target: PhotoActionTarget
@@ -98,6 +98,8 @@ final class PhotoFileOperations {
 
     private unowned let model: Workspace
     private var undoStack = [UndoStep]()
+    @Published private(set) var trashProgress: (deleted: Int, total: Int)?
+    private var dismissProgress: Task<Void, Never>?
     private(set) var isBusy = false
     var canUndo: Bool { !isBusy && !model.isEditing && !model.albumActions.isUpdating && !undoStack.isEmpty }
     var undoTitle: String {
@@ -183,13 +185,26 @@ final class PhotoFileOperations {
         }
     }
 
-    func trash(_ targets: [PhotoActionTarget]) {
-        guard !model.isEditing, !isBusy, !targets.isEmpty, let window = model.hostWindow else { return }
+    func trash(_ target: PhotoActionTarget) {
+        trash(count: 1) { _ in target }
+    }
+
+    // A grid selection only needs file identities and access, not saved edits
+    // or animation metadata for every photo in the library.
+    func trash(_ selection: PhotoSelection, access: [ScopedAccess]) {
+        trash(count: selection.count) { PhotoActionTarget(url: selection.urls[$0], edit: PhotoEdit(), access: access) }
+    }
+
+    private func trash(count: Int, targetAt: @escaping @Sendable (Int) -> PhotoActionTarget) {
+        guard !model.isEditing, !isBusy, count > 0, let window = model.hostWindow else { return }
         isBusy = true
+        dismissProgress?.cancel()
+        trashProgress = count > 1 ? (0, count) : nil
         Task { [model] in
             defer {
-                withExtendedLifetime(targets) {}
+                withExtendedLifetime(targetAt) {}
                 isBusy = false
+                finishTrashProgress()
             }
             // Resolve one permission request per distinct parent off the main
             // thread. A Select All command can include an entire archive.
@@ -199,7 +214,9 @@ final class PhotoFileOperations {
                 var failures = [String]()
                 var seen = Set<URL>()
                 var directories = Set<URL>()
-                for target in targets where seen.insert(target.url).inserted {
+                for index in 0..<count {
+                    let target = targetAt(index)
+                    guard seen.insert(target.url).inserted else { continue }
                     do {
                         files.append(try PhotoFileSnapshot(target))
                         if directories.insert(target.url.deletingLastPathComponent()).inserted {
@@ -217,7 +234,9 @@ final class PhotoFileOperations {
                     guard !model.isEditing else { return }
                     let grants = try await authorize(parents, in: window)
                     guard !model.isEditing else { return }
-                    let (batch, errors) = await Self.recycle(files, grants: grants)
+                    let (batch, errors) = await Self.recycle(files, grants: grants, progress: { deleted in
+                        if requested.count > 1 { self.trashProgress = (deleted, requested.count) }
+                    })
                     failures.append(contentsOf: errors)
                     await didRecycle(batch)
                 } catch is CancellationError {
@@ -227,6 +246,16 @@ final class PhotoFileOperations {
                 }
             }
             report(failures, title: "Couldn’t Move \(failures.count == 1 ? "Photo" : "Photos") to Trash")
+        }
+    }
+
+    private func finishTrashProgress() {
+        guard let progress = trashProgress else { return }
+        guard progress.deleted > 0 else { trashProgress = nil; return }
+        // Let even very fast batches show their final count without blocking Undo.
+        dismissProgress = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { self?.trashProgress = nil }
         }
     }
 
@@ -282,6 +311,8 @@ final class PhotoFileOperations {
     }
 
     private func restore(_ batch: PhotoTrashBatch) {
+        dismissProgress?.cancel()
+        trashProgress = nil
         isBusy = true
         Task { [model] in
             defer {
@@ -350,17 +381,36 @@ final class PhotoFileOperations {
         return grants
     }
 
-    /// Use the completion-handler variant so a failed item does not discard
-    /// the returned destinations for other photos that Finder did move.
+    // Aim for 16 updates on ordinary selections. Cap larger groups so a slow
+    // volume doesn't hold up the first count for an entire archive.
     static func recycle(_ files: [PhotoFileSnapshot], grants: [ScopedAccess],
+                        progress: @MainActor (Int) -> Void = { _ in },
                         using recycler: @MainActor ([URL]) async -> ([URL: URL], String?) = recycleURLs)
         async -> (PhotoTrashBatch, [String]) {
+        let size = min(256, max(1, (files.count + 15) / 16))
+        var items = [PhotoTrashBatch.Item]()
+        var failures = [String]()
+        for start in stride(from: 0, to: files.count, by: size) {
+            let group = files[start..<min(start + size, files.count)]
+            let (moved, errors) = await recycleGroup(group, using: recycler)
+            items.append(contentsOf: moved)
+            failures.append(contentsOf: errors)
+            if !moved.isEmpty { progress(items.count) }
+        }
+        return (PhotoTrashBatch(items: items, grants: grants), failures)
+    }
+
+    // Validate each group just before its move. Keep Finder's actual Trash
+    // destinations even when some files in the group failed.
+    private static func recycleGroup(_ files: ArraySlice<PhotoFileSnapshot>,
+                                     using recycler: @MainActor ([URL]) async -> ([URL: URL], String?))
+        async -> ([PhotoTrashBatch.Item], [String]) {
         let (valid, urls, errors) = await Task.detached {
             var valid = [PhotoFileSnapshot]()
             var errors = [String]()
             for file in files {
                 do {
-                    try file.validate(at: file.url)
+                    try file.version.validate(at: file.url)
                     valid.append(file)
                 } catch {
                     errors.append("\(file.url.path) — \(error.localizedDescription)")
@@ -368,7 +418,7 @@ final class PhotoFileOperations {
             }
             return (valid, valid.map(\.url), errors)
         }.value
-        guard !valid.isEmpty else { return (PhotoTrashBatch(items: [], grants: grants), errors) }
+        guard !valid.isEmpty else { return ([], errors) }
         let (moved, failure) = await recycler(urls)
         return await Task.detached {
             var failures = errors
@@ -401,7 +451,7 @@ final class PhotoFileOperations {
                     failures.append("\(file.url.path) — \(failure ?? "Couldn’t move this photo to Trash.")")
                 }
             }
-            return (PhotoTrashBatch(items: items, grants: grants), failures)
+            return (items, failures)
         }.value
     }
 

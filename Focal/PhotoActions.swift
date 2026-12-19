@@ -397,7 +397,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
         case .printPhoto: printing.printPhoto(photo, model: model)
         case .reveal: revealInFinder([photo])
         case .rename: model.fileOperations.rename(photo)
-        case .trash: model.fileOperations.trash([photo])
+        case .trash: model.fileOperations.trash(photo)
         }
     }
 
@@ -417,7 +417,11 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             model.openFromGrid(primary)
             return
         }
-        guard [.share, .export, .reveal, .trash].contains(command) else { return }
+        if command == .trash {
+            model.fileOperations.trash(group.selection, access: group.access)
+            return
+        }
+        guard [.share, .export, .reveal].contains(command) else { return }
         guard command != .export || !group.selection.containsVideo else { return }
         preparing = true
         Task { [model] in
@@ -429,7 +433,6 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 case .share: share(targets)
                 case .export: await model.exportCopies(targets)
                 case .reveal: revealInFinder(targets)
-                case .trash: model.fileOperations.trash(targets)
                 default: break
                 }
             } catch { model.message("Couldn’t Prepare Photos", error.localizedDescription) }

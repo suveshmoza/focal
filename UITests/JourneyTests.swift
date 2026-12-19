@@ -193,6 +193,30 @@ final class JourneyTests: FocalCase {
         ready(renamed)
     }
 
+    func testBatchTrashProgressAndUndo() {
+        launch("batchTrash")
+        let first = window.buttons["Bay 2.png"]
+        let second = window.buttons["Bay 10.png"]
+        ready(second)
+        first.click()
+        app.typeKey(.rightArrow, modifierFlags: .shift)
+        app.typeKey(.delete, modifierFlags: .command)
+        XCTAssertFalse(window.sheets.firstMatch.exists)
+        let pill = window.descendants(matching: .any)["trash-progress"]
+        wait("Missing intermediate Trash count") { pill.exists && pill.label == "Deleted 1 / 2" }
+        XCTAssertGreaterThan(pill.frame.minX, window.frame.midX)
+        XCTAssertGreaterThan(pill.frame.minY, window.frame.midY)
+        let capture = XCTAttachment(screenshot: window.screenshot())
+        capture.name = "batch-trash-progress"
+        capture.lifetime = .keepAlways
+        add(capture)
+        wait("Batch deletion did not finish") { !pill.exists && !first.exists && !second.exists }
+        ready(window.buttons["Cape.png"])
+        command("z")
+        ready(first)
+        ready(second)
+    }
+
     func testNewWindowWithDraft() {
         launch()
         open()

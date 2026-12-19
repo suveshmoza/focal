@@ -156,6 +156,55 @@ struct LibrarySidebar: View {
     }
 }
 
+private struct TrashProgressOverlay: View {
+    @ObservedObject var operations: PhotoFileOperations
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if let progress = operations.trashProgress {
+                let fraction = CGFloat(progress.deleted) / CGFloat(progress.total)
+                let ring = StrokeStyle(lineWidth: 3, lineCap: .round)
+                let deleted = progress.deleted.formatted()
+                let total = progress.total.formatted()
+                let motion = FocalMotion.control.animation(reduced: reduceMotion)
+                let content = HStack(spacing: 9) {
+                    Circle()
+                        .stroke(.primary.opacity(0.16), style: ring)
+                        .overlay {
+                            Circle()
+                                .trim(from: 0, to: fraction)
+                                .stroke(.primary, style: ring)
+                                .rotationEffect(.degrees(-90))
+                                .animation(motion, value: fraction)
+                        }
+                        .frame(width: 16, height: 16)
+                    Text("Deleted \(deleted) / \(total)")
+                        .font(.body.weight(.medium).monospacedDigit())
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .fixedSize()
+
+                Group {
+                    if #available(macOS 26, *) {
+                        content.glassEffect(.regular, in: .capsule)
+                    } else {
+                        content.background(.regularMaterial, in: Capsule())
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Deleted \(deleted) / \(total)")
+                .accessibilityIdentifier("trash-progress")
+                .transition(.opacity)
+            }
+        }
+        .animation(FocalMotion.control.animation(reduced: reduceMotion), value: operations.trashProgress != nil)
+        .padding(16)
+        .allowsHitTesting(false)
+    }
+}
+
 struct FocalContent: View {
     @ObservedObject var model: Workspace
     @ObservedObject var library: PhotoLibrary
@@ -190,6 +239,9 @@ struct FocalContent: View {
             AlbumNameSheet(request: request, actions: model.albumActions, library: library)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottomTrailing) {
+            TrashProgressOverlay(operations: model.fileOperations)
+        }
         .overlay(alignment: .top) {
             if let notice = model.albumNotice {
                 Label(notice, systemImage: "checkmark.circle.fill")

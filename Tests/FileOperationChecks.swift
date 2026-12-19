@@ -43,8 +43,8 @@ func checkFileOperations(_ base: URL) async throws {
     let files = try [renamed, second, third, fourth].map(PhotoFileSnapshot.init)
     try replacement.write(to: fourth, options: .atomic)
     var offered = [URL]()
-    let (batch, failures) = await PhotoFileOperations.recycle(files, grants: []) { urls in
-        offered = urls
+    let (batch, failures) = await PhotoFileOperations.recycle(files, grants: [], using: { urls in
+        offered.append(contentsOf: urls)
         var result = [URL: URL]()
         for url in urls where url != third {
             let destination = bin.appendingPathComponent("Trash " + url.lastPathComponent)
@@ -56,7 +56,7 @@ func checkFileOperations(_ base: URL) async throws {
             } catch { preconditionFailure("Couldn’t move the temporary fixture: \(error)") }
         }
         return (result, "Unavailable")
-    }
+    })
     precondition(offered == [renamed, second, third], "A replacement at the original path must be excluded")
     precondition(failures.count == 2 && batch.moves.count == 2)
     precondition(batch.moves[renamed]?.lastPathComponent == "Trash Summit.JPG")
@@ -121,12 +121,12 @@ private func checkCatalogMoves(_ directory: URL, bin: URL) async throws {
         precondition(library.index(of: renamed, in: folder.id) != nil)
     }
 
-    let (batch, failures) = await PhotoFileOperations.recycle([try PhotoFileSnapshot(renamed)], grants: grants) { urls in
+    let (batch, failures) = await PhotoFileOperations.recycle([try PhotoFileSnapshot(renamed)], grants: grants, using: { urls in
         let target = bin.appendingPathComponent("After 2.png")
         do { try FileManager.default.moveItem(at: urls[0], to: target) }
         catch { preconditionFailure("Couldn’t move temporary catalog fixture: \(error)") }
         return ([urls[0]: target], nil)
-    }
+    })
     precondition(failures.isEmpty)
     await model.fileOperations.didRecycle(batch)
     precondition(model.fileOperations.undoTitle == "Undo Move to Trash")
@@ -163,4 +163,42 @@ private func checkCatalogMoves(_ directory: URL, bin: URL) async throws {
     precondition(library.count(in: nil) == 2 && library.savedEdit(for: renamed) == edit)
     precondition(library.folders.allSatisfy { library.count(in: $0.id) == 2 })
     precondition((try? Data(contentsOf: renamed)) == png)
+
+    // Fail the middle move. Only successful moves advance the count, and a
+    // single Undo must restore successes on both sides of the failure.
+    let skipped = directory.appendingPathComponent("Skipped.png")
+    try png.write(to: skipped)
+    let changed = directory.appendingPathComponent("Changed.png")
+    try png.write(to: changed)
+    let files = try [renamed, skipped, second, changed].map(PhotoFileSnapshot.init)
+    var updates = [Int]()
+    let (group, errors) = await PhotoFileOperations.recycle(files, grants: grants, progress: { deleted in
+        updates.append(deleted)
+    }) { urls in
+        precondition(urls.count == 1)
+        let url = urls[0]
+        if url != renamed { precondition(updates.last == 1, "Progress must update between moves") }
+        if url == skipped {
+            // A file that changes while the batch runs must stay in place.
+            do { try Data("replacement".utf8).write(to: changed) }
+            catch { preconditionFailure("Couldn’t update the fixture: \(error)") }
+            return ([:], "Unavailable")
+        }
+        let target = bin.appendingPathComponent(url.lastPathComponent)
+        do { try FileManager.default.moveItem(at: url, to: target) }
+        catch { preconditionFailure("Couldn’t move temporary batch fixture: \(error)") }
+        return ([url: target], nil)
+    }
+    precondition(updates == [1, 2] && errors.count == 2 && errors[0].contains(skipped.path))
+    precondition(errors[1].contains(changed.path) && (try? Data(contentsOf: changed)) == Data("replacement".utf8))
+    precondition(group.items.count == 2 && (try? Data(contentsOf: skipped)) == png)
+    await model.fileOperations.didRecycle(group)
+    precondition(library.count(in: nil) == 0 && model.fileOperations.undoTitle == "Undo Move to Trash")
+    model.undo()
+    while model.fileOperations.isBusy {
+        precondition(ProcessInfo.processInfo.systemUptime < deadline)
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    precondition(!model.canUndo && library.count(in: nil) == 2 && library.savedEdit(for: renamed) == edit)
+    precondition([renamed, second, skipped].allSatisfy { (try? Data(contentsOf: $0)) == png })
 }

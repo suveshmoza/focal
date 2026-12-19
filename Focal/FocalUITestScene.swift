@@ -68,6 +68,10 @@ enum FocalUITestScene {
         guard urls.allSatisfy({ $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == parent }) else {
             return ([:], "UI tests can only move generated photos.")
         }
+        if environment["FOCAL_SCENE"] == "batchTrash", files.fileExists(atPath: testTrash.path) {
+            // Let XCTest inspect the first completed move while the second is pending.
+            try? await Task.sleep(for: .seconds(2))
+        }
         var moved = [URL: URL]()
         do {
             try files.createDirectory(at: testTrash, withIntermediateDirectories: true)
