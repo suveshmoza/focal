@@ -119,8 +119,16 @@ struct Frame {
 let recording = CommandLine.arguments[1] == "visual-record"
 let output = URL(fileURLWithPath: CommandLine.arguments[2])
 let captures = output.appendingPathComponent("captures")
-let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-let baselines = URL(fileURLWithPath: "Tests/VisualBaselines/macOS-\(major)")
+let process = ProcessInfo.processInfo
+let manager = FileManager.default
+let major = process.operatingSystemVersion.majorVersion
+let baselineRoot = URL(fileURLWithPath: "Tests/VisualBaselines")
+let localBaselines = baselineRoot.appendingPathComponent("macOS-\(major)")
+let hostedBaselines = baselineRoot.appendingPathComponent("github-actions/macOS-\(major)")
+// The hosted desktop uses different native focus and material rendering.
+let useHostedBaselines = process.environment["GITHUB_ACTIONS"] == "true"
+    && (recording || manager.fileExists(atPath: hostedBaselines.path))
+let baselines = useHostedBaselines ? hostedBaselines : localBaselines
 let results = try JSONDecoder().decode([TestResult].self, from: Data(contentsOf: captures.appendingPathComponent("manifest.json")))
 let expected = ["light", "dark"].flatMap { appearance in
     ["welcome", "library", "viewer", "filmstrip", "editor", "crop"].map { "focal-\(appearance)-\($0)" }
@@ -133,11 +141,11 @@ for attachment in results.flatMap(\.attachments) {
     files[key] = captures.appendingPathComponent(attachment.exportedFileName)
 }
 guard files.count == expected.count else { fail("Missing captures: \(Set(expected).subtracting(files.keys))") }
-let manager = FileManager.default
 if recording { try manager.createDirectory(at: baselines, withIntermediateDirectories: true) }
 let fallback = !recording && !manager.fileExists(atPath: baselines.path)
-let references = fallback ? URL(fileURLWithPath: "Tests/VisualBaselines/macOS-27") : baselines
+let references = fallback ? baselineRoot.appendingPathComponent("macOS-27") : baselines
 guard manager.fileExists(atPath: references.path) else { fail("No reviewed baselines at \(references.path)") }
+print("Visual references: \(references.path)")
 if fallback {
     print("::warning::No reviewed macOS \(major) references. Checking layout against macOS 27. Review \(output.path).")
 }
