@@ -136,10 +136,10 @@ struct LibraryChecks {
         try require(empty.isEmpty, "An empty library must clear its periods.")
     }
 
-    static func fixtureJPEG(at url: URL, taken: String? = nil) throws {
+    static func fixtureJPEG(at url: URL, taken: String? = nil, width: Int = 8) throws {
         let space = CGColorSpaceCreateDeviceGray()
-        guard let context = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
-                                      bytesPerRow: 8, space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue),
+        guard let context = CGContext(data: nil, width: width, height: 8, bitsPerComponent: 8,
+                                      bytesPerRow: width, space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue),
               let image = context.makeImage(),
               let output = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw CatalogError(message: "Couldn’t construct a JPEG for the archive test.")
@@ -409,16 +409,30 @@ struct LibraryChecks {
         let folder = mount.appendingPathComponent("Photos", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try fixtureJPEG(at: folder.appendingPathComponent("Photo.jpg"))
-        let lib = PhotoLibrary(databaseURL: base.appendingPathComponent("volume.sqlite"))
+        let catalog = base.appendingPathComponent("volume.sqlite")
+        let lib = PhotoLibrary(databaseURL: catalog)
         lib.addFolders([folder])
         try await waitUntil({ !lib.isIndexing && lib.count(in: nil) == 1 }, "Volume was not indexed.")
         let original = lib.folders.first!.id
-        let photo = lib.page(in: nil, offset: 0, limit: 1)[0].url
+        let item = lib.page(in: nil, offset: 0, limit: 1)[0]
+        let photo = item.url
+        let previews = base.appendingPathComponent("previews", isDirectory: true)
+        let online = ImagePipeline(thumbnailDirectory: previews)
+        _ = try await online.thumbnail(url: photo, modified: item.modified, edit: PhotoEdit(), pixels: 512)
         try await lib.setFavorite(true, for: [photo])
         let album = try await lib.createAlbum(named: "On disk", photos: [photo])
         try diskImage(["detach", mount.path])
         mounted = false
         try await waitUntil({ lib.folders.first?.isAvailable == false && lib.count(in: nil) == 1 }, "Disconnected volume lost its cached index or stayed available.")
+        let db = try LibraryDatabase(path: catalog.path, createSchema: false)
+        try db.exec("CREATE TABLE padding(data BLOB); INSERT INTO padding VALUES(zeroblob(33 * 1024 * 1024)); DROP TABLE padding;")
+        let revision = lib.revision
+        lib.startMaintenanceIfIdle()
+        try await waitUntil({ lib.revision > revision }, "Offline library maintenance failed.")
+        let offline = ImagePipeline(thumbnailDirectory: previews)
+        await offline.maintainThumbnailCache()
+        let tile = try await offline.thumbnail(url: photo, modified: item.modified, edit: PhotoEdit(), pixels: 192)
+        try require(tile.width == tile.height && lib.count(in: original) == 1, "Disconnected preview or index lost")
         try require(lib.isFavorite(photo) && lib.count(in: LibraryQuery(favoritesOnly: true)) == 1, "A disconnected mark disappeared")
         try require(lib.count(in: LibraryQuery(album: album.id)) == 1, "Disconnected photo disappeared from its album")
         try attach()
@@ -427,8 +441,12 @@ struct LibraryChecks {
         try require(lib.folders.first?.id == original, "Remount replaced the watched folder.")
         try require(lib.isFavorite(photo), "Reconnect lost a favorite")
         try require(lib.containsPhoto(photo, in: album.id), "Reconnect lost album membership")
+        // Reuse the cached grid date to ensure a changed file invalidates the offline preview.
+        try fixtureJPEG(at: photo, width: 16)
+        let replacement = try await offline.thumbnail(url: photo, modified: item.modified, edit: PhotoEdit(), pixels: 192)
+        try require(replacement.width == replacement.height * 2, "Reconnect reused a stale thumbnail")
         lib.removeFolder(original)
-        print("Disk-image detach and same-path remount verified.")
+        print("Disk-image detach, offline compaction, preview reuse and same-path remount verified.")
     }
 
     @MainActor static func main() async throws {
