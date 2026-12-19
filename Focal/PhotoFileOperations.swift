@@ -293,7 +293,7 @@ final class PhotoFileOperations: ObservableObject {
         case .trash(let batch): restore(batch)
         case .albumRemoval(let album, let members):
             isBusy = true
-            model.albumNotice = nil
+            model.actionNotice = nil
             Task { [model] in
                 defer { isBusy = false }
                 do {

@@ -541,6 +541,7 @@ struct PhotoActionChecks {
         } catch ImagePipeline.Failure.unreadable {}
         precondition(board.string(forType: .string) == "keep this")
 
+        otherWindow.selection = grid.url
         let superseded = actions.startCopy(grid, to: board)
         let latest = otherWindow.photoActions.startCopy(grid, to: board)
         do {
@@ -548,12 +549,24 @@ struct PhotoActionChecks {
             preconditionFailure("Obsolete copy succeeded")
         } catch is CancellationError {}
         try await latest.value
+        precondition(otherWindow.actionNotice == "Image copied")
         precondition(board.data(forType: .png).flatMap(NSImage.init(data:)) != nil)
 
-        let slow = actions.startCopy(grid, to: board)
+        otherWindow.showNotice("Album updated")
+        let slow = otherWindow.photoActions.startCopy(grid, to: board)
         board.clearContents()
         board.setString("newer content", forType: .string)
         try await slow.value
         precondition(board.string(forType: .string) == "newer content")
+        precondition(otherWindow.actionNotice == "Album updated")
+
+        let moving = otherWindow.photoActions.startCopy(grid, to: board)
+        otherWindow.selection = nil
+        try await moving.value
+        precondition(otherWindow.actionNotice == "Copied \(grid.url.lastPathComponent)")
+        otherWindow.openInNewWindow = { _ in }  // Detached real window, not a headless workspace.
+        otherWindow.selection = grid.url
+        try await otherWindow.photoActions.startCopy(grid, to: board).value
+        precondition(otherWindow.actionNotice == "Copied \(grid.url.lastPathComponent)")
     }
 }

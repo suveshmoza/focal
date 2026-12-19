@@ -497,7 +497,7 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     func startCopy(_ target: PhotoActionTarget, to pasteboard: NSPasteboard) -> Task<Void, Error> {
         Self.copyTask?.cancel()
         let revision = pasteboard.changeCount
-        let operation = Task {
+        let operation = Task { [weak model] in
             defer { withExtendedLifetime(target) {} }
             let png = try await ImagePipeline.shared.clipboardPNG(url: target.url, edit: target.edit,
                                                                  frameIndex: target.frameIndex, source: target.requiredSource())
@@ -507,6 +507,9 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
             guard pasteboard.setData(png, forType: .png) else {
                 throw CatalogError(message: "The clipboard could not accept this image.")
             }
+            guard let model else { return }
+            let current = model.photo ?? (model.selectedPhotos.count == 1 ? model.selection : nil)
+            model.showNotice(current == target.url ? "Image copied" : "Copied \(target.url.lastPathComponent)")
         }
         Self.copyTask = operation
         return operation

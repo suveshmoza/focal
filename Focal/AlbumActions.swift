@@ -14,7 +14,6 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private(set) var isUpdating = false {
         didSet { model.objectWillChange.send() }
     }
-    private var noticeTask: Task<Void, Never>?
     var draggedPhotos: [URL] = []
 
     init(model: Workspace) { self.model = model }
@@ -64,7 +63,7 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
                 model.changeLibraryView(.allPhotos)
                 model.chooseAlbum(album.id)
             } else {
-                notify("Added to “\(album.name)”")
+                model.showNotice("Added to “\(album.name)”")
             }
         }
         model.albumRequest = nil
@@ -99,24 +98,11 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
     }
 
-    private func notify(_ message: String) {
-        noticeTask?.cancel()
-        model.albumNotice = message
-        if let window = model.hostWindow {
-            NSAccessibility.post(element: window, notification: .announcementRequested,
-                                 userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        }
-        noticeTask = Task { [weak model] in
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { model?.albumNotice = nil }
-        }
-    }
-
     private func add(_ urls: [URL], to album: LibraryAlbum) {
         guard available, !urls.isEmpty else { return }
         update {
             try await self.model.library.addPhotos(urls, to: album.id)
-            self.notify("Added to “\(album.name)”")
+            self.model.showNotice("Added to “\(album.name)”")
         }
     }
 
@@ -223,7 +209,7 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
             let removed = try await self.model.library.removePhotos(target.photos, from: album.id)
             guard !removed.isEmpty else { return }
             self.model.fileOperations.recordAlbumRemoval(removed, from: album.id)
-            self.notify("Removed from “\(album.name)”")
+            self.model.showNotice("Removed from “\(album.name)”")
         }
     }
 }

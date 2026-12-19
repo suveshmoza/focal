@@ -58,10 +58,12 @@ extension PhotoActionChecks {
             precondition(bitmap.colorAt(x: 20, y: 8)!.usingColorSpace(.sRGB)!.blueComponent > 0.9)
         }
         let last = try await capture(gif)
-        model.openExternal(webp)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        try await actions.startCopy(last, to: board).value
+        let copying = actions.startCopy(last, to: board)
+        model.openExternal(webp)
+        try await copying.value
+        precondition(model.actionNotice == "Copied First.gif")
         verifyLast(board.data(forType: .png)!)
         let printJob = try await PhotoPrinting.operation(for: last)
         let printed = (printJob.view as! NSImageView).image!

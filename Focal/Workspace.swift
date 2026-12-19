@@ -76,7 +76,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var folder: UUID?
     @Published private(set) var album: UUID?
     @Published var albumRequest: AlbumRequest?
-    @Published var albumNotice: String?
+    @Published var actionNotice: String?
+    private var noticeTask: Task<Void, Never>?
     @Published private(set) var favoritesOnly = false
     @Published private(set) var filters = LibraryFilters()
     @Published var showingMetadataSearch = false
@@ -393,9 +394,24 @@ final class Workspace: ObservableObject {
         filters = next
     }
 
+    func showNotice(_ message: String) {
+        // A delayed copy may finish after its originating window has closed.
+        guard openInNewWindow == nil || window?.isVisible == true else { return }
+        noticeTask?.cancel()
+        actionNotice = message
+        if let window {
+            NSAccessibility.post(element: window, notification: .announcementRequested,
+                                 userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+        noticeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.actionNotice = nil
+        }
+    }
+
     func chooseLibraryFolder(_ id: UUID?, favorites: Bool = false) {
         album = nil
-        albumNotice = nil
+        actionNotice = nil
         yearToReveal = nil
         selection = nil
         favoritesOnly = favorites
@@ -410,7 +426,7 @@ final class Workspace: ObservableObject {
         selection = nil
         folder = nil
         favoritesOnly = false
-        albumNotice = nil
+        actionNotice = nil
         album = id
         rememberScope()
     }
@@ -842,7 +858,7 @@ final class Workspace: ObservableObject {
         stopMotion()
         playback.stop()
         if playingOriginal { playingOriginal = false }
-        albumNotice = nil
+        actionNotice = nil
         didRecordVisit = false
         if photo != url { fitScale = nil }
         isZooming = false

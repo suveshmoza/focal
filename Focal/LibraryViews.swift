@@ -252,13 +252,18 @@ struct FocalContent: View {
             TrashProgressOverlay(operations: model.fileOperations)
         }
         .overlay(alignment: .top) {
-            if let notice = model.albumNotice {
-                Label(notice, systemImage: "checkmark.circle.fill")
-                    .lineLimit(1).font(.callout.weight(.medium))
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding().allowsHitTesting(false)
+            ZStack {
+                if let notice = model.actionNotice {
+                    Label(notice, systemImage: "checkmark.circle.fill")
+                        .lineLimit(1).truncationMode(.middle).font(.callout.weight(.medium))
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding().allowsHitTesting(false)
+                        .accessibilityIdentifier("action-notice")
+                        .transition(.opacity)
+                }
             }
+            .animation(FocalMotion.control.animation(reduced: reduceMotion), value: model.actionNotice)
         }
         .contentShape(Rectangle())
         .overlay {
