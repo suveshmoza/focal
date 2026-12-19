@@ -555,7 +555,7 @@ final class ImagePipeline: @unchecked Sendable {
         previewSources.countLimit = 3
     }
 
-    private func perform<T>(priority: Operation.QueuePriority,
+    private func perform<T>(priority: Operation.QueuePriority, checkAfterWork: Bool = true,
                             _ work: @escaping (WorkCancellation) throws -> T) async throws -> T {
         let token = WorkCancellation()
         return try await withTaskCancellationHandler {
@@ -564,7 +564,7 @@ final class ImagePipeline: @unchecked Sendable {
                     result.resume(with: Result { try autoreleasepool {
                         try token.check()
                         let value = try work(token)
-                        try token.check()
+                        if checkAfterWork { try token.check() }
                         return value
                     } })
                 }
@@ -901,7 +901,9 @@ final class ImagePipeline: @unchecked Sendable {
                 frameIndex: Int? = nil, source: ImageSourceVersion? = nil) async throws {
         let interval = FocalInterval("Export")
         defer { interval.end() }
-        try await perform(priority: .high) { token in
+        // Check cancellation inside writeStaged, before publishing. Once the move
+        // succeeds the file exists and must be included in the saved count.
+        try await perform(priority: .high, checkAfterWork: false) { token in
             try source?.validate(at: url)
             let sourcePath = url.standardizedFileURL.resolvingSymlinksInPath()
             let destPath = destination.standardizedFileURL.resolvingSymlinksInPath()

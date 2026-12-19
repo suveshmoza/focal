@@ -1,6 +1,11 @@
 import AppKit
 
 enum BatchExport {
+    enum Event: Sendable, Equatable {
+        case starting(index: Int, filename: String)
+        case finished(url: URL, saved: Int, failed: Int)
+    }
+
     struct Report: Sendable {
         var saved = 0
         var cancelled = false
@@ -11,7 +16,7 @@ enum BatchExport {
 
     // Render one original at a time. Only progress updates cross to the main actor.
     static func run(_ targets: [PhotoActionTarget], to folder: URL, format: ExportFormat, options: ExportOptions,
-                    progress: @MainActor @Sendable (Int, String) -> Void = { _, _ in }) async -> Report {
+                    progress: @MainActor @Sendable (Event) -> Void = { _ in }) async -> Report {
         let destination = ScopedAccess(folder)
         defer { withExtendedLifetime((targets, destination)) {} }
         var report = Report()
@@ -29,7 +34,7 @@ enum BatchExport {
         for (index, target) in targets.enumerated() {
             do {
                 try Task.checkCancellation()
-                await progress(index, target.url.lastPathComponent)
+                await progress(.starting(index: index, filename: target.url.lastPathComponent))
                 let stem = target.url.deletingPathExtension().lastPathComponent
                 var number = nextNumber[stem] ?? 1
                 while true {
@@ -63,13 +68,12 @@ enum BatchExport {
                 }
                 if !FileManager.default.isWritableFile(atPath: directory.path) {
                     report.interrupted = "The destination folder is no longer writable. Check its permissions or reconnect the drive."
-                    break
-                }
-                if case CocoaError.fileWriteOutOfSpace = error {
+                } else if case CocoaError.fileWriteOutOfSpace = error {
                     report.interrupted = "The destination is out of space."
-                    break
                 }
             }
+            await progress(.finished(url: target.url, saved: report.saved, failed: report.failed))
+            if report.interrupted != nil { break }
         }
         return report
     }
@@ -122,9 +126,13 @@ enum BatchExport {
         alert.accessoryView = status
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         let job = Task {
-            await run(targets, to: folder, format: format, options: options) { index, filename in
-                bar.doubleValue = Double(index)
-                name.stringValue = "\((index + 1).formatted()) of \(count.formatted()) · \(filename)"
+            await run(targets, to: folder, format: format, options: options) { event in
+                switch event {
+                case .starting(let index, let filename):
+                    name.stringValue = "\((index + 1).formatted()) of \(count.formatted()) · \(filename)"
+                case .finished(_, let saved, let failed):
+                    bar.doubleValue = Double(saved + failed)
+                }
             }
         }
         alert.beginSheetModal(for: window) { _ in job.cancel() }

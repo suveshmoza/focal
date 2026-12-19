@@ -73,7 +73,13 @@ func checkBatchExport(_ base: URL) async throws {
     } catch CocoaError.fileWriteFileExists {}
 
     let missing = PhotoActionTarget(url: unavailable, edit: PhotoEdit())
-    let report = await BatchExport.run([targets[0], missing, targets[1]], to: folder, format: .jpeg, options: options)
+    var finished = [BatchExport.Event]()
+    let report = await BatchExport.run([targets[0], missing, targets[1]], to: folder, format: .jpeg, options: options) {
+        if case .finished = $0 { finished.append($0) }
+    }
+    precondition(finished == [.finished(url: first, saved: 1, failed: 0),
+                              .finished(url: unavailable, saved: 1, failed: 1),
+                              .finished(url: second, saved: 2, failed: 1)])
     precondition(!report.cancelled && report.saved == 2 && report.failures.count == 1)
     precondition(report.failures[0].contains(unavailable.lastPathComponent))
     let cropped = try ImageFile(folder.appendingPathComponent("Lake 3.jpg"))
@@ -88,8 +94,8 @@ func checkBatchExport(_ base: URL) async throws {
 
     // Cancel on the second image. Completed files stay in place.
     let job = Task {
-        await BatchExport.run(targets, to: folder, format: .png, options: ExportOptions()) { index, _ in
-            if index == 1 { withUnsafeCurrentTask { $0?.cancel() } }
+        await BatchExport.run(targets, to: folder, format: .png, options: ExportOptions()) { event in
+            if case .starting(1, _) = event { withUnsafeCurrentTask { $0?.cancel() } }
         }
     }
     let stopped = await job.value
@@ -98,6 +104,14 @@ func checkBatchExport(_ base: URL) async throws {
     precondition(png.uprightSize == CGSize(width: 40, height: 128))
     precondition(png.properties[kCGImagePropertyGPSDictionary] != nil)
     precondition(!fm.fileExists(atPath: folder.appendingPathComponent("Lake 2.png").path))
+
+    // A late click on Cancel cannot turn the last published file into a failed write.
+    let last = await Task {
+        await BatchExport.run([targets[1]], to: other, format: .png, options: options) { event in
+            if case .finished = event { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+    }.value
+    precondition(last.saved == 1 && !last.cancelled && fm.fileExists(atPath: other.appendingPathComponent("Lake.png").path))
 
     for format: ExportFormat in [.heic, .tiff, .webP] {
         choose(accessory.format, accessory.format.indexOfItem(withTitle: format.title))
