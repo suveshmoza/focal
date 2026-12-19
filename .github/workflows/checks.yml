@@ -20,6 +20,14 @@ jobs:
       - run: sw_vers && xcodebuild -version
       - run: xcrun swift Scripts/ConfigureTestDisplay.swift
       - run: make -j 2 check
+      - name: Diagnose AppKit check failures
+        if: failure()
+        run: |
+          for check in grid windows; do
+            if [[ -x .build/checks/$check ]]; then
+              xcrun lldb --batch -o run -k 'thread backtrace' -- ".build/checks/$check" || true
+            fi
+          done
       - run: make app sandbox-check analyze
   desktop:
     runs-on: macos-26
