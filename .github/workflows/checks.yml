@@ -18,6 +18,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sw_vers && xcodebuild -version
+      - run: xcrun swift Scripts/ConfigureTestDisplay.swift
       - run: make -j 2 check
       - run: make app sandbox-check analyze
   desktop:
