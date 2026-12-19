@@ -53,6 +53,52 @@ enum ViewerToolbar {
     }
 }
 
+// A native button owns the bezel and focus ring. Only its symbol bounces.
+final class FavoriteButton: NSButton {
+    private let heart = NSImageView()
+    private var photo: URL?
+    private var filled: Bool?
+
+    init(target: AnyObject, action: Selector) {
+        super.init(frame: .zero)
+        title = ""
+        bezelStyle = .texturedRounded
+        identifier = NSUserInterfaceItemIdentifier("favorite")
+        self.target = target
+        self.action = action
+        heart.setAccessibilityElement(false)
+        heart.symbolConfiguration = .init(pointSize: NSFont.systemFontSize, weight: .medium)
+        addSubview(heart)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize {
+        let height = super.intrinsicContentSize.height
+        return NSSize(width: height, height: height)
+    }
+
+    override func layout() {
+        super.layout()
+        heart.frame = bounds
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    func update(url: URL, marked: Bool, bounce: Bool = false) {
+        heart.isEnabled = isEnabled
+        if photo != url || filled != marked {
+            heart.removeAllSymbolEffects(animated: false)
+            photo = url
+            filled = marked
+            heart.image = NSImage(systemSymbolName: marked ? "heart.fill" : "heart", accessibilityDescription: nil)
+        }
+        if marked && bounce { heart.addSymbolEffect(.bounce, options: .speed(1.5)) }
+    }
+}
+
 @MainActor
 final class PhotoTitleItem: NSToolbarItem {
     private let filename = NSTextField(labelWithString: "")

@@ -171,6 +171,24 @@ final class JourneyTests: FocalCase {
         ready(window.staticTexts["Weekends"])
     }
 
+    func testViewerFavoriteButton() {
+        launch()
+        open()
+        let add = window.toolbars.buttons["Add to Favorites"]
+        let remove = window.toolbars.buttons["Remove from Favorites"]
+        ready(add)
+        add.click()
+        ready(remove)
+        app.typeKey(.rightArrow, modifierFlags: [])
+        ready(add)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        ready(remove)
+        app.typeKey("f", modifierFlags: [])
+        ready(add)
+        window.toolbars.buttons["Back to Library"].click()
+        ready(window.buttons["Bay 2.png"])
+    }
+
     func testRenameAndUndoTrash() {
         launch()
         open()

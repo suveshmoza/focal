@@ -52,6 +52,8 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
     private var favoriteLookup: Task<Void, Never>?
     private var favoriteGroup: (urls: [URL], revision: Int, all: Bool)?
     private var favoritePhoto: (url: URL, revision: Int, status: Bool?)?
+    // One-shot feedback belongs to the window that initiated this save.
+    var didAddFavorite: ((URL) -> Void)?
     private(set) var isChangingFavorites = false {
         didSet { model.objectWillChange.send() }
     }
@@ -169,6 +171,9 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
 
     private func toggleFavorites(_ urls: [URL]) {
         guard canModifyFiles, !urls.isEmpty else { return }
+        let single = urls.count == 1 ? urls[0] : nil
+        let viewer = model.photo
+        let visit = model.photoVisit
         let urls = urls.count == 1 ? [libraryItem(for: urls[0])] : urls
         let status = allMarked(urls)
         if urls.count == 1 && status == nil { return }
@@ -181,6 +186,9 @@ final class PhotoActions: NSObject, @MainActor NSSharingServicePickerDelegate, N
                 else { remove = try await model.library.allFavorites(urls) }
                 try await model.library.setFavorite(!remove, for: urls)
                 prepareFavoriteSelection()
+                if !remove, let single, model.photoVisit == visit, model.photo == viewer, catalogURL == single {
+                    didAddFavorite?(single)
+                }
             } catch {
                 model.message("Couldn’t Update Favorites", error.localizedDescription)
             }

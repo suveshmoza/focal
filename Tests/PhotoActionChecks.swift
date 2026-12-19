@@ -280,12 +280,18 @@ struct PhotoActionChecks {
         }
         try await settle()
         model.setSort(.filename)
+        var additions = [URL]()
+        actions.didAddFavorite = { additions.append($0) }
         model.selection = urls[0]
         let menu = actions.contextMenu(for: urls[0])!
         model.selection = urls[1]
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "Add to Favorites"))
         try await settle()
         precondition(library.isFavorite(urls[0]) && !library.isFavorite(urls[1]), "A context menu must pin its target")
+        precondition(additions.isEmpty, "Do not bounce a different selection")
+        actions.perform(.favorite)
+        try await settle()
+        precondition(additions == [urls[1]] && library.isFavorite(urls[1]))
         let selected = Array(urls.prefix(3))
         model.selectedPhotos = PhotoSelection(urls: selected)
         actions.perform(.favorite)
@@ -336,6 +342,21 @@ struct PhotoActionChecks {
         reanchored.performActionForItem(at: reanchored.indexOfItem(withTitle: "Remove from Favorites"))
         try await settle()
         precondition(!urls.contains(where: library.isFavorite))
+        precondition(additions == [urls[1]], "Bulk saves and removals must not replay the feedback")
+        model.selection = urls[0]
+        model.openFromGrid(urls[0])
+        actions.perform(.favorite)
+        model.step(1)
+        try await settle()
+        precondition(library.isFavorite(urls[0]) && model.photo == urls[1] && additions == [urls[1]],
+                     "A slow save must not bounce the next photo’s heart")
+        actions.perform(.favorite)
+        try await settle()
+        precondition(additions == [urls[1], urls[1]], "The viewer must receive one event after saving")
+        model.step(-1)
+        actions.perform(.favorite)
+        try await settle()
+        precondition(!library.isFavorite(urls[0]) && additions.count == 2)
         for url in urls { precondition((try? Data(contentsOf: url)) == png) }
     }
 

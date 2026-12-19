@@ -104,9 +104,15 @@ private final class GridTileView: NSView {
         mediaBadge?.isHidden = symbol == nil || surface.frame.width < 64
     }
 
-    func showFavorite(_ marked: Bool) {
+    func showFavorite(_ marked: Bool, bounce: Bool = false) {
         if marked && heart == nil { heart = makeBadge("heart.fill") }
-        heart?.isHidden = !marked
+        guard let heart else { return }
+        if !marked { heart.removeAllSymbolEffects(animated: false) }
+        heart.isHidden = !marked
+        if marked && bounce {
+            layoutSubtreeIfNeeded()
+            heart.addSymbolEffect(.bounce, options: .speed(1.5))
+        }
     }
 
     func showRAW(_ raw: Bool) {
@@ -200,6 +206,8 @@ final class GridPhotoTile: NSCollectionViewItem {
 
     func cancelReveal() { tile.surface.layer?.removeAnimation(forKey: "reveal") }
 
+    func bounceFavorite() { tile.showFavorite(true, bounce: true) }
+
     override func loadView() { view = GridTileView() }
 
     override var isSelected: Bool {
@@ -221,7 +229,10 @@ final class GridPhotoTile: NSCollectionViewItem {
         }
         let name = item.url.lastPathComponent
         let samePhoto = request?.url == item.url && request?.sourceIdentity == item.sourceIdentity
-        if !samePhoto { tile.showRAW(ImageFile.rawExtensions.contains(item.url.pathExtension.lowercased())) }
+        if !samePhoto {
+            tile.showFavorite(false)
+            tile.showRAW(ImageFile.rawExtensions.contains(item.url.pathExtension.lowercased()))
+        }
         tile.showFavorite(item.isFavorite)
         let video = VideoFile.contains(item.url)
         let badge: (symbol: String, label: String)?

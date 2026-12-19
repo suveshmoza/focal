@@ -262,6 +262,18 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         toolbar.allowsUserCustomization = false
         toolbar.centeredItemIdentifiers = [.init("libraryView"), .init("photoTitle"), .init("editMode")]
         window.toolbar = toolbar
+        model.photoActions.didAddFavorite = { [weak self] url in
+            guard let self, let window = self.window, window.isVisible,
+                  !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            if self.model.photo == nil {
+                let grid = window.contentView?.descendant(NSCollectionView.self)
+                let tiles = grid?.visibleItems().compactMap { $0 as? GridPhotoTile }
+                tiles?.first { $0.url == url }?.bounceFavorite()
+            } else if let toolbar = window.toolbar, toolbar.isVisible,
+                      let button = toolbar.visibleItems?.first(where: { $0.itemIdentifier.rawValue == "favorite" })?.view as? FavoriteButton {
+                button.update(url: url, marked: true, bounce: true)
+            }
+        }
         refresh()
         // A divider drag can collapse the sidebar without using the toolbar.
         // Hiding it for the viewer or onboarding is temporary.
@@ -574,8 +586,9 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
                 item.toolTip = status == nil ? "Add this photo’s folder to the library to use Favorites" : label + " (F)"
                 if item.label != label {
                     item.label = label
-                    item.image = NSImage(systemSymbolName: status == true ? "heart.fill" : "heart", accessibilityDescription: label)
                 }
+                item.view?.setAccessibilityLabel(label)
+                (item.view as? FavoriteButton)?.update(url: url, marked: status == true)
             }
             if item.itemIdentifier.rawValue == "info" {
                 let title = model.isShowingInfo ? "Hide Info" : "Show Info"
@@ -672,6 +685,10 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         item.isBordered = true
         item.isNavigational = id.rawValue == "back"
         if item.isNavigational || id.rawValue == "sidebar" || id.rawValue == "info" { item.visibilityPriority = .high }
+        if id.rawValue == "favorite" {
+            item.view = FavoriteButton(target: self, action: #selector(useToolbar(_:)))
+            return item
+        }
         item.image = NSImage(systemSymbolName: spec.1, accessibilityDescription: spec.0)
         if id == ViewerToolbar.shareID, let image = item.image {
             // A concrete button gives the sharing picker the same anchor as for photos.
