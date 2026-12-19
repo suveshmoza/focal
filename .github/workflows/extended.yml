@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, macos-26-intel]
+        runner: [xcode-27, macos-26-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
     steps:
@@ -23,6 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sw_vers && uname -m && xcodebuild -version
+      - run: xcrun swift Scripts/ConfigureTestDisplay.swift
       - run: make -j 2 check
       - run: make app sandbox-check volume-check
       - run: make performance-check
@@ -39,7 +40,7 @@ jobs:
           include-hidden-files: true
           retention-days: 14
   diagnostics:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     strategy:
       fail-fast: false
