@@ -153,6 +153,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var isEditing = false
     @Published private(set) var edit = PhotoEdit()
     @Published private(set) var crop: CropDraft?
+    private(set) var cropPresetRevision = 0
     @Published private(set) var sourceSize = CGSize.zero
     @Published private(set) var showingOriginal = false
     @Published private(set) var isAdjusting = false
@@ -1214,10 +1215,11 @@ final class Workspace: ObservableObject {
         crop = CropDraft(edit)
     }
 
-    func updateCrop(_ next: CropDraft, continuous: Bool = false) {
+    func updateCrop(_ next: CropDraft, continuous: Bool = false, animateFrame: Bool = false) {
         guard let current = crop, next != current else { return }
         showingOriginal = false
         cropHistory.record(current, continuous: continuous)
+        if animateFrame && current.rect != next.rect { cropPresetRevision += 1 }
         crop = next
     }
 

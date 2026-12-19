@@ -546,13 +546,30 @@ struct WorkspaceChecks {
         let size = CGSize(width: 1600, height: 1200)
         work.beginCrop()
         var crop = work.crop!
+        let presetRevision = work.cropPresetRevision
         crop.choose(.square, source: size)
-        work.updateCrop(crop)
+        work.updateCrop(crop, animateFrame: true)
         try require(work.pendingEdit.outputSize(for: size) == CGSize(width: 1200, height: 1200),
                     "A square preset must use upright pixels")
         let square = crop
+        crop.choose(.portrait, source: size, portrait: false)
+        work.updateCrop(crop, animateFrame: true)
+        let landscape = crop
+        crop.choose(.portrait, source: size, portrait: true)
+        work.updateCrop(crop, animateFrame: true)
+        try require(work.pendingEdit.outputSize(for: size) == CGSize(width: 1200, height: 1500),
+                    "Swapping orientation should commit the final frame immediately")
+        let portrait = crop
+        crop.resetFrame()
+        work.updateCrop(crop, animateFrame: true)
+        for expected in [portrait, landscape, square] {
+            work.undo()
+            try require(work.crop == expected, "Each preset change should make exactly one Undo step")
+        }
+        crop = square
         crop.transform(.rotateLeft)
         work.updateCrop(crop)
+        try require(work.cropPresetRevision == presetRevision + 4, "Undo and transforms must not trigger preset motion")
         try require(work.previewEdit.geometry.count == 2 && work.pendingEdit.geometry.count == 3,
                     "Transform should keep the full frame under the crop overlay")
         work.undo()

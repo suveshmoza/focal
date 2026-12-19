@@ -17,6 +17,7 @@ import SwiftUI
     @Published var edit = PhotoEdit()
     @Published var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     @Published var aspect: CGFloat?
+    @Published var cropPresetRevision = 0
     var cropGestures = 0
     init(_ url: URL) { self.url = url }
 }
@@ -33,6 +34,7 @@ private struct ViewerHarness: View {
                     backdrop: state.backdrop, isZooming: state.zooming, onFitScale: { _, scale in state.fitScale = scale },
                     isAdjusting: state.adjusting,
                     cropRect: state.cropRect, cropAspect: state.aspect,
+                    cropPresetRevision: state.cropPresetRevision,
                     onCropEnded: { state.cropGestures += 1 }, onPreview: { _, _ in state.previewCount += 1 },
                     onCrop: { state.cropRect = $0 },
                     photoMenu: { NSMenu(title: $0.lastPathComponent) },
@@ -339,9 +341,33 @@ private struct ViewerHarness: View {
         precondition(view.dragItem(from: CGPoint(x: 240, y: 180), to: CGPoint(x: 280, y: 200)) == nil)
         let base = view.transitionPhoto!
         let imageLayer = view.layer!.sublayers!.first { $0.contents != nil }!
+        let overlays = view.layer!.sublayers!.compactMap { $0 as? CAShapeLayer }
+        precondition(overlays.count == 4)
+        func expectAnimation(_ animated: Bool) {
+            let expected = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            precondition(overlays.allSatisfy { ($0.animation(forKey: "crop") != nil) == expected },
+                         "The mask, guides, outline and handles must animate together")
+        }
+        func preset(_ rect: CGRect, aspect: CGFloat?) {
+            let gestures = state.cropGestures
+            state.cropPresetRevision += 1
+            state.cropRect = rect
+            state.aspect = aspect
+            window.contentView?.layoutSubtreeIfNeeded()
+            expectAnimation(true)
+            let expected = CropSelection(image: base.rect, normalized: rect, aspect: aspect).frame
+            precondition(overlays.contains { $0.path?.boundingBoxOfPath == expected })
+            precondition(view.transitionPhoto?.image === base.image && state.cropGestures == gestures)
+        }
+        expectAnimation(false)
+        preset(CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.75), aspect: 1)
+        preset(CGRect(x: 0, y: 0.125, width: 1, height: 0.75), aspect: 2)
+        preset(CGRect(x: 1.0 / 3, y: 0, width: 1.0 / 3, height: 1), aspect: 0.5)
+        preset(CGRect(x: 0, y: 0, width: 1, height: 1), aspect: nil)
         for angle in [1.0, 3.5, -2.1, 45] {
             state.edit.straightenAngle = angle
             window.contentView?.layoutSubtreeIfNeeded()
+            expectAnimation(false)
             precondition(view.acceptsFirstResponder && view.transitionPhoto?.image === base.image
                          && view.transitionPhoto?.rect == base.rect, "Straightening should keep the crop preview mounted")
             let transform = imageLayer.sublayers!.first!.affineTransform()
@@ -361,6 +387,7 @@ private struct ViewerHarness: View {
             let previous = state.cropRect
             let gestures = state.cropGestures
             view.mouseDown(with: event(.leftMouseDown, x, y))
+            expectAnimation(false)
             view.mouseDragged(with: event(.leftMouseDragged, (x + newX) / 2, (y + newY) / 2))
             view.mouseDragged(with: event(.leftMouseDragged, newX, newY))
             precondition(state.cropRect != previous && state.cropGestures == gestures, "Crop did not track live")
@@ -385,15 +412,18 @@ private struct ViewerHarness: View {
         drag(0.5, 0.5, to: 0.25, 0.25)
         expect(CGRect(x: 0.25, y: 0.25, width: 0.75, height: 0.75))
 
-        state.aspect = 1
-        state.cropRect = CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.75)
-        window.contentView?.layoutSubtreeIfNeeded()
+        preset(CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.75), aspect: 1)
         drag(0.75, 0.5, to: 0.625, 0.5)
         let square = state.cropRect
         precondition(abs(square.midY - 0.5) < 0.0001 && abs(square.width * 1.5 - square.height) < 0.0001,
                      "Resizing a locked edge lost the aspect ratio or shifted its center")
+        preset(CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.75), aspect: 1)
         window.setContentSize(NSSize(width: 660, height: 420))
         eventually("Window resize lost the crop canvas") { view.bounds.width == 660 }
+        expectAnimation(false)
+        state.cropRect = square
+        window.contentView?.layoutSubtreeIfNeeded()
+        expectAnimation(false)
         precondition(state.cropRect == square)
         drag(square.minX, square.minY, to: -1, -1)
         let larger = state.cropRect

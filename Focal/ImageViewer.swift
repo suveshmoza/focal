@@ -85,6 +85,7 @@ struct PhotoCanvas: View {
     var isAdjusting = false
     var cropRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     var cropAspect: CGFloat? = nil
+    var cropPresetRevision = 0
     var onCropEnded: (() -> Void)?
     var onPreview: ((URL, CGImage) -> Void)?
     let onCrop: (CGRect) -> Void
@@ -138,6 +139,7 @@ struct PhotoCanvas: View {
                                  playback: current && !isEditing && edit == PhotoEdit() && photo.request.edit == edit
                                     ? playback : nil,
                                  cropping: isCropping && ready, cropRect: cropRect, cropAspect: cropAspect,
+                                 cropPresetRevision: cropPresetRevision,
                                  angle: matches ? (isCropping ? edit.straightenAngle : 0) : nil,
                                  onCropEnded: onCropEnded, onCrop: onCrop,
                                  photoMenu: !isCropping && photo.request.edit == edit ? photoMenu : nil,
@@ -288,6 +290,7 @@ private struct ImageSurface: NSViewRepresentable {
     let cropping: Bool
     let cropRect: CGRect
     let cropAspect: CGFloat?
+    let cropPresetRevision: Int
     let angle: Double?
     let onCropEnded: (() -> Void)?
     let onCrop: (CGRect) -> Void
@@ -305,7 +308,8 @@ private struct ImageSurface: NSViewRepresentable {
         view.photoMenu = current ? photoMenu : nil
         view.photoDrag = current ? photoDrag : nil
         view.update(photo: photo, current: current, zoom: cropping ? .fit : zoom,
-                    cropping: cropping, cropRect: cropRect, cropAspect: cropAspect, angle: angle,
+                    cropping: cropping, cropRect: cropRect, cropAspect: cropAspect,
+                    cropPresetRevision: cropPresetRevision, angle: angle,
                     reduceMotion: isZooming || context.environment.accessibilityReduceMotion)
     }
 }
@@ -334,6 +338,7 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
     private var cropping = false
     private var cropRect: CGRect = .zero
     private var cropAspect: CGFloat?
+    private var cropPresetRevision = 0
     private var cropDrag: (start: CGPoint, selection: CropSelection)?
     private var selection: CropSelection { CropSelection(image: imageRect, normalized: cropRect, aspect: cropAspect) }
     private var previousPoint: CGPoint?
@@ -395,7 +400,8 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
     }
 
     fileprivate func update(photo: DisplayPhoto, current: Bool, zoom: PhotoZoom,
-                            cropping: Bool, cropRect: CGRect, cropAspect: CGFloat?, angle: Double?,
+                            cropping: Bool, cropRect: CGRect, cropAspect: CGFloat?,
+                            cropPresetRevision: Int, angle: Double?,
                             reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
         guard current else {
@@ -403,6 +409,7 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
             cropDrag = nil
             previousPoint = nil
             imageLayer.removeAnimation(forKey: "zoom")
+            stopCropAnimation()
             return
         }
         let url = photo.request.url
@@ -410,6 +417,15 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         requestedURL = url
         let resizing = fullSize != photo.fullSize
         let zoomChanged = self.zoom != zoom
+        // Only explicit presets animate. History, numeric edits and drags must
+        // take effect immediately, even when a previous preset is in flight.
+        let canAnimateCrop = cropping && self.cropping && !switching && !resizing && !reduceMotion
+            && angle == self.angle && cropDrag == nil
+        let animateCrop = canAnimateCrop && cropRect != self.cropRect && cropPresetRevision != self.cropPresetRevision
+        if self.cropping && !animateCrop && (!canAnimateCrop || cropRect != self.cropRect || cropAspect != self.cropAspect) {
+            stopCropAnimation()
+        }
+        self.cropPresetRevision = cropPresetRevision
         if switching || resizing { pan = .zero }
         if switching || resizing || cropping != self.cropping || cropAspect != self.cropAspect {
             cropDrag = nil
@@ -432,7 +448,8 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         }
         constrainPan()
         let frame = playback?.url == url ? playback?.frame : nil
-        updateLayers(image: frame ?? photo.image, animateZoom: zoomChanged && !switching && !resizing)
+        updateLayers(image: frame ?? photo.image, animateZoom: zoomChanged && !switching && !resizing,
+                     animateCrop: animateCrop)
         if cursorChanged && cropDrag == nil { window?.invalidateCursorRects(for: self) }
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
@@ -466,6 +483,7 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        if cropping && newSize != frame.size { stopCropAnimation() }
         super.setFrameSize(newSize)
         constrainPan()
         updateLayers()
@@ -478,7 +496,7 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
 
     // Only animate the transform. A higher resolution preview may arrive
     // during a zoom without restarting it or changing its destination.
-    private func updateLayers(image: CGImage? = nil, animateZoom: Bool = false) {
+    private func updateLayers(image: CGImage? = nil, animateZoom: Bool = false, animateCrop: Bool = false) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -540,8 +558,6 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         let mask = CGMutablePath()
         mask.addRect(target)
         mask.addRect(box)
-        shade.path = mask
-        outline.path = CGPath(rect: box, transform: nil)
         let grid = CGMutablePath()
         // Add a level center line and finer guides while correcting a horizon.
         let divisions = angle == 0 ? 3 : 6
@@ -554,7 +570,6 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
             grid.move(to: CGPoint(x: box.minX, y: y))
             grid.addLine(to: CGPoint(x: box.maxX, y: y))
         }
-        guides.path = grid
         let marks = CGMutablePath()
         let length = min(16, box.width / 5, box.height / 5)
         for handle in selection.handles {
@@ -572,7 +587,29 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
                 marks.addLine(to: CGPoint(x: x, y: y - handle.y * length))
             }
         }
-        handles.path = marks
+        // The four paths have matching topology across presets. Retarget each
+        // from its presentation path without touching the photo or crop draft.
+        func show(_ path: CGPath, on layer: CAShapeLayer) {
+            if animateCrop, let from = layer.presentation()?.path ?? layer.path {
+                let animation = CABasicAnimation(keyPath: "path")
+                animation.fromValue = from
+                animation.toValue = path
+                animation.duration = FocalMotion.zoom.rawValue
+                animation.timingFunction = FocalMotion.timing
+                layer.add(animation, forKey: "crop")
+            }
+            layer.path = path
+        }
+        show(mask, on: shade)
+        show(CGPath(rect: box, transform: nil), on: outline)
+        show(grid, on: guides)
+        show(marks, on: handles)
+    }
+
+    private func stopCropAnimation() {
+        for overlay in [shade, outline, guides, handles] {
+            overlay.removeAnimation(forKey: "crop")
+        }
     }
 
     override func resetCursorRects() {
@@ -642,6 +679,7 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if cropping {
+            stopCropAnimation()
             let handle = selection.handles.first { $0.hitBox.contains(point) }
             guard imageRect.contains(point) || handle != nil else { return }
             window?.makeFirstResponder(self)

@@ -185,10 +185,10 @@ private struct CropControls: View {
     @ObservedObject var model: Workspace
     let draft: CropDraft
 
-    private func change(continuous: Bool = false, _ action: (inout CropDraft) -> Void) {
+    private func change(continuous: Bool = false, animateFrame: Bool = false, _ action: (inout CropDraft) -> Void) {
         guard var next = model.crop else { return }
         action(&next)
-        model.updateCrop(next, continuous: continuous)
+        model.updateCrop(next, continuous: continuous, animateFrame: animateFrame)
     }
 
     var body: some View {
@@ -205,7 +205,7 @@ private struct CropControls: View {
             HStack {
                 Label("Crop", systemImage: "crop").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Reset") { change { $0.resetFrame() } }
+                Button("Reset") { change(animateFrame: true) { $0.resetFrame() } }
                     .buttonStyle(.borderless)
                     .disabled(draft.rect == CropDraft.full && draft.aspect == .free)
                     .accessibilityLabel("Reset crop")
@@ -213,7 +213,7 @@ private struct CropControls: View {
             }
             HStack(spacing: 8) {
                 Picker("Aspect", selection: Binding(get: { draft.aspect }, set: { preset in
-                    change { $0.choose(preset, source: model.sourceSize) }
+                    change(animateFrame: true) { $0.choose(preset, source: model.sourceSize) }
                 })) {
                     ForEach(CropDraft.Aspect.allCases, id: \.self) { preset in
                         Text(preset.label(portrait: draft.portrait)).tag(preset)
@@ -221,7 +221,9 @@ private struct CropControls: View {
                 }
                 .accessibilityHint("Choose Freeform to adjust each edge independently.")
                 Button {
-                    change { $0.choose(draft.aspect, source: model.sourceSize, portrait: !draft.portrait) }
+                    change(animateFrame: true) {
+                        $0.choose(draft.aspect, source: model.sourceSize, portrait: !draft.portrait)
+                    }
                 } label: {
                     Image(systemName: "rectangle.landscape.rotate")
                 }

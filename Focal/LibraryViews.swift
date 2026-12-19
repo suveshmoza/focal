@@ -452,6 +452,7 @@ struct FocalContent: View {
                         isAdjusting: model.isAdjusting,
                         cropRect: model.crop?.rect ?? CropDraft.full,
                         cropAspect: model.crop?.ratio(for: model.sourceSize),
+                        cropPresetRevision: model.cropPresetRevision,
                         onCropEnded: model.endCropDrag, onPreview: { url, image in
                             guard url == model.photo, visit == model.photoVisit else { return }
                             model.didDisplay(url, visit: visit)
