@@ -334,6 +334,14 @@ final class LibraryTitleItem: NSToolbarItem {
         return space >= 150 ? min(space, 256) : nil
     }
 
+    // Grow the field in pairs of digits. This keeps the trailing text still at
+    // 9 → 10 and 999 → 1,000 without padding a small selection to the library size.
+    static func countPlaceholder(_ value: Int, limit: Int = .max) -> Int {
+        var sample = 10
+        while value / sample >= 10, sample <= Int.max / 100 { sample *= 100 }
+        return max(value, min(sample, limit))
+    }
+
     init() {
         super.init(itemIdentifier: Self.id)
         label = "Library Title"
@@ -372,7 +380,7 @@ private struct LibraryTitle: View {
                 Text(verbatim: " " + counts.unit)
                 if counts.selected > 0 {
                     Text(verbatim: " · ")
-                    digits(counts.selected)
+                    digits(counts.selected, limit: counts.total)
                     Text(verbatim: " selected")
                 }
                 if !counts.suffix.isEmpty {
@@ -391,11 +399,16 @@ private struct LibraryTitle: View {
         .allowsHitTesting(false)
     }
 
-    private func digits(_ value: Int) -> some View {
-        Text(verbatim: value.formatted())
+    private func digits(_ value: Int, limit: Int = .max) -> some View {
+        let sample = LibraryTitleItem.countPlaceholder(value, limit: limit)
+        return Text(verbatim: sample.formatted())
+            .hidden()
+            .overlay(alignment: .trailing) {
+                Text(verbatim: value.formatted())
+                    .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
+                    .animation(FocalMotion.control.animation(reduced: reduced), value: value)
+            }
             .monospacedDigit()
             .fixedSize()
-            .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
-            .animation(FocalMotion.control.animation(reduced: reduced), value: value)
     }
 }

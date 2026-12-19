@@ -451,6 +451,14 @@ struct WorkspaceChecks {
         try require(work.librarySubtitle.contains("2 selected"), "Selection count in subtitle")
         try require(work.libraryCounts == LibrarySubtitle(total: 4, unit: "items", selected: 2, suffix: ""),
                     "The animated subtitle must use the same scope and selection")
+        for boundary in [10, 1_000, 100_000] {
+            let before = LibraryTitleItem.countPlaceholder(boundary - 1, limit: 100_000)
+            let after = LibraryTitleItem.countPlaceholder(boundary, limit: 100_000)
+            try require(before == after && before >= boundary, "Count width changed at \(boundary)")
+        }
+        try require(LibraryTitleItem.countPlaceholder(1, limit: 100_000) == 10 &&
+                    LibraryTitleItem.countPlaceholder(1, limit: 4) == 4,
+                    "Small selections should reserve at most one extra digit")
         work.openFromGrid(nestedPhoto)
         work.step(1)
         try require(work.photo == two && work.total == 2 && !work.canNext, "Selection-only navigation")
