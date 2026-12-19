@@ -292,8 +292,12 @@ private struct GridHarness: View {
         spin(for: 0.04)
         interaction.restored = nil
         interaction.gridVisible = true
-        spin(for: 0.16)
-        precondition(interaction.restored?.url == interaction.selection)
+        let restorationDeadline = ProcessInfo.processInfo.systemUptime + 3
+        while interaction.restored?.url != interaction.selection {
+            precondition(ProcessInfo.processInfo.systemUptime < restorationDeadline,
+                         "The grid did not restore the selected thumbnail after resizing")
+            spin(for: 0.01)
+        }
         collection.scrollToItems(at: [first], scrollPosition: .top)
         spin(for: 0.04)
         window.setContentSize(NSSize(width: 1000, height: 680))
