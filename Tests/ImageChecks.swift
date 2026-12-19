@@ -140,6 +140,71 @@ struct ImageChecks {
         try check(try Data(contentsOf: file) == original, "Tone edits changed the original")
     }
 
+    static func allocatedBytes(_ file: URL) throws -> Int {
+        let values = try file.resourceValues(forKeys: [.fileAllocatedSizeKey, .fileSizeKey])
+        return values.fileAllocatedSize ?? values.fileSize ?? 0
+    }
+
+    static func checkThumbnailBudget(in dir: URL, fullSize: Bool) async throws {
+        let fm = FileManager.default
+        let cache = dir.appendingPathComponent("budget", isDirectory: true)
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        func slot(_ number: Int) -> URL {
+            cache.appendingPathComponent(String(format: "%064x", number))
+        }
+        // Run at filesystem block scale by default. Pass --cache-budget to
+        // exercise the production 256 MiB budget with actual 8 MiB files.
+        let data = Data(repeating: 42, count: fullSize ? 8 * 1024 * 1024 : 1)
+        func fill(_ indices: Range<Int>) throws {
+            for index in indices {
+                try data.write(to: slot(index))
+                try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(index))],
+                                     ofItemAtPath: slot(index).path)
+            }
+        }
+        try fill(0..<25)
+        let unit = try allocatedBytes(slot(0))
+        let pipeline = fullSize ? ImagePipeline(thumbnailDirectory: cache)
+            : ImagePipeline(thumbnailDirectory: cache, diskLimit: unit * 32)
+        try check(unit > 0 && (!fullSize || unit == data.count), "Unexpected fixture allocation")
+        await pipeline.maintainThumbnailCache()
+        try check(try await pipeline.thumbnailCacheSize() == 25 * unit, "Maintenance evicted below the limit")
+        try fill(25..<32)
+        await pipeline.maintainThumbnailCache()
+        try check(try await pipeline.thumbnailCacheSize() == 32 * unit, "Maintenance evicted at the limit")
+        try fill(32..<33)
+        let unrelated = cache.appendingPathComponent("notes")
+        try data.write(to: unrelated)
+        try fm.createSymbolicLink(at: slot(33), withDestinationURL: unrelated)
+        try fm.linkItem(at: unrelated, to: slot(34))
+        await pipeline.maintainThumbnailCache()
+        try check(try await pipeline.thumbnailCacheSize() == 24 * unit, "Over-budget cache missed its 75% target")
+        for index in 0..<35 {
+            try check(fm.fileExists(atPath: slot(index).path) == (index >= 9), "Eviction removed the wrong file")
+        }
+        try await pipeline.clearThumbnailCache()
+        try check([slot(33), slot(34), unrelated].allSatisfy { fm.fileExists(atPath: $0.path) }, "Clearing followed a link")
+        // The shared pipeline must be able to publish its first grid tile
+        // before it measures or trims an already over-budget directory.
+        let photo = dir.appendingPathComponent("first-grid.jpg")
+        try createPhoto(photo, type: .jpeg, width: 128, height: 96)
+        try fill(0..<3)
+        let startup = ImagePipeline(thumbnailDirectory: cache, diskLimit: 2 * unit, deferInitialMaintenance: true)
+        let tile = try await startup.thumbnail(url: photo, modified: Date(), edit: PhotoEdit(), pixels: 128)
+        try check(tile.width == 128 && fm.fileExists(atPath: slot(0).path), "First grid tile waited on eviction")
+        await startup.maintainThumbnailCache()
+        try check(try await startup.thumbnailCacheSize() <= 2 * unit, "Launch maintenance skipped existing previews")
+        try check(!fm.fileExists(atPath: slot(0).path), "Launch maintenance left the oldest preview in place")
+        try await startup.clearThumbnailCache()
+        try fill(0..<4)
+        try fm.setAttributes([.immutable: true], ofItemAtPath: slot(0).path)
+        defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: slot(0).path) }
+        await startup.maintainThumbnailCache()
+        try check(try await startup.thumbnailCacheSize() == unit && fm.fileExists(atPath: slot(0).path),
+                  "A locked preview blocked eviction of older writable previews")
+        if fullSize { print("Thumbnail budget passed. Kept 200 and 256 MiB, trimmed 264 to 192 MiB.") }
+    }
+
     static func checkThumbnailCache(in dir: URL) async throws {
         let folder = dir.appendingPathComponent("thumbnail-test", isDirectory: true)
         let pipeline = ImagePipeline(thumbnailDirectory: folder)
@@ -158,7 +223,7 @@ struct ImageChecks {
         let first = try await thumbnail()
         let saved = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         try check(saved.count == 1, "Missing thumbnail on disk")
-        let bytes = try Data(contentsOf: saved[0]).count
+        let bytes = try allocatedBytes(saved[0])
         let nested = folder.appendingPathComponent(String(repeating: "a", count: 64))
         try fm.createDirectory(at: nested, withIntermediateDirectories: true)
         let other = folder.appendingPathComponent("Notes.txt")
@@ -318,6 +383,7 @@ struct ImageChecks {
         defer { try? fm.removeItem(at: dir) }
         let disk = dir.appendingPathComponent("cache", isDirectory: true)
         let pipeline = ImagePipeline(thumbnailDirectory: disk, diskLimit: 8 * 1024)
+        try await checkThumbnailBudget(in: dir, fullSize: CommandLine.arguments.contains("--cache-budget"))
         try await checkThumbnailCache(in: dir)
         try await checkTones(in: dir, pipeline: pipeline)
         try await checkRAW(in: dir, pipeline: pipeline)
@@ -440,8 +506,8 @@ struct ImageChecks {
             variant.exposure = Double(step) / 10
             _ = try await pipeline.thumbnail(url: link, modified: date, edit: variant, pixels: 96)
         }
-        let cacheFiles = try fm.contentsOfDirectory(at: disk, includingPropertiesForKeys: [.fileSizeKey])
-        let total = try cacheFiles.reduce(0) { $0 + (try $1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+        let cacheFiles = try fm.contentsOfDirectory(at: disk, includingPropertiesForKeys: nil)
+        let total = try cacheFiles.reduce(0) { $0 + (try allocatedBytes($1)) }
         try check(total <= 8 * 1024, "Disk cache exceeded its byte limit")
         print("Image checks passed.")
     }

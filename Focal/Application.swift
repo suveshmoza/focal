@@ -38,6 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar = FocalMenuBar(owner: windows)
         if windows.active == nil { windows.newWindow() }
         startup.end()
+        // Let the first window draw before accounting for previews from past launches.
+        Task(priority: .background) {
+            try? await Task.sleep(for: .seconds(1))
+            await ImagePipeline.shared.maintainThumbnailCache()
+        }
         #if FOCAL_UI_TESTS
         FocalUITestScene.present(windows)
         #endif

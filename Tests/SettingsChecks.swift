@@ -11,7 +11,8 @@ func checkSettings() async throws {
     }
     let library = PhotoLibrary(databaseURL: folder.appendingPathComponent("Catalog.sqlite"), watchChanges: false)
     let model = Workspace(library: library, preferences: preferences)
-    let pipeline = ImagePipeline(thumbnailDirectory: folder.appendingPathComponent("Thumbnails"))
+    let thumbnailFolder = folder.appendingPathComponent("Thumbnails")
+    let pipeline = ImagePipeline(thumbnailDirectory: thumbnailFolder)
     let photo = folder.appendingPathComponent("Photo.png")
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 64, bitsPerSample: 8,
                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -21,7 +22,10 @@ func checkSettings() async throws {
     let edit = PhotoEdit(geometry: [.rotateLeft])
     try library.saveEdit(edit, for: photo)
     _ = try await pipeline.thumbnail(url: photo, modified: .distantPast, edit: edit, pixels: 48)
-    let size = try await pipeline.thumbnailCacheSize()
+    let files = try FileManager.default.contentsOfDirectory(at: thumbnailFolder, includingPropertiesForKeys: nil)
+    precondition(files.count == 1)
+    let usage = try files[0].resourceValues(forKeys: [.fileAllocatedSizeKey, .fileSizeKey])
+    let size = usage.fileAllocatedSize ?? usage.fileSize ?? 0
     let settings = SettingsWindow(model: model, pipeline: pipeline)
     guard let window = settings.window, let root = window.contentView else {
         throw CatalogError(message: "Missing settings window")

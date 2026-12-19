@@ -379,10 +379,12 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
     private let limit: Int
     private let lock = NSLock()
     private var total: Int?
+    private var awaitingMaintenance: Bool
 
-    init(folder: URL, limit: Int) {
+    init(folder: URL, limit: Int, deferInitialMaintenance: Bool) {
         self.folder = folder
         self.limit = limit
+        awaitingMaintenance = deferInitialMaintenance
     }
 
     func location(for key: ThumbnailKey) -> URL? {
@@ -424,23 +426,37 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
 
     // Eviction, storage reporting and Clear Cache must agree on which files
     // belong to Focal. Never descend into folders or follow links.
-    private func entries() throws -> [(url: URL, bytes: Int, modified: Date)] {
+    private typealias FileInfo = (url: URL, bytes: Int, modified: Date)
+    private static let fileKeys: Set<URLResourceKey> = [
+        .fileAllocatedSizeKey, .fileSizeKey, .contentModificationDateKey,
+        .isRegularFileKey, .isSymbolicLinkKey, .linkCountKey
+    ]
+
+    private func checkDirectory() throws {
         var directory = folder
         directory.removeAllCachedResourceValues()
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let root = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard root.isDirectory == true, root.isSymbolicLink == false else { throw CocoaError(.fileReadNoPermission) }
+    }
+
+    private func fileInfo(_ url: URL) throws -> FileInfo {
+        let values = try url.resourceValues(forKeys: Self.fileKeys)
+        guard values.isRegularFile == true, values.isSymbolicLink == false, values.linkCount == 1,
+              let bytes = values.fileAllocatedSize ?? values.fileSize else { throw CocoaError(.fileReadNoPermission) }
+        return (url, bytes, values.contentModificationDate ?? .distantPast)
+    }
+
+    private func entries() throws -> [FileInfo] {
         let files: [URL]
         do {
-            let root = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            guard root.isDirectory == true, root.isSymbolicLink == false else { throw CocoaError(.fileReadNoPermission) }
-            files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys),
+            try checkDirectory()
+            files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(Self.fileKeys),
                                                                  options: [.skipsHiddenFiles])
         } catch CocoaError.fileReadNoSuchFile { return [] }
-        return try files.compactMap { file in
+        return files.compactMap { file in
             let name = file.lastPathComponent.utf8
             guard name.count == 64, name.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
-            let values = try file.resourceValues(forKeys: keys)
-            guard values.isRegularFile == true, values.isSymbolicLink == false, let bytes = values.fileSize else { return nil }
-            return (file, bytes, values.contentModificationDate ?? .distantPast)
+            return try? fileInfo(file)
         }
     }
 
@@ -448,12 +464,39 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
         try lock.withLock {
             let bytes = try entries().reduce(0) { $0 + $1.bytes }
             total = bytes
+            awaitingMaintenance = false
             return bytes
         }
     }
 
+    func maintain() throws {
+        try lock.withLock {
+            awaitingMaintenance = false
+            try trimIfNeeded()
+        }
+    }
+
+    // Reclaim in batches only when over budget, including on the first launch
+    // with an existing cache. Always measure the files already on disk.
+    private func trimIfNeeded() throws {
+        total = nil
+        let files = try entries()
+        var bytes = files.reduce(0) { $0 + $1.bytes }
+        if bytes > limit {
+            for file in files.sorted(by: { $0.modified < $1.modified }) {
+                if bytes <= limit * 3 / 4 { break }
+                // A locked preview must not block eviction of all later files.
+                do { try FileManager.default.removeItem(at: file.url) }
+                catch { continue }
+                bytes -= file.bytes
+            }
+        }
+        total = bytes
+    }
+
     func clear() throws {
         try lock.withLock {
+            awaitingMaintenance = false
             total = nil
             for file in try entries() {
                 try FileManager.default.removeItem(at: file.url)
@@ -475,27 +518,24 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
         lock.withLock {
             let fm = FileManager.default
             do {
+                // If protected files alone exceed the cap, wait for the next
+                // maintenance pass instead of retrying a full scan per tile.
+                if let total, total > limit, !awaitingMaintenance { return }
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                if fm.fileExists(atPath: url.path) {
-                    let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
-                    guard values.isRegularFile == true, values.isSymbolicLink == false else { return }
-                    if let bytes = values.fileSize { total? -= bytes }
-                }
-                if total == nil || (total ?? 0) + data.count > limit {
-                    let entries = try entries()
-                        .filter { $0.url != url }
-                    var bytes = entries.reduce(0) { $0 + $1.bytes }
-                    if bytes + data.count > limit {
-                        for (file, count, _) in entries.sorted(by: { $0.modified < $1.modified }) {
-                            if bytes + data.count <= limit * 3 / 4 { break }
-                            try fm.removeItem(at: file)
-                            bytes -= count
-                        }
-                    }
-                    total = bytes
-                }
-                try data.write(to: url, options: .atomic)
-                total = (total ?? 0) + data.count
+                try checkDirectory()
+                var target = url
+                target.removeAllCachedResourceValues()
+                var previous = 0
+                do {
+                    previous = try fileInfo(target).bytes
+                } catch CocoaError.fileReadNoSuchFile {}
+                try data.write(to: target, options: .atomic)
+                target.removeAllCachedResourceValues()
+                let published = try fileInfo(target).bytes
+                total? += published - previous
+                // At launch the shared pipeline gets an explicit background
+                // pass after the first grid. Never scan the directory before it.
+                if !awaitingMaintenance && (total == nil || (total ?? 0) > limit) { try trimIfNeeded() }
             } catch {
                 total = nil
             }
@@ -517,8 +557,11 @@ private final class PreviewSource {
 }
 
 final class ImagePipeline: @unchecked Sendable {
-    static let shared = ImagePipeline(thumbnailDirectory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-        .appendingPathComponent("Focal/Thumbnails-v1", isDirectory: true))
+    static let shared = ImagePipeline(
+        thumbnailDirectory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Focal/Thumbnails-v1", isDirectory: true),
+        deferInitialMaintenance: true
+    )
 
     enum Failure: LocalizedError {
         case unreadable, sourceChanged, unsupportedRAW, unsupportedExport, invalidLongEdge, webPSize, originalDestination, writing
@@ -544,8 +587,10 @@ final class ImagePipeline: @unchecked Sendable {
     private let previewSources = NSCache<ImageCacheKey, PreviewSource>()
     private let diskCache: ThumbnailDiskCache?
 
-    init(thumbnailDirectory: URL? = nil, diskLimit: Int = 256 * 1024 * 1024) {
-        diskCache = thumbnailDirectory.map { ThumbnailDiskCache(folder: $0, limit: diskLimit) }
+    init(thumbnailDirectory: URL? = nil, diskLimit: Int = 256 * 1024 * 1024, deferInitialMaintenance: Bool = false) {
+        diskCache = thumbnailDirectory.map {
+            ThumbnailDiskCache(folder: $0, limit: diskLimit, deferInitialMaintenance: deferInitialMaintenance)
+        }
         workers.name = "Focal image rendering"
         workers.maxConcurrentOperationCount = 2
         workers.qualityOfService = .userInitiated
@@ -576,6 +621,10 @@ final class ImagePipeline: @unchecked Sendable {
 
     func thumbnailCacheSize() async throws -> Int {
         try await perform(priority: .normal) { _ in try self.diskCache?.size() ?? 0 }
+    }
+
+    func maintainThumbnailCache() async {
+        _ = try? await perform(priority: .veryLow) { _ in try self.diskCache?.maintain() }
     }
 
     // Release decoded working surfaces without touching offline disk thumbnails.
