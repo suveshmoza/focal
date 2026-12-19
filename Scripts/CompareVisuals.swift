@@ -26,12 +26,16 @@ struct Frame {
         width = compact ? 660 : 1100
         height = compact ? 430 : 735
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              (image.width == width && image.height == height) || (image.width == 2 * width && image.height == 2 * height),
-              let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            fail("Cannot open capture at \(url.path)")
+        }
+        guard (image.width == width && image.height == height) || (image.width == 2 * width && image.height == 2 * height) else {
+            fail("Capture at \(url.path) is \(image.width) × \(image.height) pixels. Expected \(width) × \(height) points at 1× or 2×.")
+        }
+        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                      bytesPerRow: 4 * width, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { fail("Missing or incorrectly sized capture at \(url.path)") }
+        else { fail("Cannot allocate a bitmap for \(url.path)") }
         context = bitmap
         bitmap.interpolationQuality = .high
         // Rounded corners can otherwise include a few pixels of the desktop.

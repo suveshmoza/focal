@@ -115,7 +115,7 @@ Open `Focal.xcodeproj` and run the **Focal** scheme, or use these commands in a 
 | `make accessibility-check` | Check core control names and hit regions. Collect native accessibility observations. |
 | `make performance-check` | Run three archive, grid and 48 MP image measurements. |
 | `make stress-check` | Exercise repeated browsing, scrolling, resizing, editing and window closure. |
-| `make release-check` | Collect the automated checks, installer and `dist/release-report.md`. |
+| `make release-check` | Run the full verification suite locally and collect the installer and `dist/release-report.md`. |
 
 See the [release checklist](docs/RELEASE.md) for diagnostics, endurance testing, visual review, CI and manual verification. Licensing is a separate pre-publication decision.
 

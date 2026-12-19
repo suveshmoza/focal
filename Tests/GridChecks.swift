@@ -69,14 +69,19 @@ private struct GridHarness: View {
         hosting.autoresizingMask = [.width, .height]
         pane.addSubview(hosting)
         window.contentView = pane
-        // The window stays behind any other windows. Attaching it to the window
-        // server exercises AppKit's real visible-item lifecycle and clipping.
-        window.orderBack(nil)
+        // Give AppKit an onscreen window so it can draw layer-backed thumbnails.
+        // Ordering it without activation leaves the current app's focus alone.
+        window.center()
+        window.orderFrontRegardless()
         // Measure the warm catalog from opening its connection through the first
         // window with a decoded, drawable thumbnail, including main-loop work.
         let timeout = openStarted + 5
         while !hasDrawableThumbnail(in: hosting) {
-            precondition(ProcessInfo.processInfo.systemUptime < timeout, "First thumbnail did not appear")
+            guard ProcessInfo.processInfo.systemUptime < timeout else {
+                let items = findCollection(in: hosting)?.visibleItems().compactMap { $0 as? GridPhotoTile } ?? []
+                fatalError("First thumbnail did not draw in the grid (\(items.count) visible tiles, "
+                           + "\(items.filter { $0.thumbnail != nil }.count) decoded, window: \(window.occlusionState))")
+            }
             spin(for: 0.002)
         }
         let windowSeconds = ProcessInfo.processInfo.systemUptime - openStarted
@@ -254,6 +259,14 @@ private struct GridHarness: View {
             precondition(frame.intersects(visible), "Sidebar lost the visible photo")
         }
         precondition(abs(savedY - scroll.contentView.documentVisibleRect.minY) < 1, "Sidebar moved the viewport")
+        func waitForRestoredThumbnail(_ expected: URL) {
+            let deadline = ProcessInfo.processInfo.systemUptime + 3
+            while interaction.restored?.url != expected {
+                precondition(ProcessInfo.processInfo.systemUptime < deadline,
+                             "The grid did not restore the selected thumbnail after resizing")
+                spin(for: 0.01)
+            }
+        }
         for returningIndex in [openedIndex, openedIndex + 50] {
             interaction.restored = nil
             interaction.gridVisible = false
@@ -261,12 +274,16 @@ private struct GridHarness: View {
             precondition(menu(at: point) == nil, "The inactive grid must not offer photo actions")
             window.setContentSize(NSSize(width: 1250, height: 680))
             spin(for: 0.03)
-            interaction.selection = url(returningIndex, imageFolder)
+            let returningURL = url(returningIndex, imageFolder)
+            interaction.selection = returningURL
             spin(for: 0.03)
             interaction.gridVisible = true
-            spin(for: 0.03)
+            // Apply the transient layout and return to the old width before the
+            // next run-loop turn can retire restoration for a permanent resize.
+            hosting.layoutSubtreeIfNeeded()
             window.setContentSize(NSSize(width: 1000, height: 680))
-            spin(for: 0.05)
+            hosting.layoutSubtreeIfNeeded()
+            waitForRestoredThumbnail(returningURL)
             let path = IndexPath(item: returningIndex, section: 0)
             let bounds = scroll.contentView.documentVisibleRect
             precondition(layout.layoutAttributesForItem(at: path)!.frame.intersects(bounds), "Returned selection is offscreen")
@@ -274,7 +291,6 @@ private struct GridHarness: View {
             precondition(window.firstResponder === collection, "Grid did not regain keyboard focus")
             let cell = layout.layoutAttributesForItem(at: path)!.frame
             let imageFrame = CGRect(x: cell.minX, y: cell.minY, width: cell.width, height: cell.width)
-            precondition(interaction.restored?.url == interaction.selection, "Return animation targeted the wrong file")
             precondition(interaction.restored?.frame == collection.convert(imageFrame, to: pane),
                          "Return animation missed the square thumbnail after the sidebar reflow")
             if returningIndex == openedIndex { precondition(abs(savedY - bounds.minY) < 1, "Scroll position was lost") }
@@ -287,8 +303,7 @@ private struct GridHarness: View {
         spin(for: 0.04)
         interaction.restored = nil
         interaction.gridVisible = true
-        spin(for: 0.16)
-        precondition(interaction.restored?.url == interaction.selection)
+        waitForRestoredThumbnail(url(openedIndex + 50, imageFolder))
         collection.scrollToItems(at: [first], scrollPosition: .top)
         spin(for: 0.04)
         window.setContentSize(NSSize(width: 1000, height: 680))
@@ -521,6 +536,7 @@ private struct GridHarness: View {
 
     @MainActor static func hasDrawableThumbnail(in hosting: NSView) -> Bool {
         hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
         guard let collection = findCollection(in: hosting) else { return false }
         return collection.visibleItems().contains { item in
             item.view.subviews.contains { view in

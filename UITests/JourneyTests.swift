@@ -102,16 +102,9 @@ final class JourneyTests: FocalCase {
 
     private func changeExposure() {
         command("e")
-        ready(window.staticTexts["Exposure"])
-        let field = window.textFields["Exposure value"]
-        ready(field)
-        // SwiftUI's scroll view can report a visible text field as unhittable.
-        let frame = field.frame, origin = window.frame.origin
-        let offset = CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y)
-        window.coordinate(withNormalizedOffset: .zero).withOffset(offset).click()
-        command("a")
-        app.typeText("0.5")
-        app.typeKey(.return, modifierFlags: [])
+        let exposure = window.sliders["Exposure"]
+        ready(exposure)
+        exposure.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).click()
         ready(window.buttons["Reset Exposure"])
     }
 
@@ -182,13 +175,15 @@ final class JourneyTests: FocalCase {
         launch()
         open()
         menu("File", "Rename…")
-        ready(app.buttons["Rename"])
+        let renameSheet = window.sheets.firstMatch
+        ready(renameSheet.textFields["File name"])
         app.typeText("Reef sunset")
-        app.buttons["Rename"].click()
+        renameSheet.buttons["Rename"].click()
         ready(window.staticTexts["Reef sunset.png"])
         app.typeKey(.delete, modifierFlags: .command)
-        ready(app.buttons["Move to Trash"])
-        app.buttons["Cancel"].click()
+        let trashSheet = window.sheets.firstMatch
+        ready(trashSheet.buttons["Move to Trash"])
+        trashSheet.buttons["Cancel"].click()
         ready(window.staticTexts["Reef sunset.png"])
     }
 
