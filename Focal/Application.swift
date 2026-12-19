@@ -281,6 +281,10 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             guard let self, self.mode == "library", self.model.showLibrarySidebar == collapsed else { return }
             self.model.showLibrarySidebar = !collapsed
         }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: NSSplitView.didResizeSubviewsNotification, object: split.splitView)
+            .sink { [weak self] _ in
+                if self?.mode == "library" { self?.scheduleRefresh() }
+            }.store(in: &subscriptions)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -516,6 +520,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
     private func refresh() {
         guard let window, let toolbar = window.toolbar else { return }
         let current: String
+        var counts: LibrarySubtitle?
         if let url = model.photo {
             current = model.isEditing ? "editor" : model.viewingVideo ? "video" : "viewer"
             window.title = url.lastPathComponent
@@ -524,7 +529,8 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         } else {
             current = model.library.folders.isEmpty ? "welcome" : "library"
             window.title = current == "welcome" ? "Focal" : model.libraryTitle
-            window.subtitle = current == "library" ? model.librarySubtitle : ""
+            if current == "library" { counts = model.libraryCounts }
+            window.subtitle = counts?.text ?? ""
             window.representedURL = nil
         }
         if immersive != model.isImmersive {
@@ -568,7 +574,10 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             if current == "viewer" || current == "video" { ViewerToolbar.resize(toolbar.items, windowWidth: window.frame.width) }
             if current != "library" { window.makeFirstResponder(nil) }
         }
-        if current == "library" { libraryControls.refresh() }
+        if let counts {
+            updateLibraryTitle(window, toolbar, counts: counts)
+            libraryControls.refresh()
+        }
         for item in toolbar.items {
             item.isEnabled = enabled(item.itemIdentifier.rawValue)
             if let title = item as? PhotoTitleItem {
@@ -607,6 +616,25 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         }
     }
 
+    private func updateLibraryTitle(_ window: NSWindow, _ toolbar: NSToolbar, counts: LibrarySubtitle) {
+        let index = toolbar.items.firstIndex { $0.itemIdentifier == LibraryTitleItem.id }
+        let sidebarWidth = sidebar.isCollapsed ? 0 : sidebar.viewController.view.frame.width
+        guard let width = LibraryTitleItem.availableWidth(window: window.frame.width, sidebar: sidebarWidth) else {
+            if let index {
+                toolbar.removeItem(at: index)
+                window.titleVisibility = .visible
+            }
+            return
+        }
+        // Keep the rest of the toolbar in place so Search and the grid retain focus.
+        if index == nil, let separator = toolbar.items.firstIndex(where: { $0.itemIdentifier == .sidebarTrackingSeparator }) {
+            window.titleVisibility = .hidden
+            toolbar.insertItem(withItemIdentifier: LibraryTitleItem.id, at: separator + 1)
+        }
+        let title = toolbar.items.first { $0.itemIdentifier == LibraryTitleItem.id } as? LibraryTitleItem
+        title?.update(title: window.title, counts: counts, width: width)
+    }
+
     private func enabled(_ id: String) -> Bool {
         switch id {
         case "sort": return model.libraryView == .allPhotos
@@ -623,7 +651,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ["sidebar","libraryView","thumbnailSize","sort","filter","search","editMode","back","zoom","photoTitle","previous","next","favorite","edit","share","info","cancel","done","undo","redo"]
+        ["sidebar","libraryTitle","libraryView","thumbnailSize","sort","filter","search","editMode","back","zoom","photoTitle","previous","next","favorite","edit","share","info","cancel","done","undo","redo"]
             .map { NSToolbarItem.Identifier($0) } + [.flexibleSpace, .space, .sidebarTrackingSeparator]
     }
 
@@ -632,6 +660,7 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
         if id == ViewerToolbar.shareID, !model.viewingVideo {
             return ViewerToolbar.shareItem(actions: model.photoActions)
         }
+        if id == LibraryTitleItem.id { return LibraryTitleItem() }
         if id.rawValue == "sort" { return libraryControls.sortItem(id) }
         if id.rawValue == "filter" { return libraryControls.filterItem(id) }
         if id.rawValue == "search" { return libraryControls.searchItem(id) }

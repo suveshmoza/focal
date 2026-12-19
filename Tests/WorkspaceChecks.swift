@@ -449,6 +449,8 @@ struct WorkspaceChecks {
         let subset = PhotoSelection(urls: [nestedPhoto, two], primary: nestedPhoto)
         work.selectedPhotos = subset
         try require(work.librarySubtitle.contains("2 selected"), "Selection count in subtitle")
+        try require(work.libraryCounts == LibrarySubtitle(total: 4, unit: "items", selected: 2, suffix: ""),
+                    "The animated subtitle must use the same scope and selection")
         work.openFromGrid(nestedPhoto)
         work.step(1)
         try require(work.photo == two && work.total == 2 && !work.canNext, "Selection-only navigation")

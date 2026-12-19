@@ -15,6 +15,19 @@ enum LibraryView: Int, CaseIterable {
     }
 }
 
+/// The window subtitle and the animated title expose the same localized counts.
+struct LibrarySubtitle: Equatable {
+    let total: Int
+    let unit: String
+    let selected: Int
+    let suffix: String
+
+    var text: String {
+        let selection = selected > 0 ? " · \(selected.formatted()) selected" : ""
+        return "\(total.formatted()) \(unit)" + selection + suffix
+    }
+}
+
 // Shared display settings apply to all windows. Navigation and drafts belong to one workspace.
 @MainActor
 final class ViewingPreferences: ObservableObject {
@@ -227,20 +240,20 @@ final class Workspace: ObservableObject {
         return count
     }
 
-    var librarySubtitle: String {
+    var librarySubtitle: String { libraryCounts.text }
+
+    var libraryCounts: LibrarySubtitle {
         let count = libraryCount
-        var text: String
+        let unit: String
         switch filters.format {
-        case .video: text = count == 1 ? "1 video" : "\(count.formatted()) videos"
-        case nil: text = count == 1 ? "1 item" : "\(count.formatted()) items"
-        default: text = count == 1 ? "1 photo" : "\(count.formatted()) photos"
+        case .video: unit = count == 1 ? "video" : "videos"
+        case nil: unit = count == 1 ? "item" : "items"
+        default: unit = count == 1 ? "photo" : "photos"
         }
-        if libraryView == .allPhotos, selectedPhotos.count > 0 {
-            text += " · \(selectedPhotos.count.formatted()) selected"
-        } else if library.isIndexing {
-            text += " · Indexing…"
-        }
-        return filters.isEmpty ? text : "\(text) · \(filters.summary)"
+        let selected = libraryView == .allPhotos ? selectedPhotos.count : 0
+        var suffix = selected == 0 && library.isIndexing ? " · Indexing…" : ""
+        if !filters.isEmpty { suffix += " · " + filters.summary }
+        return LibrarySubtitle(total: count, unit: unit, selected: selected, suffix: suffix)
     }
 
     var browsingGrid: Bool {

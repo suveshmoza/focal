@@ -18,6 +18,26 @@ final class JourneyTests: FocalCase {
         ready(window.toolbars.buttons["Back to Library"])
     }
 
+    func testRollingLibraryCounts() {
+        launch("filmstrip")
+        let tile = window.buttons["Bay 2.png"]
+        ready(tile)
+        let tabs = window.toolbars.radioGroups["Library view"]
+        let count = window.descendants(matching: .any)["library-counts"]
+        ready(count)
+        let center = tabs.frame.midX
+        XCTAssertEqual(center, window.frame.midX, accuracy: 8)
+        tile.click()
+        for _ in 1..<9 { app.typeKey(.rightArrow, modifierFlags: .shift) }
+        wait("Missing nine selected photos") { count.label.contains("9 selected") }
+        app.typeKey(.rightArrow, modifierFlags: .shift)
+        wait("Missing ten selected photos") { count.label.contains("10 selected") }
+        XCTAssertEqual(tabs.frame.midX, center, accuracy: 1)
+        command("a")
+        wait("Missing Select All count") { count.label.contains("40 selected") }
+        XCTAssertEqual(tabs.frame.midX, center, accuracy: 1)
+    }
+
     func testLibrarySourceTransitions() {
         launch()
         let bay = window.buttons["Bay 2.png"]

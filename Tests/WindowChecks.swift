@@ -63,6 +63,7 @@ enum WindowChecks {
         }
         precondition(left.windowShouldClose(window) && files.fileExists(atPath: first.path))
         checkLibraryTransition(in: window)
+        try await checkLibraryTitle(in: window)
 
         // The standalone checks don't track the main menu. Supply the item
         // AppKit normally adds the first time the View menu opens.
@@ -182,6 +183,36 @@ enum WindowChecks {
         precondition(resumed.folder == folder && resumed.sort == .filename && resumed.libraryView == .months)
         try await checkMediaWindow(owner: owner, base: base)
         print("Window creation, menu routing, folder isolation, photo sets, Finder grants, drafts and close/reopen passed.")
+    }
+
+    private static func checkLibraryTitle(in window: NSWindow) async throws {
+        let toolbar = window.toolbar!
+        let original = window.frame
+        let tabs = toolbar.items.first { $0.itemIdentifier.rawValue == "libraryView" }!.view!
+        guard let title = toolbar.items.first(where: { $0 is LibraryTitleItem }) as? LibraryTitleItem,
+              let view = title.view else { preconditionFailure("Missing library title") }
+        let midpoint = tabs.convert(tabs.bounds, to: nil).midX
+        let width = view.frame.width
+        precondition(width > 0 && window.title == "All Photos" && window.subtitle == "3 items")
+        for selection in [9, 10, 999, 1000] {
+            let counts = LibrarySubtitle(total: 1000, unit: "items", selected: selection, suffix: " · PNG")
+            title.update(title: window.title, counts: counts, width: width)
+            try await Task.sleep(for: .milliseconds(20))
+            precondition(view.frame.width == width && tabs.convert(tabs.bounds, to: nil).midX == midpoint)
+            precondition(title.toolTip?.hasSuffix(counts.text) == true)
+        }
+        // Fall back to the native title at minimum width without replacing the tabs.
+        for frame in [NSRect(origin: original.origin, size: window.minSize), original] {
+            window.setFrame(frame, display: true)
+            let compact = frame.width == window.minSize.width
+            let deadline = ContinuousClock.now + .seconds(2)
+            while window.titleVisibility != (compact ? .visible : .hidden) && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            precondition(toolbar.items.contains { $0 is LibraryTitleItem } == !compact)
+            precondition(toolbar.items.contains { $0.view === tabs })
+            precondition(window.subtitle == "3 items")
+        }
     }
 
     private static func checkLibraryTransition(in window: NSWindow) {

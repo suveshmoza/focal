@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SwiftUI
 
 /// Both the toolbar and the View menu reflect the same ordering.
 @MainActor
@@ -316,5 +317,85 @@ final class LibraryControls: NSObject, NSSearchFieldDelegate, NSMenuDelegate, NS
         searchItem?.endSearchInteraction()
         DispatchQueue.main.async { [weak self] in self?.focusGrid() }
         return true
+    }
+}
+
+/// Keep the title width independent of the current selection. In compact
+/// windows AppKit can truncate its native subtitle more gracefully.
+@MainActor
+final class LibraryTitleItem: NSToolbarItem {
+    static let id = NSToolbarItem.Identifier("libraryTitle")
+    private let host = NSHostingView(rootView: LibraryTitle())
+    private lazy var width = host.widthAnchor.constraint(equalToConstant: 160)
+
+    static func availableWidth(window: CGFloat, sidebar: CGFloat) -> CGFloat? {
+        // Leave room for half of the centered tabs and the toolbar margins.
+        let space = floor(window / 2) - max(140, sidebar) - 150
+        return space >= 150 ? min(space, 256) : nil
+    }
+
+    init() {
+        super.init(itemIdentifier: Self.id)
+        label = "Library Title"
+        visibilityPriority = .high
+        autovalidates = false
+        isBordered = false
+        host.sizingOptions = []
+        width.isActive = true
+        host.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        view = host
+        // Hosting views cannot be archived into AppKit's overflow menu.
+        menuFormRepresentation = NSMenuItem()
+    }
+
+    func update(title: String, counts: LibrarySubtitle, width available: CGFloat) {
+        if width.constant != available { width.constant = available }
+        guard title != host.rootView.name || counts != host.rootView.counts else { return }
+        host.rootView = LibraryTitle(name: title, counts: counts)
+        toolTip = title + "\n" + counts.text
+        menuFormRepresentation?.title = title + " — " + counts.text
+    }
+}
+
+private struct LibraryTitle: View {
+    var name = ""
+    var counts = LibrarySubtitle(total: 0, unit: "items", selected: 0, suffix: "")
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: name)
+                .font(.system(size: NSFont.systemFontSize, weight: .semibold))
+                .truncationMode(.middle)
+            HStack(spacing: 0) {
+                digits(counts.total)
+                Text(verbatim: " " + counts.unit)
+                if counts.selected > 0 {
+                    Text(verbatim: " · ")
+                    digits(counts.selected)
+                    Text(verbatim: " selected")
+                }
+                if !counts.suffix.isEmpty {
+                    Text(verbatim: counts.suffix).layoutPriority(-1)
+                }
+            }
+            .font(.system(size: NSFont.smallSystemFontSize))
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(counts.text)
+            .accessibilityIdentifier("library-counts")
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 16)
+        .allowsHitTesting(false)
+    }
+
+    private func digits(_ value: Int) -> some View {
+        Text(verbatim: value.formatted())
+            .monospacedDigit()
+            .fixedSize()
+            .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
+            .animation(FocalMotion.control.animation(reduced: reduced), value: value)
     }
 }
