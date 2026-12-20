@@ -1,6 +1,8 @@
 # Focal release checklist
 
-Focal 1.0 targets macOS 14 or later on Intel and Apple silicon. Distribution is manual. Builds use ad-hoc signing with App Sandbox enabled. There is no signing service, notarization step, automatic update or publication job.
+Focal targets macOS 14 or later on Intel and Apple silicon. Distribution is manual. Builds use ad-hoc signing with App Sandbox enabled. There is no signing service, notarization step, automatic update or publication job.
+
+The current candidate is [Focal 1.0.1](../CHANGELOG.md#v101), build 2. Use `v1.0.1` for the release tag.
 
 ## Build a candidate
 
