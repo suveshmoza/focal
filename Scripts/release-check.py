@@ -63,9 +63,9 @@ def report(folder, results, initial, changed):
     if results.get("dmg"):
         with (DIST / "Focal.app/Contents/Info.plist").open("rb") as stream:
             version = plistlib.load(stream)["CFBundleShortVersionString"]
-        checksum = (DIST / f"Focal-{version}-macOS.dmg.sha256").read_text().strip()
+        checksum = (DIST / "Focal-macOS.dmg.sha256").read_text().strip()
         style = "Finder" if os.getenv("FOCAL_DMG_STYLE", "finder") == "finder" else "plain"
-        lines += ["", "## Local installer", "", f"Universal ad-hoc build with {style} layout.",
+        lines += ["", "## Local installer", "", f"Focal {version} · Universal ad-hoc build with {style} layout.",
                   "", "```text", checksum, "```"]
     if results.get("launch-smoke"):
         launch = (folder / "launch-smoke.log").read_text().splitlines()

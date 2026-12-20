@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 app=dist/Focal.app
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 [[ $version =~ ^[0-9]+(\.[0-9]+)*$ ]]
-name="Focal-$version-macOS.dmg"
+# GitHub's latest release download link requires the same asset name on every release.
+name="Focal-macOS.dmg"
 work=$(mktemp -d "$PWD/.build/installer.XXXXXX")
 volume="$work/volume"
 mounted=false

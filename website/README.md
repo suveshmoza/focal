@@ -23,6 +23,12 @@ Open [localhost:3000](http://localhost:3000). Run `pnpm build` followed by `pnpm
 
 With no `FOCAL_DOWNLOAD_URL` the site offers the tour. Set the build variable to the direct HTTPS URL of a preview ZIP or DMG to show **Download for Mac**. The dialog uses the URL extension for installation instructions and assumes a locally signed, unnotarized preview. Review this text if the signing method changes. Rebuild after changing the URL.
 
+For production, set this once and redeploy. GitHub serves `Focal-macOS.dmg` from the latest stable release. Upload the same filename with each release to keep the link working.
+
+```dotenv
+FOCAL_DOWNLOAD_URL=https://github.com/suveshmoza/focal/releases/latest/download/Focal-macOS.dmg
+```
+
 For a local ZIP, copy the packaged preview to `public/Focal.zip` and set `FOCAL_DOWNLOAD_URL=/Focal.zip` in `.env.local`. Both are ignored by Git. Anything in `public/` is served even if the download button is hidden. Keep local packages out of the deployment directory.
 
 ## Content and assets

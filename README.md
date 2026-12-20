@@ -12,10 +12,10 @@ Browse photos where you keep them. Focal remembers your folders and saves edits 
 
 ## Install
 
-Focal supports Intel and Apple silicon Macs. Download the disk image and its `.sha256` file from the same trusted release. For Focal 1.0, run this command in the download folder.
+Focal supports Intel and Apple silicon Macs. Download `Focal-macOS.dmg` and `Focal-macOS.dmg.sha256` from the same trusted release. Run this command in the download folder.
 
 ```sh
-shasum -a 256 -c Focal-1.0-macOS.dmg.sha256
+shasum -a 256 -c Focal-macOS.dmg.sha256
 ```
 
 If verification fails, stop. Otherwise, open the disk image and drag **Focal** to **Applications**.

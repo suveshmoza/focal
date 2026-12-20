@@ -19,5 +19,5 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           path: |
-            dist/*.dmg
-            dist/*.dmg.sha256
+            dist/Focal-macOS.dmg
+            dist/Focal-macOS.dmg.sha256

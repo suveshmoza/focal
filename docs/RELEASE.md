@@ -31,6 +31,8 @@ The command runs the checks below sequentially. It records failures, continues w
 
 For a standalone install build use `make app` or `make dmg`. The styled DMG uses Finder to lay out the icons. Allow automation for the build tool if you want this layout. For unattended builds use `FOCAL_DMG_STYLE=plain make dmg`. This keeps the app and Applications link in a standard Finder window. Both paths verify both architectures, the signature, entitlements, deployment target, Finder associations and the mounted executable. Only use artifacts from the current successful build.
 
+For a manual GitHub release, upload `dist/Focal-macOS.dmg` and `dist/Focal-macOS.dmg.sha256` from the same successful build. Keep both filenames unchanged. Use the release tag and title for the version. Each build replaces the previous pair in `dist/`.
+
 ## Review the evidence
 
 - **Visuals** — The `UITesting` configuration uses the sandbox `app.focal.viewer.uitesting`, generated fixtures and private recents. The scene code is excluded from production. Inspect `.build/ui/results/` for XCTest bundles, screenshots and differences. Compare at 1× in sRGB. Changes over 32 channel values on more than 0.5% of pixels fail. Without a matching OS baseline, the suite warns and checks regional layout against macOS 27. This fallback checks 12-point blocks. It fails on over 4% changed blocks or at least three lost high-contrast details. Review differences on that platform. Use `make visual-record` on a clean desktop, review each PNG, then commit only intentional changes under `Tests/VisualBaselines/macOS-<major>/`. Never accept a failing diff by blindly recording over it.
