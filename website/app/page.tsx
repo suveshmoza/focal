@@ -100,19 +100,34 @@ function Brand() {
         className='mark'
         aria-hidden
       />
-      <span className='brand-name'>Focal</span>
+      Focal
     </a>
   );
 }
 
-function Actions({ url }: { url?: string }) {
-  return (
-    <div className='actions'>
-      {url && <Download url={url} />}
-      <TourButton />
-    </div>
-  );
-}
+const directoryBadges = [
+  {
+    href: 'https://macapp.directory/apps/focal?ref=badge',
+    src: 'https://macapp.directory/badge/listed-light.svg',
+    alt: 'Listed on macapp.directory',
+    width: 208,
+    height: 54,
+  },
+  {
+    href: 'https://maczone.app/apps/focal?ref=badge',
+    src: 'https://maczone.app/badge.svg?theme=light',
+    alt: 'Featured on MacZone',
+    width: 200,
+    height: 54,
+  },
+  {
+    href: 'https://www.trymacapps.com',
+    src: 'https://www.trymacapps.com/badge.png',
+    alt: 'Featured on TryMacApps',
+    width: 200,
+    height: 67,
+  },
+];
 
 export default function Home() {
   const download = process.env.FOCAL_DOWNLOAD_URL;
@@ -142,7 +157,10 @@ export default function Home() {
             View and edit photos right in your Mac folders. Open RAW files, Live
             Photos, and videos offline.
           </p>
-          <Actions url={download} />
+          <div className='actions'>
+            {download && <Download url={download} />}
+            <TourButton />
+          </div>
           <span className='system-line'>
             macOS 14 or later <span aria-hidden>·</span>
             <a
@@ -281,7 +299,26 @@ export default function Home() {
               Focal for Mac
             </h2>
             <p>macOS 14 or later on Apple silicon and Intel</p>
-            <Actions url={download} />
+            {download && (
+              <div className='actions'>
+                <Download url={download} />
+              </div>
+            )}
+            <div className='directory-badges'>
+              {directoryBadges.map(({ href, ...image }) => (
+                <a
+                  key={href}
+                  href={href}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                >
+                  <Image
+                    {...image}
+                    unoptimized
+                  />
+                </a>
+              ))}
+            </div>
           </div>
         </section>
       </main>
@@ -293,30 +330,15 @@ export default function Home() {
           <a href='#edit'>Editor</a>
           <a href='#faq'>FAQ</a>
         </nav>
-        <div className='footer-actions flex items-center gap-5'>
+        <div className='flex items-center gap-5'>
           <ThemeToggle />
           <a
             href='#home'
-            className='inline-flex items-center justify-center gap-2 text-[15px] font-medium'
+            className='inline-flex items-center gap-2 text-[15px] font-medium'
           >
-            <span className='max-[960px]:sr-only'>Back to top</span>
-            <ArrowUpIcon size={17} />
+            Back to top <ArrowUpIcon size={17} />
           </a>
         </div>
-        <a
-          className='directory-badge'
-          href='https://macapp.directory/apps/focal?ref=badge'
-          target='_blank'
-          rel='noopener noreferrer'
-        >
-          <Image
-            src='https://macapp.directory/badge/listed-light.svg'
-            alt='Listed on macapp.directory'
-            width={208}
-            height={54}
-            unoptimized
-          />
-        </a>
       </footer>
     </StudioProvider>
   );

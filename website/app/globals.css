@@ -163,7 +163,7 @@ header nav {
   object-position: var(--subject);
 }
 .negative img,
-.closing img,
+.closing > img,
 .thumbnail img {
   object-fit: cover;
 }
@@ -526,7 +526,7 @@ footer nav {
 }
 .closing {
   position: relative;
-  padding: clamp(85px, 10vw, 144px) 20px;
+  padding: clamp(64px, 7.5vw, 112px) 20px;
   text-align: center;
 }
 .closing::after {
@@ -536,7 +536,7 @@ footer nav {
 .closing .mac-icon {
   margin: auto auto 14px;
 }
-.closing img {
+.closing > img {
   object-position: 50% 62%;
 }
 .closing > div {
@@ -545,9 +545,39 @@ footer nav {
 .closing p {
   margin-top: 12px;
   font-size: 18px;
+  text-wrap: balance;
 }
 .closing .actions {
   justify-content: center;
+  margin-top: clamp(24px, 3vw, 36px);
+}
+.closing .action {
+  min-height: clamp(48px, 5vw, 56px);
+  padding-inline: 1.5em;
+  font-size: clamp(16px, 1.5vw, 18px);
+}
+.directory-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  max-width: 880px;
+  margin: 32px auto 0;
+}
+.directory-badges a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 12px;
+}
+.directory-badges img {
+  width: auto;
+  height: min(11.5vw, 54px);
+  background: white;
+  border-radius: inherit;
+  object-fit: contain;
 }
 footer {
   padding-block: 40px;
@@ -667,21 +697,8 @@ dd kbd {
   footer {
     padding-block: 24px;
   }
-  footer .brand,
-  .directory-badge {
+  footer .brand {
     min-height: 40px;
-  }
-  .directory-badge {
-    display: flex;
-    align-items: center;
-    width: clamp(144px, 40vw, 172px);
-  }
-  .footer-actions {
-    gap: 4px;
-  }
-  .footer-actions a {
-    width: 40px;
-    height: 40px;
   }
   .chapters {
     gap: 6px;
@@ -891,13 +908,6 @@ dd kbd {
   }
 }
 @media (max-width: 372px) {
-  footer .brand {
-    min-width: 40px;
-    font-size: 30px;
-  }
-  footer .brand-name {
-    display: none;
-  }
   header a[href='#faq'] {
     display: none;
   }
