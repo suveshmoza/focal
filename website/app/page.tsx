@@ -100,7 +100,7 @@ function Brand() {
         className='mark'
         aria-hidden
       />
-      Focal
+      <span className='brand-name'>Focal</span>
     </a>
   );
 }
@@ -293,15 +293,30 @@ export default function Home() {
           <a href='#edit'>Editor</a>
           <a href='#faq'>FAQ</a>
         </nav>
-        <div className='flex items-center gap-5'>
+        <div className='footer-actions flex items-center gap-5'>
           <ThemeToggle />
           <a
             href='#home'
-            className='inline-flex items-center gap-2 text-[15px] font-medium'
+            className='inline-flex items-center justify-center gap-2 text-[15px] font-medium'
           >
-            Back to top <ArrowUpIcon size={17} />
+            <span className='max-[960px]:sr-only'>Back to top</span>
+            <ArrowUpIcon size={17} />
           </a>
         </div>
+        <a
+          className='directory-badge'
+          href='https://macapp.directory/apps/focal?ref=badge'
+          target='_blank'
+          rel='noopener noreferrer'
+        >
+          <Image
+            src='https://macapp.directory/badge/listed-light.svg'
+            alt='Listed on macapp.directory'
+            width={208}
+            height={54}
+            unoptimized
+          />
+        </a>
       </footer>
     </StudioProvider>
   );

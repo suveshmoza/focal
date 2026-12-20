@@ -664,6 +664,25 @@ dd kbd {
   }
 }
 @media (max-width: 959px) {
+  footer {
+    padding-block: 24px;
+  }
+  footer .brand,
+  .directory-badge {
+    min-height: 40px;
+  }
+  .directory-badge {
+    display: flex;
+    align-items: center;
+    width: clamp(144px, 40vw, 172px);
+  }
+  .footer-actions {
+    gap: 4px;
+  }
+  .footer-actions a {
+    width: 40px;
+    height: 40px;
+  }
   .chapters {
     gap: 6px;
   }
@@ -846,9 +865,6 @@ dd kbd {
   .closing p {
     font-size: 16px;
   }
-  footer {
-    padding-block: 28px;
-  }
 }
 
 @media (max-width: 400px) {
@@ -875,6 +891,13 @@ dd kbd {
   }
 }
 @media (max-width: 372px) {
+  footer .brand {
+    min-width: 40px;
+    font-size: 30px;
+  }
+  footer .brand-name {
+    display: none;
+  }
   header a[href='#faq'] {
     display: none;
   }
