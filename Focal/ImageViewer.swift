@@ -18,7 +18,13 @@ enum ViewerBackground: String, CaseIterable {
 }
 
 enum PhotoZoom: Equatable, Hashable {
-    case fit, actual, scale(CGFloat)
+    case fitOrActual, fit, actual, scale(CGFloat)
+
+    var followsViewport: Bool { self == .fitOrActual || self == .fit }
+
+    func usesFit(at fit: CGFloat) -> Bool {
+        self == .fit || (self == .fitOrActual && fit < 1)
+    }
 
     static func fitScale(image: CGSize, viewport: CGSize, backing: CGFloat) -> CGFloat {
         guard image.width > 0, image.height > 0 else { return 1 }
@@ -31,6 +37,7 @@ enum PhotoZoom: Equatable, Hashable {
 
     func scale(fit: CGFloat) -> CGFloat {
         switch self {
+        case .fitOrActual: return min(1, fit)
         case .fit: return fit
         case .actual: return 1
         case .scale(let value): return value
@@ -97,6 +104,7 @@ struct PhotoCanvas: View {
     var visit = 0
     var isEditing = false
     var poster: CGImage?
+    var posterLimit: CGSize?
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityPlayAnimatedImages) private var playAnimatedImages
@@ -164,7 +172,8 @@ struct PhotoCanvas: View {
                     }
                     .background(Color(nsColor: .windowBackgroundColor))
                 } else if !current {
-                    MediaLoadingView(poster: poster, background: Color(nsColor: backdrop.color), label: "Opening photo")
+                    MediaLoadingView(poster: poster, background: Color(nsColor: backdrop.color),
+                                     label: "Opening photo", posterLimit: posterLimit)
                         .id(url).id(visit)
                 }
             }
@@ -213,7 +222,7 @@ struct PhotoCanvas: View {
             let length = max(size.width, size.height)
             let desired: CGFloat
             switch request.zoom {
-            case .fit: desired = CGFloat(request.viewportPixels)
+            case .fitOrActual, .fit: desired = CGFloat(request.viewportPixels)
             case .actual: desired = length
             case let .scale(scale): desired = length * min(scale, 1)
             }
@@ -262,6 +271,7 @@ struct MediaLoadingView: View {
     let poster: CGImage?
     let background: Color
     let label: String
+    var posterLimit: CGSize?
     @State private var delayed = false
 
     var body: some View {
@@ -269,6 +279,7 @@ struct MediaLoadingView: View {
             if delayed || poster != nil { background }
             if let poster {
                 Image(decorative: poster, scale: 1).resizable().scaledToFit()
+                    .frame(maxWidth: posterLimit?.width, maxHeight: posterLimit?.height)
             }
             if delayed {
                 ProgressView().controlSize(.small).accessibilityLabel(label)
@@ -477,7 +488,7 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         self.cropping = cropping
         if zoomChanged {
             self.zoom = zoom
-            if zoom == .fit { pan = .zero }
+            if zoom.followsViewport { pan = .zero }
         }
         constrainPan()
         let frame = playback?.url == url ? playback?.frame : nil
@@ -688,7 +699,7 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
 
     override func smartMagnify(with event: NSEvent) {
         guard !cropping else { return }
-        changeZoom(to: zoom == .fit ? .actual : .fit, around: convert(event.locationInWindow, from: nil))
+        changeZoom(to: zoom.usesFit(at: fitScale) ? .actual : .fit, around: convert(event.locationInWindow, from: nil))
     }
 
     private func interruptZoomForPan() {
@@ -726,7 +737,7 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
             if let handle { handle.cursor.set() }
             else if selection.movable && selection.frame.contains(point) { NSCursor.closedHand.set() }
         } else if event.clickCount == 2 {
-            changeZoom(to: zoom == .fit ? .actual : .fit, around: point)
+            changeZoom(to: zoom.usesFit(at: fitScale) ? .actual : .fit, around: point)
         } else {
             previousPoint = point
             if canPan { NSCursor.closedHand.set() }

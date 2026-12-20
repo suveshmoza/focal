@@ -166,10 +166,15 @@ final class GridPhotoTile: NSCollectionViewItem {
     }
 
     private var request: Request?
+    private var uprightSize = CGSize.zero
     private var task: Task<Void, Never>?
     private var tile: GridTileView { view as! GridTileView }
     var url: URL? { request?.url }
     var thumbnail: CGImage? { tile.surface.photo }
+    var photoSize: CGSize? {
+        guard let request, uprightSize.width > 0, uprightSize.height > 0 else { return nil }
+        return request.edit.outputSize(for: uprightSize)
+    }
 
     // This tile uses a layer for its thumbnail, so AppKit's default imageView
     // drag component would be empty.
@@ -220,6 +225,7 @@ final class GridPhotoTile: NSCollectionViewItem {
     func display(_ item: PhotoItem, edit: PhotoEdit, pixels: Int, pipeline: ImagePipeline,
                  showsFilenames: Bool = true, menu: (() -> NSMenu?)? = nil, open: @escaping () -> Void) {
         let next = Request(url: item.url, modified: item.modified, sourceIdentity: item.sourceIdentity, edit: edit, pixels: pixels)
+        uprightSize = item.uprightSize
         tile.openPhoto = open
         tile.photoMenu = menu
         // Captions and favorite marks can change without a new image request.

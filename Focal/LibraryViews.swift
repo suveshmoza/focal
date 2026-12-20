@@ -524,7 +524,8 @@ struct FocalContent: View {
                         }, onCrop: model.moveCrop,
                         photoMenu: viewerMenu, photoDrag: viewerDrag,
                         playback: model.playback, playbackAccess: { model.accessForAction(at: url) },
-                        visit: visit, isEditing: model.isEditing, poster: photoTransition.poster)
+                        visit: visit, isEditing: model.isEditing, poster: photoTransition.poster,
+                        posterLimit: photoTransition.posterLimit)
                 .modifier(AnimationControls(player: model.playback, url: url,
                                             hasEditedStill: model.edit != PhotoEdit(),
                                             playingOriginal: model.playingOriginal,

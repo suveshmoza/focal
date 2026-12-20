@@ -110,6 +110,27 @@ final class JourneyTests: FocalCase {
         ready(window.buttons["Bay 2.png"])
     }
 
+    func testOpeningZoom() {
+        launch()
+        open()
+        let zoom = window.toolbars.sliders["Photo zoom"]
+        ready(zoom)
+        wait("A small photo should open at actual size") { zoom.value as? String == "100%" }
+        command("0")
+        wait("Zoom to Fit should still enlarge a small photo") { zoom.value as? String == "Fit" }
+        app.typeKey(.rightArrow, modifierFlags: [])
+        ready(window.staticTexts["Bay 10.png"])
+        wait("Navigation should reset manual zoom") { zoom.value as? String == "100%" }
+        command(",")
+        let enlarge = app.switches["viewer.enlargeSmallPhotos"]
+        ready(enlarge)
+        enlarge.click()
+        command("w")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        ready(window.staticTexts["Bay 2.png"])
+        wait("The next photo should use the new preference") { zoom.value as? String == "Fit" }
+    }
+
     func testFilmstripClicks() {
         launch("filmstrip")
         ready(window.buttons["Shot 1.png"])

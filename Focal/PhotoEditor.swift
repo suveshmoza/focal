@@ -3,13 +3,7 @@ import SwiftUI
 struct EditorStatusBar: View {
     @ObservedObject var model: Workspace
 
-    private var zoomLabel: String {
-        switch model.zoom {
-        case .fit: return "Fit"
-        case .actual: return "100%"
-        case .scale(let value): return Double(value).formatted(.percent.precision(.fractionLength(0)))
-        }
-    }
+    private var zoomLabel: String { model.zoomLabel ?? "Fit" }
 
     var body: some View {
         HStack(spacing: 8) {

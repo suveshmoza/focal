@@ -47,6 +47,7 @@ final class LibraryTransition {
 @MainActor
 final class PhotoTransition {
     private(set) var poster: CGImage?
+    private(set) var posterLimit: CGSize?
     fileprivate var active: PhotoOverlay?
     private var windowSize = CGSize.zero
     private weak var awaitingGrid: PhotoOverlay?
@@ -65,15 +66,22 @@ final class PhotoTransition {
 
     // Called by the photo publisher before the old view is removed.
     func change(from old: URL?, to new: URL?, in window: NSWindow?, fromGrid: Bool,
-                background: NSColor, bottomInset: CGFloat) {
+                background: NSColor, bottomInset: CGFloat, enlargeSmallPhotos: Bool) {
         let interrupted = active?.photo.presentation()?.frame
         let previous = active
         cancel()
         poster = nil
+        posterLimit = nil
         guard fromGrid, old == nil || new == nil, let window, window.isVisible, let root = window.contentView else { return }
         let tiles = old == nil ? root.descendant(NSCollectionView.self)?.visibleItems().compactMap { $0 as? GridPhotoTile } ?? [] : []
         let selected = tiles.first { $0.url == new }
         poster = selected?.thumbnail
+        // The thumbnail may be downsampled. Limit the transition and loading
+        // poster to the edited photo's actual display size, even with Reduce Motion.
+        if !enlargeSmallPhotos, let new, !VideoFile.contains(new), let pixels = selected?.photoSize {
+            posterLimit = CGSize(width: pixels.width / window.backingScaleFactor,
+                                 height: pixels.height / window.backingScaleFactor)
+        }
         guard !root.inLiveResize, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               let host = root.layer else { return }
         windowSize = window.frame.size
@@ -100,9 +108,10 @@ final class PhotoTransition {
             overlay.container.backgroundColor = background.cgColor
             host.addSublayer(overlay.container)
             active = overlay
-            let size = CGSize(width: image.width, height: image.height)
+            let size = posterLimit ?? CGSize(width: image.width, height: image.height)
             let height = max(1, viewport.height - bottomInset)
-            let scale = min(viewport.width / size.width, height / size.height)
+            let fit = min(viewport.width / size.width, height / size.height)
+            let scale = posterLimit == nil ? fit : min(1, fit)
             let target = CGRect(x: (viewport.width - size.width * scale) / 2,
                                 y: (root.isFlipped ? 0 : bottomInset) + (height - size.height * scale) / 2,
                                 width: size.width * scale, height: size.height * scale)

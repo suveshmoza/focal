@@ -11,6 +11,7 @@ struct PhotoItem: Identifiable, Hashable, Sendable {
     var mayHaveEdit = true
     // A rescan can replace a file without changing its path or timestamp.
     var sourceIdentity: String?
+    var uprightSize: CGSize = .zero
     var id: URL { url }
 }
 
@@ -467,7 +468,7 @@ final class LibraryDatabase {
         let q: CatalogStatement
         let fields = "path,modified,animated,path IN (SELECT still FROM live_pairs),"
             + (selection.favoritesOnly || selection.filters.favoritesOnly ? "1" : LibraryQuery.isFavorite)
-            + ",EXISTS(SELECT 1 FROM edits WHERE edits.path=photos.path),identity"
+            + ",EXISTS(SELECT 1 FROM edits WHERE edits.path=photos.path),identity,pixelWidth,pixelHeight"
         if limit <= 512, let ids = try matches(selection) {
             let page = ids.dropFirst(offset).prefix(limit)
             guard !page.isEmpty else { return [] }
@@ -482,7 +483,8 @@ final class LibraryDatabase {
             items.append(PhotoItem(url: URL(fileURLWithPath: q.string(0), isDirectory: false),
                                    modified: Date(timeIntervalSince1970: q.double(1)), isFavorite: q.integer(4) != 0,
                                    isAnimated: q.integer(2) != 0, isLivePhoto: q.integer(3) != 0,
-                                   mayHaveEdit: q.integer(5) != 0, sourceIdentity: q.isNull(6) ? nil : q.string(6)))
+                                   mayHaveEdit: q.integer(5) != 0, sourceIdentity: q.isNull(6) ? nil : q.string(6),
+                                   uprightSize: CGSize(width: q.integer(7), height: q.integer(8))))
         }
         return items
     }

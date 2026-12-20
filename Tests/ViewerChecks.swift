@@ -3,7 +3,7 @@ import SwiftUI
 
 @MainActor private final class ViewerState: ObservableObject {
     @Published var url: URL
-    @Published var zoom: PhotoZoom = .fit
+    @Published var zoom: PhotoZoom = .fitOrActual
     @Published var cropping = false
     @Published var adjusting = false
     @Published var zooming = false
@@ -120,10 +120,10 @@ private struct ViewerHarness: View {
                 && imageLayer.animation(forKey: "zoom") == nil
         }
         precondition(view.dragItem(from: center, to: pointer) == nil, "Zoomed photos should pan")
-        func mouse(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+        func mouse(_ type: NSEvent.EventType, _ point: CGPoint, clicks: Int = 1) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                               eventNumber: 0, clickCount: 1, pressure: 1)!
+                               eventNumber: 0, clickCount: clicks, pressure: 1)!
         }
         let before = view.transitionPhoto!.rect
         view.mouseDown(with: mouse(.leftMouseDown, center))
@@ -188,12 +188,20 @@ private struct ViewerHarness: View {
         precondition(FocalMotion.panel.animation(reduced: true) == nil)
         precondition(FocalMotion.panel.animation(reduced: false) != nil)
 
+        state.zoom = .fitOrActual
         for url in [wide, square, unreadable, tall, square] {
             state.url = url
             hosting.layoutSubtreeIfNeeded()
         }
         eventually("Rapid navigation lost the final selection") { view.transitionPhoto?.url == square }
         precondition(view.transitionPhoto?.image.width == 300)
+        let small = view.transitionPhoto!.rect
+        precondition(small.width * window.backingScaleFactor == 300 && small.midX == center.x && small.midY == center.y,
+                     "A small photo should open centered at one image pixel per display pixel")
+        view.mouseDown(with: mouse(.leftMouseDown, center, clicks: 2))
+        eventually("Double-click should still enlarge a small photo to fit") {
+            state.zoom == .fit && view.transitionPhoto?.rect.width == 360
+        }
         precondition(menu(240, 180)?.title == square.lastPathComponent)
         precondition(view.layer?.animation(forKey: "transition") == nil, "Rapid navigation queued a fade")
         state.url = unreadable
@@ -302,6 +310,7 @@ private struct ViewerHarness: View {
 
     private static func checkBackdrop(_ url: URL) {
         let state = ViewerState(url)
+        state.zoom = .fit
         let host = NSHostingView(rootView: ViewerHarness(state: state).background(Color(nsColor: .windowBackgroundColor)))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 430),
                               styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)

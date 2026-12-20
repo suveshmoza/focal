@@ -112,7 +112,7 @@ func checkFilmstrip() async throws {
     precondition(model.position == 0 && model.zoom == .actual)
     wheel(-1)
     try await wait("A mouse wheel step should center the next photo") { selected(1) }
-    precondition(model.photo == url(1) && model.zoom == .fit)
+    precondition(model.photo == url(1) && model.zoom == .fitOrActual)
     precondition(tile(4)!.view.accessibilityPerformPress())
     try await wait("Filmstrip press didn't move the selection") { selected(4) }
     let neighbor = tile(3)!.view

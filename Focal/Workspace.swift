@@ -44,6 +44,9 @@ final class ViewingPreferences: ObservableObject {
     @Published var showsFilmstrip: Bool {
         didSet { preferences.set(showsFilmstrip, forKey: "showsFilmstrip") }
     }
+    @Published var enlargeSmallPhotos: Bool {
+        didSet { preferences.set(enlargeSmallPhotos, forKey: "enlargeSmallPhotos") }
+    }
     @Published var viewerBackground: ViewerBackground {
         didSet { preferences.set(viewerBackground.rawValue, forKey: "viewerBackground") }
     }
@@ -55,6 +58,7 @@ final class ViewingPreferences: ObservableObject {
         cellSize = size > 0 ? min(256, max(100, size)) : 164
         showsFilenames = preferences.object(forKey: "showsFilenames") as? Bool ?? true
         showsFilmstrip = preferences.bool(forKey: "showsFilmstrip")
+        enlargeSmallPhotos = preferences.bool(forKey: "enlargeSmallPhotos")
         viewerBackground = preferences.string(forKey: "viewerBackground").flatMap(ViewerBackground.init) ?? .system
     }
 }
@@ -356,7 +360,7 @@ final class Workspace: ObservableObject {
 
     var zoomLabel: String? {
         guard let fitScale else { return nil }
-        if zoom == .fit { return "Fit" }
+        if zoom.usesFit(at: fitScale) { return "Fit" }
         return Double(zoom.scale(fit: fitScale)).formatted(.percent.precision(.fractionLength(0)))
     }
 
@@ -886,7 +890,7 @@ final class Workspace: ObservableObject {
         initialEdit = edit
         isEditing = false
         sourceSize = .zero
-        zoom = .fit
+        zoom = viewing.enlargeSmallPhotos || viewingVideo ? .fit : .fitOrActual
         resetHistory()
         refreshLivePhoto()
     }

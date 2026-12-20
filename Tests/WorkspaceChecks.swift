@@ -493,8 +493,16 @@ struct WorkspaceChecks {
         work.step(1)
         try require(work.zoomLabel == nil, "Hide the tooltip until the next photo is ready")
         work.updateFitScale(for: nestedPhoto, scale: 0.6)
-        try require(work.isShowingInfo && work.zoom == .fit && work.fitScale == nil,
+        try require(work.isShowingInfo && work.zoom == .fitOrActual && work.fitScale == nil,
                     "Navigation should retain Info and discard the previous photo's zoom")
+        work.updateFitScale(for: ten, scale: 3)
+        try require(work.zoomLabel == 1.0.formatted(.percent) &&
+                    ZoomSliderPosition(zoom: work.zoom, fit: work.fitScale, holding: nil)?.scale == 1,
+                    "Small photos should open at 100% on the zoom slider")
+        work.stepZoom(increasing: true)
+        try require(work.zoom == .scale(1.25), "Zoom In should start at actual size for small photos")
+        work.viewing.enlargeSmallPhotos = true
+        try require(work.zoom == .scale(1.25), "Changing the opening preference should preserve manual zoom")
         try require(work.photo?.lastPathComponent == ten.lastPathComponent && work.selection == work.photo, "Folder grid order and selection")
         work.backToLibrary()
         try require(!work.isShowingInfo, "Closing the viewer should dismiss Info")
@@ -503,9 +511,14 @@ struct WorkspaceChecks {
         work.chooseLibraryFolder(nil)
         try require(work.libraryTitle == "All Photos" && work.librarySubtitle == "5 items", "Restore library count")
         work.openFromGrid(nestedPhoto)
+        work.updateFitScale(for: nestedPhoto, scale: 3)
+        try require(work.zoom == .fit && work.zoomLabel == "Fit" && work.zoom.scale(fit: 3) == 3,
+                    "Enlarge small photos should restore full fit on opening")
+        work.viewing.enlargeSmallPhotos = false
         work.step(1)
         try require(work.photo?.lastPathComponent == otherPhoto.lastPathComponent && work.total == 5, "All Photos crosses library folders.")
         work.openExternal(alias)
+        try require(work.zoom == .fitOrActual, "Finder should use the same opening zoom as the grid")
         try await eventually("Alias siblings did not load before editing.") { work.total == 3 }
         work.beginEditing()
         work.toggleInfo()

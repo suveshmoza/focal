@@ -385,14 +385,15 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             self.coordinator?.viewingChanged(opening: next != nil)
             self.photoTransition.change(from: self.model.photo, to: next, in: self.window, fromGrid: self.model.browsingGrid,
                                         background: self.model.viewerBackground.color,
-                                        bottomInset: self.model.filmstripVisible ? Filmstrip.height : 0)
+                                        bottomInset: self.model.filmstripVisible ? Filmstrip.height : 0,
+                                        enlargeSmallPhotos: self.model.viewing.enlargeSmallPhotos)
         }.store(in: &subscriptions)
         model.$isEditing.filter { $0 }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$isShowingInfo.filter { $0 }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.viewing.$showsFilmstrip.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.$isImmersive.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.viewing.$viewerBackground.dropFirst().sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
-        model.$zoom.filter { $0 != .fit }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
+        model.$zoom.filter { !$0.followsViewport }.sink { [weak self] _ in self?.photoTransition.cancel() }.store(in: &subscriptions)
         model.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
         model.playback.$isPrepared.removeDuplicates().sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)
         model.library.objectWillChange.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &subscriptions)

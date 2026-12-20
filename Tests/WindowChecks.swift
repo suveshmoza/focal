@@ -64,6 +64,16 @@ enum WindowChecks {
         precondition(left.windowShouldClose(window) && files.fileExists(atPath: first.path))
         checkLibraryTransition(in: window)
         try await checkLibraryTitle(in: window)
+        let transition = PhotoTransition()
+        transition.change(from: nil, to: first, in: window, fromGrid: true, background: .black,
+                          bottomInset: 0, enlargeSmallPhotos: false)
+        let pixel = 1 / window.backingScaleFactor
+        precondition(transition.posterLimit == CGSize(width: pixel, height: pixel),
+                     "The opening preview should use the photo's catalog dimensions at actual size")
+        transition.change(from: nil, to: first, in: window, fromGrid: true, background: .black,
+                          bottomInset: 0, enlargeSmallPhotos: true)
+        precondition(transition.posterLimit == nil)
+        transition.cancel()
 
         // The standalone checks don't track the main menu. Supply the item
         // AppKit normally adds the first time the View menu opens.
