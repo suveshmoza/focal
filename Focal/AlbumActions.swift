@@ -49,8 +49,12 @@ final class AlbumActions: NSObject, NSMenuDelegate, NSMenuItemValidation {
         model.albumRequest = AlbumRequest(renaming: album)
     }
 
+    func canSave(_ request: AlbumRequest) -> Bool {
+        !isUpdating && model.albumRequest?.id == request.id
+    }
+
     func save(_ request: AlbumRequest, name: String) async throws {
-        guard !isUpdating, model.albumRequest?.id == request.id else { return }
+        guard canSave(request) else { return }
         isUpdating = true
         defer { isUpdating = false }
         if let album = request.renaming {
@@ -271,8 +275,11 @@ struct AlbumNameSheet: View {
     @State private var error: String?
     @FocusState private var focused: Bool
 
-    private var validation: Result<String, Error> {
-        Result { try LibraryAlbum.validatedName(name, among: library.albums, excluding: request.renaming?.id) }
+    func validate(_ name: String) -> Result<String, Error>? {
+        // The library publishes the new album before the sheet finishes closing.
+        // Only check names while this request is still being edited.
+        guard actions.canSave(request) else { return nil }
+        return Result { try LibraryAlbum.validatedName(name, among: library.albums, excluding: request.renaming?.id) }
     }
 
     private var explanation: String {
@@ -285,7 +292,8 @@ struct AlbumNameSheet: View {
     }
 
     var body: some View {
-        let validated = try? validation.get()
+        let validation = validate(name)
+        let validated = try? validation?.get()
         VStack(alignment: .leading, spacing: 12) {
             Text(request.renaming == nil ? "New Album" : "Rename Album").font(.headline)
             TextField("Album name", text: $name)
@@ -307,10 +315,13 @@ struct AlbumNameSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
                 Button(request.renaming == nil ? "Create" : "Rename") {
-                    guard let validated, !saving else { return }
+                    // Return can invoke the action from when the button first became enabled.
+                    // Read the current field instead of capturing that earlier name.
+                    guard !saving, let submitted = try? validate(name)?.get(),
+                          submitted != request.renaming?.name else { return }
                     saving = true
                     Task {
-                        do { try await actions.save(request, name: validated) }
+                        do { try await actions.save(request, name: submitted) }
                         catch { self.error = error.localizedDescription }
                         saving = false
                     }

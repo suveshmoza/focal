@@ -79,7 +79,11 @@ func checkAlbumActions(_ base: URL, png: Data) async throws {
     let add = destinations(groupMenu)
     add.performActionForItem(at: add.indexOfItem(withTitle: "New Album…"))
     precondition(model.albumRequest?.photos == [first, second], "Keep the clicked selection when the grid changes")
-    try await actions.save(model.albumRequest!, name: "Coast")
+    let sheet = AlbumNameSheet(request: model.albumRequest!, actions: actions, library: library)
+    precondition((try? sheet.validate("Coast")?.get()) == "Coast")
+    try await actions.save(sheet.request, name: "Coast")
+    precondition(sheet.validate("Coast") == nil,
+                 "The closing sheet must not flag its own new album as a duplicate")
     let coast = model.selectedAlbum!
     precondition(model.libraryCount == 2 && model.libraryTitle == "Coast" && model.selection == nil)
     precondition(library.containsPhoto(first, in: coast.id) && !library.containsPhoto(third, in: coast.id))
@@ -124,7 +128,12 @@ func checkAlbumActions(_ base: URL, png: Data) async throws {
     try await settle()
     precondition(library.containsPhoto(third, in: coast.id))
     actions.newAlbum()
-    try await actions.save(model.albumRequest!, name: "Spring")
+    let next = AlbumNameSheet(request: model.albumRequest!, actions: actions, library: library)
+    guard case .failure = next.validate(" coast ") else {
+        preconditionFailure("A new sheet should still reject an existing album name")
+    }
+    precondition((try? next.validate("Spring")?.get()) == "Spring")
+    try await actions.save(next.request, name: "Spring")
     let spring = model.selectedAlbum!
     precondition(model.libraryCount == 0)
     model.chooseAlbum(coast.id)

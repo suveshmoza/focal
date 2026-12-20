@@ -222,6 +222,28 @@ final class JourneyTests: FocalCase {
         ready(window.staticTexts["Weekends"])
     }
 
+    func testAlbumNameOnReturn() {
+        launch()
+        ready(window.buttons["Bay 2.png"])
+        let field = app.textFields["Album name"]
+        command("n")
+        ready(field)
+        app.typeText("Spring")
+        app.typeKey(.return, modifierFlags: [])
+        ready(window.staticTexts["Spring"])
+        wait("The new album sheet stayed open") { !field.exists }
+
+        command("n")
+        ready(field)
+        app.typeText("Spring")
+        ready(app.staticTexts["An album with this name already exists."])
+        XCTAssertFalse(app.buttons["Create"].isEnabled)
+        app.typeText(" Break")
+        app.typeKey(.return, modifierFlags: [])
+        ready(window.staticTexts["Spring Break"])
+        wait("The corrected album name was not accepted") { !field.exists }
+    }
+
     func testViewerFavoriteButton() {
         launch()
         open()
