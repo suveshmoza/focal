@@ -44,38 +44,24 @@ struct PhotoHistogram: View {
         .help("Red, green, and blue levels in the preview. Shadows are on the left and highlights on the right.")
         .task(id: preview?.image.map(ObjectIdentifier.init)) {
             guard let image = preview?.image else { sample = nil; return }
-            let result = await HistogramSampler.shared.measure(image)
+            let result = await HistogramSample.measure(image)
             if !Task.isCancelled { sample = result }
         }
     }
 }
 
-private struct HistogramSample: Sendable {
+struct HistogramSample: Sendable {
     let channels: [[CGFloat]]
     let brightness: Int
-}
 
-/// Serialize sampling so quick slider drags never start parallel rasterizations.
-private actor HistogramSampler {
-    static let shared = HistogramSampler()
-
-    func measure(_ image: CGImage) -> HistogramSample? {
-        let side = 160
-        let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-        guard !Task.isCancelled, let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
-                                      bytesPerRow: side * 4, space: space, bitmapInfo: format),
-              let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        defer { withExtendedLifetime(context) {} }
-        // Sample actual pixel colors without interpolating edges into midtones.
-        context.setBlendMode(.copy)
-        context.interpolationQuality = .none
-        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-        guard !Task.isCancelled else { return nil }
+    static func measure(_ image: CGImage) async -> HistogramSample? {
+        guard !Task.isCancelled,
+              let bytes = try? await ImagePipeline.shared.histogramPixels(image),
+              !Task.isCancelled else { return nil }
         var bins = Array(repeating: Array(repeating: 0, count: 128), count: 3)
         var totalAlpha = 0
         var luma = 0
-        for i in stride(from: 0, to: side * side * 4, by: 4) {
+        for i in stride(from: 0, to: bytes.count, by: 4) {
             let alpha = Int(bytes[i + 3])
             guard alpha > 0 else { continue }
             for channel in 0..<3 {

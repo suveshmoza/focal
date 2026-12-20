@@ -217,8 +217,42 @@ struct WorkspaceChecks {
         print("Immersive viewing, navigation and layout restoration passed.")
     }
 
+    private static func checkHistogram() async throws {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let bitmap = CGContext(data: nil, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        bitmap.clear(CGRect(x: 0, y: 0, width: 2, height: 1))
+        let empty = await HistogramSample.measure(bitmap.makeImage()!)
+        try require(empty == nil, "A transparent image should have no histogram")
+        bitmap.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        bitmap.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        bitmap.setFillColor(red: 0, green: 1, blue: 0, alpha: 0.5)
+        bitmap.fill(CGRect(x: 1, y: 0, width: 1, height: 1))
+        guard let sample = await HistogramSample.measure(bitmap.makeImage()!) else {
+            throw CatalogError(message: "Missing histogram")
+        }
+        try require(sample.brightness == 38, "Average brightness must weight colors by opacity")
+        let red = sample.channels[0], green = sample.channels[1]
+        try require(red[127] > 0.8 && green[127] > 0.55 && green[127] < 0.6,
+                    "Unpremultiply colors before binning and weight the bins by opacity")
+        try require(red[1..<127].allSatisfy { $0 == 0 }, "Histogram sampling interpolated the red-green edge")
+
+        let stripes = CGContext(data: nil, width: 480, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        stripes.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        stripes.fill(CGRect(x: 0, y: 0, width: 480, height: 320))
+        stripes.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        for x in stride(from: 0, to: 480, by: 3) {
+            stripes.fill(CGRect(x: x, y: 0, width: 1, height: 320))
+        }
+        let reduced = await HistogramSample.measure(stripes.makeImage()!)
+        try require(reduced?.channels[0][1..<127].allSatisfy { $0 == 0 } == true,
+                    "Downsampling black and white stripes introduced midtones")
+    }
+
     static func main() async throws {
         _ = NSApplication.shared
+        try await checkHistogram()
         let fm = FileManager.default
         let name = "Focal-WorkspaceChecks-" + UUID().uuidString
         let base = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent(name)

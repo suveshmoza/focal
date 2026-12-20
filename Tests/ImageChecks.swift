@@ -410,6 +410,16 @@ struct ImageChecks {
 
         let transparent = dir.appendingPathComponent("transparent.png")
         try createPhoto(transparent, type: .png, width: 128, height: 80, alpha: 0.5)
+        var adjustment = edit
+        adjustment.exposure = -0.5
+        let drag = try await pipeline.displayPreview(url: transparent, edit: adjustment, pixels: 128, adjusting: true)
+        let settled = try await pipeline.preview(url: transparent, edit: adjustment, pixels: 128)
+        try check(drag.image.width == 40 && drag.image.height == 128, "Drag preview lost the rotated crop")
+        for y in [0.25, 0.75] {
+            let live = try sample(drag.image, 0.5, y, includeAlpha: true)
+            let final = try sample(settled, 0.5, y, includeAlpha: true)
+            try check(zip(live, final).allSatisfy { abs($0 - $1) <= 1 }, "Drag preview color or alpha changed on release")
+        }
         for ext in ["png", "tiff", "webp", "heic"] {
             let copy = dir.appendingPathComponent("alpha." + ext)
             try await pipeline.export(url: transparent, edit: PhotoEdit(), to: copy, options: ExportOptions(maxLongEdge: 37))

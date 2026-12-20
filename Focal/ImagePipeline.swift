@@ -611,11 +611,14 @@ private final class ThumbnailDiskCache: @unchecked Sendable {
 
 private final class PreviewSource {
     let image: CGImage
+    // Core Image can reuse the same input surface across the entire drag.
+    let filterInput: CIImage
     let pixels: Int
     let fullLength: Int
     let isAnimated: Bool
     init(image: CGImage, pixels: Int, fullLength: Int, isAnimated: Bool) {
         self.isAnimated = isAnimated
+        self.filterInput = CIImage(cgImage: image)
         self.fullLength = fullLength
         self.image = image
         self.pixels = pixels
@@ -782,7 +785,24 @@ final class ImagePipeline: @unchecked Sendable {
             let decoded = try self.previewSource(url: url, edit: edit, pixels: pixels, token: token,
                                                  source: source, adjusting: adjusting)
             try token.check()
-            return (try self.apply(edit, to: decoded.image), decoded.isAnimated)
+            let image = try self.apply(edit, to: decoded.image, adjustmentSource: adjusting ? decoded.filterInput : nil)
+            return (image, decoded.isAnimated)
+        }
+    }
+
+    func histogramPixels(_ image: CGImage) async throws -> [UInt8] {
+        try await perform(priority: .normal) { _ in
+            let side = 160
+            // Sample actual pixels directly into a small sRGB buffer. Drawing
+            // the original with Quartz can cache a full-size color conversion.
+            let scale = CGAffineTransform(scaleX: CGFloat(side) / CGFloat(image.width),
+                                          y: CGFloat(side) / CGFloat(image.height))
+            let sampled = CIImage(cgImage: image).samplingNearest().transformed(by: scale, highQualityDownsample: false)
+            var bytes = [UInt8](repeating: 0, count: side * side * 4)
+            self.context.render(sampled, toBitmap: &bytes, rowBytes: side * 4,
+                                bounds: CGRect(x: 0, y: 0, width: side, height: side),
+                                format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            return bytes
         }
     }
 
@@ -909,13 +929,16 @@ final class ImagePipeline: @unchecked Sendable {
         return image
     }
 
-    private func apply(_ edit: PhotoEdit, to input: CGImage) throws -> CGImage {
+    private func apply(_ edit: PhotoEdit, to input: CGImage, adjustmentSource: CIImage? = nil) throws -> CGImage {
         if edit == PhotoEdit() { return input }
-        return try render(edit, image: CIImage(cgImage: input), space: input.colorSpace)
+        // BGRA lets the histogram read a slider frame without Core Image
+        // allocating a separate conversion surface for each new image.
+        return try render(edit, image: adjustmentSource ?? CIImage(cgImage: input), space: input.colorSpace,
+                          format: adjustmentSource == nil ? .RGBA8 : .BGRA8)
     }
 
     func render(_ edit: PhotoEdit, image: CIImage, space: CGColorSpace?,
-                export: ExportOptions? = nil) throws -> CGImage {
+                export: ExportOptions? = nil, format: CIFormat = .RGBA8) throws -> CGImage {
         var output = transformed(edit, input: image)
         let original = output.extent.size
         if let size = export?.outputSize(for: original), size != original {
@@ -925,7 +948,7 @@ final class ImagePipeline: @unchecked Sendable {
                 .cropped(to: CGRect(origin: .zero, size: size))
         }
         let rgb = space?.model == .rgb ? space : CGColorSpace(name: CGColorSpace.sRGB)
-        guard let cg = context.createCGImage(output, from: output.extent, format: .RGBA8, colorSpace: rgb) else {
+        guard let cg = context.createCGImage(output, from: output.extent, format: format, colorSpace: rgb) else {
             throw Failure.unreadable
         }
         return cg
