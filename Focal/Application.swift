@@ -365,10 +365,12 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             guard let self, self.mode == "library", self.model.showLibrarySidebar == collapsed else { return }
             self.model.showLibrarySidebar = !collapsed
         }.store(in: &subscriptions)
-        NotificationCenter.default.publisher(for: NSSplitView.didResizeSubviewsNotification, object: split.splitView)
-            .sink { [weak self] _ in
-                if self?.mode == "library" { self?.scheduleRefresh() }
-            }.store(in: &subscriptions)
+        if #unavailable(macOS 27) {
+            NotificationCenter.default.publisher(for: NSSplitView.didResizeSubviewsNotification, object: split.splitView)
+                .sink { [weak self] _ in
+                    if self?.mode == "library" { self?.scheduleRefresh() }
+                }.store(in: &subscriptions)
+        }
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -671,7 +673,11 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             if current != "library" { window.makeFirstResponder(nil) }
         }
         if let counts {
-            updateLibraryTitle(window, toolbar, counts: counts)
+            // macOS 27 uses the visible window title to keep the scroll edge behind
+            // the toolbar. Replacing it with a custom item loses that protection.
+            if #unavailable(macOS 27) {
+                updateLibraryTitle(window, toolbar, counts: counts)
+            }
             libraryControls.refresh()
         }
         for item in toolbar.items {

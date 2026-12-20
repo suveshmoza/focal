@@ -302,11 +302,24 @@ enum WindowChecks {
         let toolbar = window.toolbar!
         let original = window.frame
         let tabs = toolbar.items.first { $0.itemIdentifier.rawValue == "libraryView" }!.view!
+        precondition(window.title == "All Photos" && window.subtitle == "3 items")
+        if #available(macOS 27, *) {
+            // The native title triggers AppKit's scroll edge, even in wide windows.
+            for size in [original.size, window.minSize, original.size] {
+                window.setFrame(NSRect(origin: original.origin, size: size), display: true)
+                try await Task.sleep(for: .milliseconds(20))
+                precondition(window.titleVisibility == .visible && !window.titlebarAppearsTransparent)
+                precondition(!toolbar.items.contains { $0 is LibraryTitleItem })
+                precondition(toolbar.items.contains { $0.view === tabs })
+                precondition(window.subtitle == "3 items")
+            }
+            return
+        }
         guard let title = toolbar.items.first(where: { $0 is LibraryTitleItem }) as? LibraryTitleItem,
               let view = title.view else { preconditionFailure("Missing library title") }
         let midpoint = tabs.convert(tabs.bounds, to: nil).midX
         let width = view.frame.width
-        precondition(width > 0 && window.title == "All Photos" && window.subtitle == "3 items")
+        precondition(width > 0)
         for selection in [9, 10, 999, 1000] {
             let counts = LibrarySubtitle(total: 1000, unit: "items", selected: selection, suffix: " · PNG")
             title.update(title: window.title, counts: counts, width: width)

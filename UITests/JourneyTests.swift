@@ -18,23 +18,33 @@ final class JourneyTests: FocalCase {
         ready(window.toolbars.buttons["Back to Library"])
     }
 
-    func testRollingLibraryCounts() {
+    private func waitForSelectionCount(_ count: Int) {
+        let suffix = " · \(count) selected"
+        if #available(macOS 27, *) {
+            let subtitle = window.staticTexts.matching(NSPredicate(format: "value ENDSWITH %@", suffix)).firstMatch
+            wait("Missing native selection count") { subtitle.exists }
+        } else {
+            let subtitle = window.staticTexts["library-counts"]
+            wait("Missing animated selection count") { (subtitle.value as? String)?.hasSuffix(suffix) == true }
+        }
+    }
+
+    func testLibraryCounts() {
         launch("filmstrip")
         let tile = window.buttons["Bay 2.png"]
         ready(tile)
         let tabs = window.toolbars.radioGroups["Library view"]
-        let count = window.staticTexts["library-counts"]
-        ready(count)
+        ready(tabs)
         let center = tabs.frame.midX
         XCTAssertEqual(center, window.frame.midX, accuracy: 8)
         tile.click()
         for _ in 1..<9 { app.typeKey(.rightArrow, modifierFlags: .shift) }
-        wait("Missing nine selected photos") { (count.value as? String)?.contains("9 selected") == true }
+        waitForSelectionCount(9)
         app.typeKey(.rightArrow, modifierFlags: .shift)
-        wait("Missing ten selected photos") { (count.value as? String)?.contains("10 selected") == true }
+        waitForSelectionCount(10)
         XCTAssertEqual(tabs.frame.midX, center, accuracy: 1)
         command("a")
-        wait("Missing Select All count") { (count.value as? String)?.contains("40 selected") == true }
+        waitForSelectionCount(40)
         XCTAssertEqual(tabs.frame.midX, center, accuracy: 1)
     }
 
@@ -261,8 +271,7 @@ final class JourneyTests: FocalCase {
         ready(window.buttons["Shot 4.png"])
         window.buttons["Bay 2.png"].click()
         command("a")
-        let counts = window.staticTexts["library-counts"]
-        wait("Expected all 12 photos to be selected") { counts.exists && (counts.value as? String)?.contains("12 selected") == true }
+        waitForSelectionCount(12)
         command("e", modifiers: [.command, .shift])
         let progress = window.staticTexts["export-progress"]
         wait("Missing export progress") { progress.exists && progress.value as? String == "Exported 7 / 12" }
