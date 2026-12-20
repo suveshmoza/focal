@@ -31,6 +31,11 @@ final class VisualTests: FocalCase {
         ready(window.buttons["Reef.png"])
         try capture("library")
         open()
+        // The reference images use Zoom to Fit. testOpeningZoom covers
+        // the default actual-size limit for this small fixture separately.
+        command("0")
+        let zoom = window.toolbars.sliders["Photo zoom"]
+        wait("Expected Zoom to Fit before capturing the viewer") { zoom.value as? String == "Fit" }
         try capture("viewer")
         command("s", modifiers: [.command, .option])
         ready(window.collectionViews["Filmstrip"])
