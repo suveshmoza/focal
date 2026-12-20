@@ -651,6 +651,8 @@ final class ImagePipeline: @unchecked Sendable {
     // Read on workers, advanced only by the cache clearing barrier.
     private var thumbnailGeneration = 0
     private let previewSources = NSCache<ImageCacheKey, PreviewSource>()
+    private let adjustmentCondition = NSCondition()
+    private var adjustmentDecodes = Set<ImageCacheKey>()
     private let diskCache: ThumbnailDiskCache?
 
     init(thumbnailDirectory: URL? = nil, diskLimit: Int = 256 * 1024 * 1024, deferInitialMaintenance: Bool = false) {
@@ -818,10 +820,33 @@ final class ImagePipeline: @unchecked Sendable {
         if adjusting {
             key = cacheKey(wanted)
             if let cached = previewSources.object(forKey: key) { return cached }
+            // Only the first worker decodes a given source. Different files,
+            // geometries and pixel budgets can still decode in parallel.
+            adjustmentCondition.withLock {
+                while !adjustmentDecodes.insert(key).inserted { adjustmentCondition.wait() }
+            }
+        }
+        defer {
+            if adjusting {
+                adjustmentCondition.withLock {
+                    adjustmentDecodes.remove(key)
+                    adjustmentCondition.broadcast()
+                }
+            }
+        }
+        if adjusting {
+            try token.check()
+            if let cached = previewSources.object(forKey: key) {
+                try version.validate(at: url)
+                return cached
+            }
         }
         let file = try ImageFile(url)
         let decoded = try file.preview(wanted, edit: edit, check: token.check)
-        try token.check()
+        // A new slider value can supersede this request while Image I/O is
+        // busy. Cache the validated source even then. displayPreview checks
+        // cancellation again before applying the superseded adjustment.
+        if !adjusting { try token.check() }
         try version.validate(at: url)
         let cost = decoded.bytesPerRow * decoded.height
         let size = edit.outputSize(for: file.uprightSize)

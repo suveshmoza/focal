@@ -549,6 +549,12 @@ struct ImageChecks {
         let largePreview = try await pipeline.preview(url: large, edit: PhotoEdit(), pixels: 2048)
         try check(largePreview.width == 1536 && largePreview.height == 2048, "48 MP viewer preview dimensions")
         let viewerTime = ProcessInfo.processInfo.systemUptime - viewerStart
+        // Neutral edits return the decoded image itself, so identity reveals duplicate work.
+        async let firstDrag = pipeline.displayPreview(url: large, edit: PhotoEdit(), pixels: 1536, adjusting: true)
+        async let nextDrag = pipeline.displayPreview(url: large, edit: PhotoEdit(), pixels: 1536, adjusting: true)
+        let (firstFrame, nextFrame) = try await (firstDrag, nextDrag)
+        try check(firstFrame.image === nextFrame.image && firstFrame.image.height == 1536,
+                  "Concurrent adjustments did not share the drag-sized decode")
         let scrub = try await pipeline.displayPreview(url: large, edit: PhotoEdit(exposure: 0.2),
                                                      pixels: 1536, adjusting: true)
         try check(scrub.image.width == 1152 && scrub.image.height == 1536, "A cached fit preview exceeded the drag budget")
