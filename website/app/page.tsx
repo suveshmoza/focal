@@ -1,10 +1,15 @@
-import { ArrowUpIcon, PlusIcon } from '@phosphor-icons/react/ssr';
+import {
+  ArrowUpIcon,
+  GithubLogoIcon,
+  PlusIcon,
+} from '@phosphor-icons/react/ssr';
 import Image from 'next/image';
 
 import { AdjustDemo } from '@/components/adjust-demo';
 import { Download } from '@/components/download';
 import { TourChapters, TourButton } from '@/components/features';
 import { Filmstrip } from '@/components/filmstrip';
+import { FirstLaunch } from '@/components/first-launch';
 import { Formats } from '@/components/formats';
 import {
   HeaderActions,
@@ -20,7 +25,11 @@ import { StudioProvider } from '@/components/studio';
 const questions = [
   {
     q: 'Which Macs can run Focal?',
-    a: 'Focal runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later. The preview is signed locally and hasn’t been notarized by Apple.',
+    a: 'Focal runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later.',
+  },
+  {
+    q: 'What if macOS can’t verify Focal when I first open it?',
+    a: <FirstLaunch />,
   },
   {
     q: 'How do I update Focal?',
@@ -135,7 +144,18 @@ export default function Home() {
           </p>
           <Actions url={download} />
           <span className='system-line'>
-            macOS 14 or later <span aria-hidden>·</span> Apple silicon and Intel
+            macOS 14 or later <span aria-hidden>·</span>
+            <a
+              href='https://github.com/suveshmoza/focal'
+              className='inline-flex items-center gap-1.5 font-medium underline-offset-4 hover:underline'
+            >
+              <GithubLogoIcon
+                size={16}
+                weight='fill'
+                aria-hidden
+              />
+              Open source on GitHub
+            </a>
           </span>
         </div>
       </Filmstrip>
