@@ -80,6 +80,7 @@ enum StressChecks {
         try await waitForGrid(window)
         let start = now
         var pass = 0
+        var lastPreview: HistogramSource
         repeat {
             pass += 1
             log("Stress pass \(pass) begins with \(items.count) indexed items")
@@ -88,7 +89,7 @@ enum StressChecks {
             try await checkExportWhileNavigating(window, urls: urls, home: home)
             try await checkOpening(window, urls: urls)
             try await checkToggles(window)
-            try await checkLargeEdit(window, url: photos.appendingPathComponent("Large.jpg"))
+            lastPreview = try await checkLargeEdit(window, url: photos.appendingPathComponent("Large.jpg"))
             try await sample("Pass \(pass) after \(Int(now - start)) seconds")
         } while endurance && now - start < 3_600
         if endurance {
@@ -100,6 +101,7 @@ enum StressChecks {
             try await Task.sleep(for: .seconds(5))
             try await sample("Five seconds idle")
         }
+        try require(lastPreview.image == nil, "The last editor preview is still alive after library cleanup")
         try require(owner.windows.count == 1 && model.photo == nil && !model.isEditing, "Unfinished work after stress run")
         log("Stress checks passed in \(Int(now - start)) seconds.")
     }
@@ -310,7 +312,7 @@ enum StressChecks {
         try await sample("100 sidebar toggles")
     }
 
-    private static func checkLargeEdit(_ controller: FocalWindow, url: URL) async throws {
+    private static func checkLargeEdit(_ controller: FocalWindow, url: URL) async throws -> HistogramSource {
         let model = controller.model
         let original = try Data(contentsOf: url)
         model.openFromGrid(url)
@@ -322,6 +324,9 @@ enum StressChecks {
             model.updateEdit(PhotoEdit(exposure: Double(index) / 60), continuous: true)
             try await Task.sleep(for: .milliseconds(16))
         }
+        let surface = controller.window?.contentView?.descendant(ImageSurfaceView.self)
+        let preview = HistogramSource(image: surface?.transitionPhoto?.image)
+        try require(preview.image != nil, "Missing editor preview during adjustments")
         model.endAdjustment()
         model.beginCrop()
         model.moveCrop(to: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
@@ -332,6 +337,7 @@ enum StressChecks {
         model.backToLibrary()
         try await waitForGrid(controller)
         log(String(format: "48 MP edit, 60 live adjustments plus crop and revert in %.2f s.", now - start))
+        return preview
     }
 
     private static func sample(_ label: String) async throws {

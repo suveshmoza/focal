@@ -50,7 +50,7 @@ struct EditorStatusBar: View {
 
 struct PhotoEditor: View {
     @ObservedObject var model: Workspace
-    let image: CGImage?
+    let preview: HistogramSource?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -105,7 +105,7 @@ struct PhotoEditor: View {
 
     private func adjustments(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 12) {
-            PhotoHistogram(image: image).frame(height: compact ? 52 : 78)
+            PhotoHistogram(preview: preview).frame(height: compact ? 52 : 78)
             Label("Light", systemImage: "sun.max").font(.headline).accessibilityAddTraits(.isHeader)
             adjustment("Exposure", \.exposure, -2...2)
             adjustment("Highlights", \.highlights)

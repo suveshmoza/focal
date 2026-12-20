@@ -66,7 +66,7 @@ struct WorkspaceChecks {
     }
 
     private static func checkAdjustmentSidebar(_ model: Workspace) async throws {
-        let root = NSHostingView(rootView: PhotoEditor(model: model, image: nil).frame(width: 272))
+        let root = NSHostingView(rootView: PhotoEditor(model: model, preview: nil).frame(width: 272))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 272, height: 640),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

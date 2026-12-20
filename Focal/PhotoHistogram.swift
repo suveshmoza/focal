@@ -1,7 +1,13 @@
 import SwiftUI
 
+// The canvas owns the image. SwiftUI can retain previous state values
+// and editor closures after the viewer has returned to the library.
+struct HistogramSource {
+    weak var image: CGImage?
+}
+
 struct PhotoHistogram: View {
-    let image: CGImage?
+    let preview: HistogramSource?
     @Environment(\.colorScheme) private var scheme
     @State private var sample: HistogramSample?
 
@@ -36,8 +42,8 @@ struct PhotoHistogram: View {
         .accessibilityLabel("RGB histogram")
         .accessibilityValue(sample.map { "Average brightness \($0.brightness) percent" } ?? "No sample")
         .help("Red, green, and blue levels in the preview. Shadows are on the left and highlights on the right.")
-        .task(id: image.map(ObjectIdentifier.init)) {
-            guard let image else { sample = nil; return }
+        .task(id: preview?.image.map(ObjectIdentifier.init)) {
+            guard let image = preview?.image else { sample = nil; return }
             let result = await HistogramSampler.shared.measure(image)
             if !Task.isCancelled { sample = result }
         }

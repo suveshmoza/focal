@@ -279,7 +279,7 @@ struct FocalContent: View {
     let photoTransition: PhotoTransition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dropTarget = false
-    @State private var previewImage: CGImage?
+    @State private var preview: HistogramSource?
     @State private var libraryMessage: String?
 
     var body: some View {
@@ -295,7 +295,7 @@ struct FocalContent: View {
             if let url = model.photo { viewer(url) }
         }
         .onChange(of: model.photo) {
-            previewImage = nil
+            preview = nil
             if model.photo != nil { model.showingMetadataSearch = false }
             model.albumRequest = nil
         }
@@ -519,7 +519,7 @@ struct FocalContent: View {
                         onCropEnded: model.endCropDrag, onPreview: { url, image in
                             guard url == model.photo, visit == model.photoVisit else { return }
                             model.didDisplay(url, visit: visit)
-                            previewImage = image
+                            preview = HistogramSource(image: image)
                             photoTransition.previewReady(url, image: image)
                         }, onCrop: model.moveCrop,
                         photoMenu: viewerMenu, photoDrag: viewerDrag,
@@ -584,7 +584,7 @@ struct FocalContent: View {
                     }
                 }
                 if model.isEditing {
-                    PhotoEditor(model: model, image: previewImage)
+                    PhotoEditor(model: model, preview: preview)
                         .frame(width: 272)
                         .overlay(alignment: .leading) { Divider() }
                         .transition(.move(edge: .trailing))
