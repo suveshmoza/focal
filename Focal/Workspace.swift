@@ -158,6 +158,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var showingOriginal = false
     @Published private(set) var isAdjusting = false
     @Published var zoom: PhotoZoom = .fit
+    @Published var photoUnderToolbar = false
     @Published private(set) var fitScale: CGFloat?
     @Published var isZooming = false
     @Published private(set) var isShowingInfo = false
@@ -870,6 +871,7 @@ final class Workspace: ObservableObject {
 
     private func show(_ url: URL) {
         photoVisit &+= 1
+        if photoUnderToolbar { photoUnderToolbar = false }
         animationControlFocused = false
         stopMotion()
         playback.stop()

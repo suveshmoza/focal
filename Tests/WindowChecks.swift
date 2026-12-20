@@ -107,8 +107,19 @@ enum WindowChecks {
         perform("Open in New Window", in: file)
         let opened = owner.active!
         precondition(opened.model.photo == first && opened.model.query == left.model.query)
+        if #available(macOS 26, *) {
+            opened.present()
+            precondition(opened.window!.titlebarAppearsTransparent, "Fit should share the window background")
+            opened.model.photoUnderToolbar = true
+            opened.present()
+            precondition(!opened.window!.titlebarAppearsTransparent, "The toolbar must protect the title over a photo")
+        }
         perform("Next Photo", in: view)
         precondition(opened.model.photo == second && left.model.photo == nil && right.model.photo == other)
+        if #available(macOS 26, *) {
+            opened.present()
+            precondition(opened.window!.titlebarAppearsTransparent && !window.titlebarAppearsTransparent)
+        }
         precondition(right.model.zoom == .actual && left.model.selection == first)
         opened.close()
         left.model.selectedPhotos = PhotoSelection(urls: [first, second], primary: second)

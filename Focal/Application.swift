@@ -635,11 +635,19 @@ final class FocalWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate
             immersive = model.isImmersive
             window.makeFirstResponder(nil)
             toolbar.isVisible = !immersive
-            window.titlebarAppearsTransparent = immersive
             window.titlebarSeparatorStyle = immersive ? .none : .automatic
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(button)?.isHidden = immersive
             }
+        }
+        // A fitted photo shares the window background. Bring back the native
+        // toolbar material only when the photo pans underneath the title.
+        var transparent = immersive
+        if #available(macOS 26, *), current == "viewer" && !model.photoUnderToolbar {
+            transparent = true
+        }
+        if window.titlebarAppearsTransparent != transparent {
+            window.titlebarAppearsTransparent = transparent
         }
         if mode != current {
             mode = current

@@ -14,6 +14,7 @@ import SwiftUI
     var autoplay = false
     var previewCount = 0
     var fitScale: CGFloat?
+    var photoUnderToolbar = false
     @Published var edit = PhotoEdit()
     @Published var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     @Published var aspect: CGFloat?
@@ -32,6 +33,7 @@ private struct ViewerHarness: View {
                     edit: state.playingOriginal ? PhotoEdit() : state.edit,
                     zoom: $state.zoom, isCropping: state.cropping,
                     backdrop: state.backdrop, isZooming: state.zooming, onFitScale: { _, scale in state.fitScale = scale },
+                    onTopOverflow: { state.photoUnderToolbar = $0 },
                     isAdjusting: state.adjusting,
                     cropRect: state.cropRect, cropAspect: state.aspect,
                     cropPresetRevision: state.cropPresetRevision,
@@ -331,6 +333,23 @@ private struct ViewerHarness: View {
                 let margin = red(bitmap.pixelsHigh / 2)
                 let toolbar = red(10)
                 return dark ? margin > 0.95 && toolbar < 0.5 : margin < 0.05 && toolbar > 0.5
+            }
+        }
+        if #available(macOS 26, *) {
+            guard let scroll = view.enclosingScrollView else { fatalError("Missing native photo scroll edge") }
+            state.zoom = .scale(2 * window.backingScaleFactor)
+            eventually("The zoomed portrait should extend behind the toolbar without moving the canvas") {
+                guard let photo = view.transitionPhoto else { return false }
+                let rect = view.convert(photo.rect, to: nil)
+                return state.photoUnderToolbar && rect.maxY > window.frame.height
+                    && abs(rect.midY - window.contentLayoutRect.midY) < 1
+                    && !view.clipsToBounds && view.layer?.masksToBounds == false
+                    && scroll.convert(scroll.bounds, to: nil).maxY > window.contentLayoutRect.maxY
+            }
+            state.zoom = .fit
+            eventually("Fitting the photo should restore its original position below the toolbar") {
+                guard let photo = view.transitionPhoto else { return false }
+                return !state.photoUnderToolbar && view.convert(photo.rect, to: nil) == frame
             }
         }
     }

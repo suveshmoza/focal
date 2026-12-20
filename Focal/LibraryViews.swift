@@ -508,6 +508,10 @@ struct FocalContent: View {
                         isCropping: model.isCropping && !model.showingOriginal,
                         backdrop: model.isEditing ? .system : model.viewerBackground,
                         isZooming: model.isZooming, onFitScale: model.updateFitScale,
+                        onTopOverflow: { overflow in
+                            guard model.photoVisit == visit, model.photo == url, model.photoUnderToolbar != overflow else { return }
+                            model.photoUnderToolbar = overflow
+                        },
                         isAdjusting: model.isAdjusting,
                         cropRect: model.crop?.rect ?? CropDraft.full,
                         cropAspect: model.crop?.ratio(for: model.sourceSize),

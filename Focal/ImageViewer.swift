@@ -82,6 +82,7 @@ struct PhotoCanvas: View {
     var backdrop: ViewerBackground = .system
     var isZooming = false
     var onFitScale: ((URL, CGFloat?) -> Void)?
+    var onTopOverflow: ((Bool) -> Void)?
     var isAdjusting = false
     var cropRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     var cropAspect: CGFloat? = nil
@@ -135,6 +136,7 @@ struct PhotoCanvas: View {
                     let matches = photo.request.edit.geometry == request.edit.geometry
                     let ready = !isCropping || matches
                     ImageSurface(photo: photo, current: current, zoom: $zoom, isZooming: isZooming,
+                                 onTopOverflow: current ? onTopOverflow : nil,
                                  animationTarget: animationTarget,
                                  playback: current && !isEditing && edit == PhotoEdit() && photo.request.edit == edit
                                     ? playback : nil,
@@ -144,9 +146,10 @@ struct PhotoCanvas: View {
                                  onCropEnded: onCropEnded, onCrop: onCrop,
                                  photoMenu: !isCropping && photo.request.edit == edit ? photoMenu : nil,
                                  photoDrag: !isCropping && photo.request.edit == edit ? photoDrag : nil)
+                        .accessibilityLabel(photo.request.url.lastPathComponent)
+                        .modifier(PhotoScrollEdge(size: geometry.size))
                         .allowsHitTesting(current && ready)
                         .accessibilityHidden(!current)
-                        .accessibilityLabel(photo.request.url.lastPathComponent)
                 }
                 if let loadError, loadError.url == url, loadError.visit == visit {
                     ContentUnavailableView {
@@ -280,11 +283,32 @@ struct MediaLoadingView: View {
     }
 }
 
+// The surface handles zoom and pan. Keep its viewport below the toolbar and let
+// the native scroll edge sample only the part of the photo that extends above it.
+private struct PhotoScrollEdge: ViewModifier {
+    let size: CGSize
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            ScrollView(.vertical) {
+                content.frame(width: size.width, height: size.height)
+            }
+            .scrollDisabled(true)
+            .scrollIndicators(.hidden)
+            .scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            content
+        }
+    }
+}
+
 private struct ImageSurface: NSViewRepresentable {
     let photo: DisplayPhoto
     let current: Bool
     @Binding var zoom: PhotoZoom
     let isZooming: Bool
+    let onTopOverflow: ((Bool) -> Void)?
     let animationTarget: AnimationTarget
     let playback: ImagePlaybackController?
     let cropping: Bool
@@ -302,6 +326,7 @@ private struct ImageSurface: NSViewRepresentable {
     func updateNSView(_ view: ImageSurfaceView, context: Context) {
         animationTarget.view = view
         view.playback = playback
+        view.onTopOverflow = onTopOverflow
         view.onZoom = current ? { zoom = $0 } : nil
         view.onCrop = current ? onCrop : nil
         view.onCropEnded = current ? onCropEnded : nil
@@ -317,6 +342,8 @@ private struct ImageSurface: NSViewRepresentable {
 final class ImageSurfaceView: NSView, NSDraggingSource {
     fileprivate weak var playback: ImagePlaybackController?
     var onZoom: ((PhotoZoom) -> Void)?
+    fileprivate var onTopOverflow: ((Bool) -> Void)?
+    private var overflowsTop: Bool?
     var onCrop: ((CGRect) -> Void)?
     var onCropEnded: (() -> Void)?
     var photoMenu: ((URL) -> NSMenu?)?
@@ -348,7 +375,13 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.masksToBounds = true
+        if #available(macOS 26, *) {
+            // The enclosing scroll view clips the image at the window edges.
+            clipsToBounds = false
+            layer?.masksToBounds = false
+        } else {
+            layer?.masksToBounds = true
+        }
         layer?.addSublayer(imageLayer)
         shade.fillRule = .evenOdd
         shade.fillColor = NSColor.black.withAlphaComponent(0.5).cgColor
@@ -503,6 +536,12 @@ final class ImageSurfaceView: NSView, NSDraggingSource {
         let replaceImage = image != nil && image !== rendered
         if let image { rendered = image }
         let target = imageRect
+        let overflow = target.minY < -0.5
+        if #available(macOS 26, *), let onTopOverflow, overflow != overflowsTop {
+            overflowsTop = overflow
+            // Layout and zoom updates can run inside updateNSView.
+            DispatchQueue.main.async { onTopOverflow(overflow) }
+        }
         let center = CGPoint(x: target.midX, y: target.midY)
         if imageLayer.position != center || imageLayer.bounds.size != target.size {
             let from = presentedRect
