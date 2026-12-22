@@ -6,7 +6,7 @@
 
 <p align="center">A native photo viewer and editor for macOS 14 and later.</p>
 
-![Focal’s photo library, folder viewer, color adjustments, timeline, and crop tools](docs/images/focal-preview.jpg)
+https://github.com/user-attachments/assets/13d551e4-c87d-4667-9ecc-6ea61349fc18
 
 Browse photos where you keep them. Focal remembers your folders and saves edits separately from the originals.
 
