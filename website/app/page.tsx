@@ -175,6 +175,20 @@ export default function Home() {
               Open source on GitHub
             </a>
           </span>
+          <a
+            href='https://www.producthunt.com/products/focal-6?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-focal-7'
+            target='_blank'
+            rel='noopener noreferrer'
+            className='mt-5 w-[180px] max-w-full'
+          >
+            <Image
+              alt='Focal - Browse and edit photos on Mac without importing them | Product Hunt'
+              width={250}
+              height={54}
+              src='https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1376519&amp;theme=neutral&amp;t=1797941026128'
+              unoptimized
+            />
+          </a>
         </div>
       </Filmstrip>
       <main>
