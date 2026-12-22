@@ -155,7 +155,7 @@ export default function Home() {
           </h1>
           <p>
             View and edit photos right in your Mac folders. Open RAW files, Live
-            Photos, and videos offline.
+            Photos, play GIF and videos.
           </p>
           <div className='actions'>
             {download && <Download url={download} />}
