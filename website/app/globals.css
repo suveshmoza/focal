@@ -771,10 +771,6 @@ dd kbd {
   .page-width {
     max-width: 580px;
   }
-  .intro {
-    justify-content: start;
-    padding-block: clamp(36px, 7svh, 80px) clamp(105px, 18svh, 196px);
-  }
   .intro p {
     font-size: 17px;
     margin-top: 18px;
@@ -896,9 +892,6 @@ dd kbd {
     font-size: 14px;
     padding-inline: 14px;
   }
-  .intro {
-    padding-top: 5svh;
-  }
   .strip {
     gap: 6px;
   }
@@ -968,8 +961,7 @@ dd kbd {
     padding-block: 16px;
   }
   .intro {
-    padding-top: clamp(12px, calc(12svh - 54px), 40px);
-    padding-bottom: 86px;
+    padding-block: clamp(12px, calc(12svh - 54px), 40px);
   }
   .intro p {
     margin-top: 14px;
@@ -991,7 +983,7 @@ dd kbd {
     padding-block: 10px;
   }
   .intro {
-    padding-top: 10px;
+    padding-block: 10px;
   }
   .intro p {
     font-size: 15px;
