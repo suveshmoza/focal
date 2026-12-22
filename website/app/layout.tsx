@@ -1,3 +1,4 @@
+import { GoogleAnalytics } from '@next/third-parties/google';
 import type { Metadata } from 'next';
 import { ThemeProvider } from 'next-themes';
 import localFont from 'next/font/local';
@@ -83,6 +84,9 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
           {children}
         </ThemeProvider>
       </body>
+      {process.env.NODE_ENV === 'production' && (
+        <GoogleAnalytics gaId='G-SH3G36YET8' />
+      )}
     </html>
   );
 }
